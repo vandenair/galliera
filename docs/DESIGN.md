@@ -35,7 +35,7 @@ Semua pasangan teks lolos kontras 4.5:1.
 | media-scrim (custom) | rgba(0,0,0,.55) | sama | Badge durasi, latar ikon di atas foto |
 | on-media (custom) | #FFFFFF | sama | Teks/ikon di atas media |
 
-## Tipografi (Roboto, skala MD3)
+## Tipografi (Poppins, skala MD3)
 
 | Style | Ukuran / tinggi baris / weight | Dipakai untuk |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Semua pasangan teks lolos kontras 4.5:1.
 | --- | --- |
 | Gambar | Large top app bar (judul + icon button Pilih, Lainnya), Search bar "Cari di Galeri atau #tag", filter chips (Semua, Video, Favorit, tag), header tanggal + jumlah item, grid 4 kolom (bisa pinch 3/4/5), badge durasi video, ikon hati favorit, fast scroller dengan label bulan |
 | Album | Large top app bar (Tambah, Cari, Lainnya), section "Album penting" + text button "Lihat semua", grid 3 kolom kartu (cover radius 12, nama + jumlah di bawah, ikon jenis di atas scrim), section "Album saya" dengan kartu grup bertumpuk |
-| Navigasi | Navigation bar MD3 versi mengambang: margin samping 40, bawah 16, tinggi 68, radius 28, `surfaceContainerHigh` + elevation-3; 3 destinasi berlabel; aktif = ikon terisi dalam kapsul 56×32 `primaryContainer` |
+| Navigasi | Navigation bar MD3 versi mengambang: margin samping 40, bawah 16, tinggi 68, radius 28, `surfaceContainerHigh` + elevation-3; 3 destinasi berlabel; aktif = ikon terisi dalam kapsul 64×32 `primaryContainer` (indikator standar `NavigationBar` MD3); label aktif tebal `onSurface`, tidak aktif `onSurfaceVariant` |
 | Pilih banyak | Top app bar kontekstual, checkbox di sudut thumbnail, bottom toolbar |
 | GIF / kolase | Full screen, segmented button (Maju/Mundur/Keduanya), slider (border), linear progress + Batal |
 | Hapus | Dialog konfirmasi → Snackbar "Urungkan" |
@@ -83,8 +83,9 @@ Tidak aktif = outlined (fill 0); aktif/toggle on = filled (fill 1).
 
 ## Implementasi Flutter
 
-- Paket ikon: `material_symbols_icons` (pakai `Symbols.photo_library` dengan `fill: 1` saat aktif). Fallback: `Icons.*_rounded` / `Icons.*_outlined`.
-- Font: `google_fonts` (`GoogleFonts.robotoTextTheme`) atau bundel Roboto di `assets/fonts`.
+- Paket ikon: `material_symbols_icons` (varian Rounded = akhiran `_rounded`, mis. `Symbols.photo_library_rounded`; `Icon(..., fill: 1)` saat aktif). Fallback: `Icons.*_rounded` / `Icons.*_outlined`.
+- Font: **Poppins** dibundel di `assets/fonts` (didaftarkan di `pubspec.yaml` per weight: 400, 400 italic, 500, 600, 700). Tanpa `google_fonts` (aplikasi harus jalan offline). Setiap style memakai `leadingDistribution: TextLeadingDistribution.even` agar teks Poppins di tengah vertikal di chip/tombol; ukuran dan tinggi baris tetap dari tabel tipografi.
+- Bottom bar: `NavigationBar` bawaan dibungkus wadah mengambang (lihat Komponen → Navigasi).
 - `ColorScheme` dibuat **eksplisit** dari tabel di atas (bukan `fromSeed`), agar palet netral tidak tercampur warna seed:
 
 ```dart
@@ -117,4 +118,4 @@ const lightScheme = ColorScheme(
 );
 ```
 
-Buat `darkScheme` dengan cara yang sama dari kolom Dark. Simpan `media-scrim` dan `on-media` sebagai `ThemeExtension` (mis. `GalleriaColors`).
+Buat `darkScheme` dengan cara yang sama dari kolom Dark. Simpan `media-scrim` dan `on-media` sebagai `ThemeExtension` (`GallieraColors` di `app_theme.dart`). Token spasi, radius, ukuran nav, dan bayangan: `AppSpacing`, `AppRadius`, `AppSizes`, `AppShadows`.

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../data/gallery_controller.dart';
 import '../albums/albums_page.dart';
 import '../pictures/pictures_page.dart';
@@ -35,72 +37,48 @@ class _GalleryShellState extends State<GalleryShell> {
   }
 }
 
-/// Bottom navigation mengambang (pill) bergaya One UI.
+/// Navigation bar MD3 versi mengambang (DESIGN.md → Navigasi).
+///
+/// `NavigationBar` bawaan (indikator 64×32) dibungkus wadah mengambang:
+/// margin samping 40, bawah 16, tinggi 68, radius 28,
+/// `surfaceContainerHigh` + elevation-3. Warna/label dari `navigationBarTheme`.
 class _FloatingNavBar extends StatelessWidget {
   const _FloatingNavBar({required this.currentIndex, required this.onTap});
 
   final int currentIndex;
   final ValueChanged<int> onTap;
 
-  static const _items = <_NavItem>[
-    _NavItem(icon: Icons.photo_outlined, selectedIcon: Icons.photo),
-    _NavItem(icon: Icons.photo_album_outlined, selectedIcon: Icons.photo_album),
-    _NavItem(icon: Icons.auto_awesome_outlined, selectedIcon: Icons.auto_awesome),
-  ];
+  static const _radius = BorderRadius.all(Radius.circular(AppRadius.xl));
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return SafeArea(
       top: false,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(44, 0, 44, 14),
-        height: 62,
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1C1C1E) : Colors.white,
-          borderRadius: BorderRadius.circular(32),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.4 : 0.14),
-              blurRadius: 22,
-              offset: const Offset(0, 6),
-            ),
-          ],
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSizes.navBarSideMargin,
+          0,
+          AppSizes.navBarSideMargin,
+          AppSizes.navBarBottomMargin,
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            for (var i = 0; i < _items.length; i++)
-              _buildItem(i, _items[i], scheme),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildItem(int index, _NavItem item, ColorScheme scheme) {
-    final selected = index == currentIndex;
-    return Expanded(
-      child: InkWell(
-        onTap: () => onTap(index),
-        borderRadius: BorderRadius.circular(24),
-        child: Center(
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 8),
-            decoration: BoxDecoration(
-              color: selected ? scheme.secondaryContainer : Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Icon(
-              selected ? item.selectedIcon : item.icon,
-              color: selected
-                  ? scheme.onSecondaryContainer
-                  : scheme.onSurfaceVariant,
-              size: 26,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            borderRadius: _radius,
+            boxShadow: AppShadows.elevation3,
+          ),
+          child: ClipRRect(
+            borderRadius: _radius,
+            child: NavigationBar(
+              selectedIndex: currentIndex,
+              onDestinationSelected: onTap,
+              destinations: const [
+                _Destination(
+                  icon: Symbols.photo_library_rounded,
+                  label: 'Gambar',
+                ),
+                _Destination(icon: Symbols.photo_album_rounded, label: 'Album'),
+                _Destination(icon: Symbols.auto_awesome_rounded, label: 'Cerita'),
+              ],
             ),
           ),
         ),
@@ -109,9 +87,21 @@ class _FloatingNavBar extends StatelessWidget {
   }
 }
 
-class _NavItem {
-  const _NavItem({required this.icon, required this.selectedIcon});
+/// Destinasi dengan ikon Material Symbols Rounded:
+/// tidak aktif = outlined (fill 0), aktif = filled (fill 1).
+class _Destination extends StatelessWidget {
+  const _Destination({required this.icon, required this.label});
 
   final IconData icon;
-  final IconData selectedIcon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return NavigationDestination(
+      icon: Icon(icon, fill: 0),
+      selectedIcon: Icon(icon, fill: 1),
+      label: label,
+      tooltip: label,
+    );
+  }
 }

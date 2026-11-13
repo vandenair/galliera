@@ -13,7 +13,7 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu sebelum mengu
 
 ## Stack
 
-- Flutter (SDK ^3.10), Material 3, `ThemeMode.system`.
+- Flutter (SDK ^3.10), Material 3, `ThemeMode.system`. Font Poppins (bundel `assets/fonts`), ikon `material_symbols_icons` (Rounded).
 - `photo_manager` (akses media), `media_kit` + `media_kit_video` (pemutar), `ffmpeg_kit_flutter_new_min_gpl` (GIF/klip), `path_provider`, `permission_handler`.
 - State: `ChangeNotifier` (`GalleryController`). Jangan menambah Riverpod/Bloc tanpa diminta.
 - Platform: hanya Android. Jangan menambah kode untuk iOS/web/desktop.

@@ -13,7 +13,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | Fase | Isi | Status |
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
-| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Belum |
+| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Sebagian (Tema) |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | Belum |
 | 3 | Halaman Album baru, buat album, grup album | Belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
@@ -21,7 +21,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 
 ## Fase 1 — Tema dan video
 
-**Tema**: terapkan `docs/DESIGN.md` ke `app_theme.dart` (light + dark), Roboto, ikon Material Symbols Rounded. Bottom bar floating tetap, dengan label dan indikator kapsul MD3.
+**Tema**: terapkan `docs/DESIGN.md` ke `app_theme.dart` (light + dark), Poppins, ikon Material Symbols Rounded. Bottom bar floating tetap, dengan label dan indikator kapsul MD3.
 
 **GIF kualitas tinggi**
 - Tombol GIF → halaman preview. Rentang awal otomatis: 3 detik sebelum dan 3 detik sesudah posisi saat ini (dipotong di batas video).
