@@ -65,8 +65,12 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
       _stablePadding = EdgeInsets.fromLTRB(
         current.left > _stablePadding.left ? current.left : _stablePadding.left,
         current.top > _stablePadding.top ? current.top : _stablePadding.top,
-        current.right > _stablePadding.right ? current.right : _stablePadding.right,
-        current.bottom > _stablePadding.bottom ? current.bottom : _stablePadding.bottom,
+        current.right > _stablePadding.right
+            ? current.right
+            : _stablePadding.right,
+        current.bottom > _stablePadding.bottom
+            ? current.bottom
+            : _stablePadding.bottom,
       );
     }
     return _stablePadding;
@@ -222,9 +226,7 @@ class _ImageView extends StatelessWidget {
         return InteractiveViewer(
           minScale: 1,
           maxScale: 5,
-          child: Center(
-            child: Image.file(file, fit: BoxFit.contain),
-          ),
+          child: Center(child: Image.file(file, fit: BoxFit.contain)),
         );
       },
     );
@@ -257,6 +259,10 @@ class _VideoViewState extends State<_VideoView> {
   late final VideoController _controller = VideoController(_player);
   bool _ready = false;
   String? _videoPath;
+
+  /// Batas lapisan video saja (tanpa kontrol) untuk thumbnail screenshot
+  /// instan dari layar.
+  final GlobalKey _frameKey = GlobalKey();
 
   @override
   void initState() {
@@ -305,12 +311,15 @@ class _VideoViewState extends State<_VideoView> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ValueListenableBuilder<BoxFit>(
-          valueListenable: widget.fit,
-          builder: (context, fit, _) => Video(
-            controller: _controller,
-            controls: NoVideoControls,
-            fit: fit,
+        RepaintBoundary(
+          key: _frameKey,
+          child: ValueListenableBuilder<BoxFit>(
+            valueListenable: widget.fit,
+            builder: (context, fit, _) => Video(
+              controller: _controller,
+              controls: NoVideoControls,
+              fit: fit,
+            ),
           ),
         ),
         CustomVideoControls(
@@ -321,6 +330,8 @@ class _VideoViewState extends State<_VideoView> {
           fit: widget.fit,
           safePadding: widget.safePadding,
           adjust: widget.adjust,
+          frameKey: _frameKey,
+          videoRect: _controller.rect,
         ),
       ],
     );

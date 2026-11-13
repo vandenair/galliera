@@ -32,6 +32,17 @@ abstract final class MediaSaver {
     );
   }
 
+  /// Simpan screenshot dari file JPEG (hasil [FrameExtractor]).
+  static Future<AssetEntity> saveScreenshotFile(String filePath) async {
+    final folder = await (_screenshotFolder ??=
+        _resolveFolder(_screenshotNames, _screenshotFallback));
+    return PhotoManager.editor.saveImageWithPath(
+      filePath,
+      title: 'Screenshot_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      relativePath: folder,
+    );
+  }
+
   static Future<AssetEntity> saveGif(String filePath) async {
     final folder =
         await (_gifFolder ??= _resolveFolder(_gifNames, _gifFallback));

@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
@@ -28,6 +32,14 @@ class CustomVideoControls extends StatefulWidget {
   /// Kecerahan & volume (milik viewer).
   final VideoAdjustController adjust;
 
+  /// RepaintBoundary yang hanya berisi lapisan video (tanpa kontrol), untuk
+  /// thumbnail screenshot instan dari layar.
+  final GlobalKey frameKey;
+
+  /// Ukuran video (dari VideoController) untuk memotong bar hitam
+  /// letterbox dari tangkapan layar.
+  final ValueListenable<Rect?> videoRect;
+
   const CustomVideoControls({
     super.key,
     required this.player,
@@ -37,6 +49,8 @@ class CustomVideoControls extends StatefulWidget {
     required this.fit,
     required this.safePadding,
     required this.adjust,
+    required this.frameKey,
+    required this.videoRect,
   });
 
   @override
@@ -225,9 +239,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     if (target == _scrubTarget) return;
     setState(() {
       _scrubTarget = target;
-      _scrubFrames = ((target - _scrubOrigin).inMicroseconds /
-              _frameDuration.inMicroseconds)
-          .round();
+      _scrubFrames =
+          ((target - _scrubOrigin).inMicroseconds /
+                  _frameDuration.inMicroseconds)
+              .round();
     });
     _requestSeek(target);
   }
@@ -291,26 +306,128 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _scheduleAutoHide();
   }
 
-  // --- SCREENSHOT: One UI style preview, dioptimalkan agar minim jank ---
+  // ---------------------------------------------------------------------------
+  // Screenshot frame
+  // ---------------------------------------------------------------------------
+  //
+  // Seperti galeri Samsung/Huawei: saat diketuk, catat posisi frame yang
+  // SEDANG TAMPIL + tangkap layar kecil untuk thumbnail (seketika, persis
+  // yang dilihat). File resolusi penuh diekstrak FFmpeg dari file asli di
+  // latar belakang, jadi video tidak membeku dan frame-nya tepat.
+
   Future<void> _takeScreenshot() async {
     try {
-      // Minta frame dalam JPEG (encode native lebih cepat & ringan dari PNG)
-      final bytes = await widget.player.screenshot(format: 'image/jpeg');
-      if (bytes == null || !mounted) return;
+      final results = await Future.wait<Object?>([
+        _captureScreenPreview(),
+        _displayedPosition(),
+      ]);
+      final preview = results[0] as Uint8List?;
+      final position = results[1] as Duration;
+      if (!mounted) return;
 
-      // Tampilkan preview DULU (prioritas UX), decode downscaled lewat cacheWidth
-      _showSavedPreview(bytes);
-
-      // Simpan ke galeri di background, tidak menahan UI thread
-      // Masuk folder Screenshots (folder sistem bila ada).
-      unawaited(_saveScreenshot(bytes));
+      if (preview != null) _showSavedPreview(preview);
+      unawaited(_saveFrame(position, showPreview: preview == null));
     } catch (e) {
-      debugPrint("Screenshot error: $e");
+      debugPrint('Screenshot error: $e');
     }
   }
 
-  Future<void> _saveScreenshot(Uint8List bytes) async {
+  /// Posisi frame yang sedang ditampilkan, langsung dari mpv (`time-pos`).
+  /// Stream posisi media_kit bisa tertinggal beberapa ratus ms.
+  Future<Duration> _displayedPosition() async {
+    final platform = widget.player.platform;
+    if (platform is NativePlayer) {
+      try {
+        final raw = await platform.getProperty('time-pos');
+        final seconds = double.tryParse(raw);
+        if (seconds != null && seconds >= 0) {
+          return Duration(
+            microseconds: (seconds * Duration.microsecondsPerSecond).round(),
+          );
+        }
+      } catch (e) {
+        debugPrint('Baca time-pos gagal: $e');
+      }
+    }
+    return widget.player.state.position;
+  }
+
+  /// Tangkap lapisan video di layar (resolusi kecil) sebagai PNG, dipotong
+  /// ke area video bila mode tampilan "Pas" (tanpa bar hitam).
+  Future<Uint8List?> _captureScreenPreview() async {
     try {
+      final boundary = widget.frameKey.currentContext?.findRenderObject();
+      if (boundary is! RenderRepaintBoundary || !boundary.hasSize) return null;
+
+      final box = boundary.size;
+      var crop = Offset.zero & box;
+      final video = widget.videoRect.value;
+      if (widget.fit.value == BoxFit.contain &&
+          video != null &&
+          video.width > 0 &&
+          video.height > 0) {
+        final fitted = applyBoxFit(BoxFit.contain, video.size, box);
+        crop = Alignment.center.inscribe(fitted.destination, Offset.zero & box);
+      }
+
+      // Cukup ±320 px untuk thumbnail 80dp.
+      final ratio = 320 / crop.longestSide;
+      final image = await boundary.toImage(pixelRatio: ratio);
+
+      final recorder = ui.PictureRecorder();
+      final outSize = crop.size * ratio;
+      Canvas(recorder).drawImageRect(
+        image,
+        Rect.fromLTWH(
+          crop.left * ratio,
+          crop.top * ratio,
+          outSize.width,
+          outSize.height,
+        ),
+        Offset.zero & outSize,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+      final cropped = await recorder.endRecording().toImage(
+        outSize.width.round(),
+        outSize.height.round(),
+      );
+      image.dispose();
+      final data = await cropped.toByteData(format: ui.ImageByteFormat.png);
+      cropped.dispose();
+      return data?.buffer.asUint8List();
+    } catch (e) {
+      debugPrint('Tangkap layar gagal: $e');
+      return null;
+    }
+  }
+
+  /// Ekstrak frame resolusi penuh lalu simpan ke folder Screenshots.
+  /// Cadangan: `player.screenshot()` bila FFmpeg gagal.
+  Future<void> _saveFrame(
+    Duration position, {
+    required bool showPreview,
+  }) async {
+    String? framePath;
+    try {
+      if (widget.videoPath.isNotEmpty) {
+        framePath = await FrameExtractor.extract(
+          inputPath: widget.videoPath,
+          position: position,
+        );
+      }
+
+      if (framePath != null) {
+        if (showPreview && mounted) {
+          _showSavedPreview(await File(framePath).readAsBytes());
+        }
+        await MediaSaver.saveScreenshotFile(framePath);
+        return;
+      }
+
+      // Cadangan: cara lama.
+      final bytes = await widget.player.screenshot(format: 'image/jpeg');
+      if (bytes == null) throw Exception('screenshot player kosong');
+      if (showPreview && mounted) _showSavedPreview(bytes);
       await MediaSaver.saveScreenshot(bytes);
     } catch (e) {
       debugPrint('Simpan screenshot gagal: $e');
@@ -319,6 +436,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           const SnackBar(content: Text('Screenshot gagal disimpan.')),
         );
       }
+    } finally {
+      await GifRenderer.deleteTemp(framePath);
     }
   }
 
@@ -412,7 +531,6 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         color: Colors.transparent,
         child: Stack(
           children: [
-
             // Kontrol overlay
             AnimatedOpacity(
               opacity: _visible ? 1.0 : 0.0,
@@ -468,7 +586,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 child: FadeTransition(
                   opacity: _previewAnim!,
                   child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.5, end: 1.0).animate(_previewAnim!),
+                    scale: Tween<double>(
+                      begin: 0.5,
+                      end: 1.0,
+                    ).animate(_previewAnim!),
                     alignment: Alignment.bottomLeft,
                     child: Container(
                       width: 80,
@@ -527,10 +648,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 widget.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(color: Colors.white),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(color: Colors.white),
               ),
             ),
             ValueListenableBuilder<BoxFit>(
@@ -623,12 +743,19 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           final duration = widget.player.state.duration;
           return Row(
             children: [
-              Text(_formatDuration(position), style: const TextStyle(color: Colors.white)),
+              Text(
+                _formatDuration(position),
+                style: const TextStyle(color: Colors.white),
+              ),
               Expanded(
                 child: SliderTheme(
                   data: SliderThemeData(
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 6,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 14,
+                    ),
                     activeTrackColor: Colors.white,
                     inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
                     thumbColor: Colors.white,
@@ -636,8 +763,13 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                   child: Slider(
                     value: _isDragging
                         ? _dragValue
-                        : position.inMilliseconds.toDouble().clamp(0.0, duration.inMilliseconds.toDouble()),
-                    max: duration.inMilliseconds.toDouble() > 0 ? duration.inMilliseconds.toDouble() : 1.0,
+                        : position.inMilliseconds.toDouble().clamp(
+                            0.0,
+                            duration.inMilliseconds.toDouble(),
+                          ),
+                    max: duration.inMilliseconds.toDouble() > 0
+                        ? duration.inMilliseconds.toDouble()
+                        : 1.0,
                     onChangeStart: (value) {
                       _hideTimer?.cancel();
                       setState(() => _isDragging = true);
@@ -651,7 +783,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                   ),
                 ),
               ),
-              Text(_formatDuration(duration), style: const TextStyle(color: Colors.white)),
+              Text(
+                _formatDuration(duration),
+                style: const TextStyle(color: Colors.white),
+              ),
             ],
           );
         },
@@ -671,7 +806,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     String twoDigits(int n) => n.toString().padLeft(2, "0");
     String twoDigitMinutes = twoDigits(duration.inMinutes.remainder(60));
     String twoDigitSeconds = twoDigits(duration.inSeconds.remainder(60));
-    if (duration.inHours > 0) return "${twoDigits(duration.inHours)}:$twoDigitMinutes:$twoDigitSeconds";
+    if (duration.inHours > 0) {
+      return "${twoDigits(duration.inHours)}:$twoDigitMinutes:$twoDigitSeconds";
+    }
     return "$twoDigitMinutes:$twoDigitSeconds";
   }
 }
@@ -746,10 +883,9 @@ class _FitToast extends StatelessWidget {
           const SizedBox(width: 8),
           Text(
             mode.label,
-            style: Theme.of(context)
-                .textTheme
-                .labelLarge
-                ?.copyWith(color: Colors.white),
+            style: Theme.of(
+              context,
+            ).textTheme.labelLarge?.copyWith(color: Colors.white),
           ),
         ],
       ),

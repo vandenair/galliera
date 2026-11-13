@@ -10,13 +10,67 @@ import 'package:path_provider/path_provider.dart';
 class MediaTools {
   Future<String?> compressVideo(String inputPath) async {
     final dir = await getTemporaryDirectory();
-    final output = '${dir.path}/galliera_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    final output =
+        '${dir.path}/galliera_${DateTime.now().millisecondsSinceEpoch}.mp4';
     final session = await FFmpegKit.execute(
       '-y -i "$inputPath" -vcodec libx264 -crf 28 -preset veryfast "$output"',
     );
     final code = await session.getReturnCode();
     if (ReturnCode.isSuccess(code)) return output;
     return null;
+  }
+}
+
+// ===========================================================================
+// Screenshot frame
+// ===========================================================================
+
+/// Ekstrak tepat satu frame dari file video asli (resolusi penuh).
+///
+/// Dipakai untuk screenshot: posisi dicatat saat diketuk, frame diambil di
+/// latar belakang (thread native ffmpeg-kit) sehingga video tidak membeku.
+/// `-ss` sebelum `-i` + re-encode = seek akurat ke frame pada posisi itu;
+/// rotasi metadata diterapkan otomatis oleh FFmpeg.
+abstract final class FrameExtractor {
+  /// Path JPEG sementara, atau `null` bila gagal.
+  static Future<String?> extract({
+    required String inputPath,
+    required Duration position,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    final dir = await getTemporaryDirectory();
+    final output =
+        '${dir.path}/galliera_frame_${DateTime.now().microsecondsSinceEpoch}.jpg';
+    final seconds = (position.inMicroseconds / Duration.microsecondsPerSecond)
+        .toStringAsFixed(3);
+
+    final completer = Completer<String?>();
+    await FFmpegKit.executeWithArgumentsAsync(
+      [
+        '-y',
+        '-ss', seconds,
+        '-i', inputPath,
+        '-frames:v', '1',
+        '-q:v', '2', // JPEG kualitas tinggi (skala 2–31, kecil = bagus)
+        output,
+      ],
+      (session) async {
+        final code = await session.getReturnCode();
+        if (ReturnCode.isSuccess(code) && await File(output).exists()) {
+          if (kDebugMode) {
+            debugPrint(
+              '[SS] frame $seconds s dalam ${stopwatch.elapsedMilliseconds} ms',
+            );
+          }
+          completer.complete(output);
+        } else {
+          debugPrint('[SS] ekstrak frame gagal: ${await session.getOutput()}');
+          await GifRenderer.deleteTemp(output);
+          completer.complete(null);
+        }
+      },
+    );
+    return completer.future;
   }
 }
 
@@ -100,12 +154,18 @@ abstract final class GifRenderer {
       // Argumen sebagai list → aman untuk path berspasi, tanpa quoting.
       final args = <String>[
         '-y',
-        '-ss', _seconds(start),
-        '-t', _seconds(length),
-        '-i', inputPath,
-        '-filter_complex', _filterGraph(mode: mode, fps: fps, width: width),
-        '-map', '[out]',
-        '-loop', '0',
+        '-ss',
+        _seconds(start),
+        '-t',
+        _seconds(length),
+        '-i',
+        inputPath,
+        '-filter_complex',
+        _filterGraph(mode: mode, fps: fps, width: width),
+        '-map',
+        '[out]',
+        '-loop',
+        '0',
         output,
       ];
 
@@ -132,7 +192,9 @@ abstract final class GifRenderer {
             completer.complete(null);
           } else {
             final logs = await session.getOutput() ?? '';
-            final tail = logs.length > 600 ? logs.substring(logs.length - 600) : logs;
+            final tail = logs.length > 600
+                ? logs.substring(logs.length - 600)
+                : logs;
             completer.completeError(GifRenderException(tail.trim()));
           }
         },
