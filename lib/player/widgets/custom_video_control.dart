@@ -229,15 +229,22 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                           ),
                           StreamBuilder<bool>(
                             stream: widget.player.stream.playing,
+                            // Wajib initialData: event `playing` pertama sudah
+                            // lewat sebelum kontrol dibangun.
+                            initialData: widget.player.state.playing,
                             builder: (context, snapshot) {
-                              final playing = snapshot.data ?? false;
+                              final playing =
+                                  snapshot.data ?? widget.player.state.playing;
                               return IconButton(
                                 icon: Icon(
                                   playing ? Icons.pause_circle_filled : Icons.play_circle_fill,
                                   color: Colors.white,
                                   size: 70,
                                 ),
-                                onPressed: () => playing ? widget.player.pause() : widget.player.play(),
+                                tooltip: playing ? 'Jeda' : 'Putar',
+                                // Pakai state player saat ditekan, bukan nilai
+                                // snapshot yang bisa tertinggal.
+                                onPressed: () => widget.player.playOrPause(),
                               );
                             },
                           ),
@@ -253,6 +260,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                         padding: const EdgeInsets.only(bottom: 30, left: 16, right: 16),
                         child: StreamBuilder<Duration>(
                           stream: widget.player.stream.position,
+                          initialData: widget.player.state.position,
                           builder: (context, positionSnapshot) {
                             final position = positionSnapshot.data ?? Duration.zero;
                             final duration = widget.player.state.duration;
