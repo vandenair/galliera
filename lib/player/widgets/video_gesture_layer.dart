@@ -139,11 +139,13 @@ class VideoAdjustController extends ChangeNotifier {
   }
 }
 
-/// Lapisan gestur video: tap, double-tap ±10 detik (sisi kiri/kanan), dan
-/// geser vertikal — kiri = kecerahan, kanan = volume.
+/// Lapisan gestur video: tap, double-tap ±10 detik (sisi kiri/kanan),
+/// geser vertikal — kiri = kecerahan, kanan = volume — dan tahan lalu geser
+/// horizontal = scrub per frame.
 ///
-/// Geser horizontal tidak ditangani di sini, jadi tetap milik PageView
-/// (ganti video).
+/// Geser horizontal tanpa menahan dulu tidak ditangani di sini, jadi tetap
+/// milik PageView (ganti video). Scrub hanya aktif setelah long-press menang
+/// di gesture arena, sehingga tidak bentrok dengan swipe.
 class VideoGestureLayer extends StatefulWidget {
   const VideoGestureLayer({
     super.key,
@@ -151,13 +153,27 @@ class VideoGestureLayer extends StatefulWidget {
     required this.onTap,
     required this.onDoubleTapLeft,
     required this.onDoubleTapRight,
+    required this.onScrubStart,
+    required this.onScrubUpdate,
+    required this.onScrubEnd,
     required this.child,
   });
+
+  /// Lebar geser (dp) untuk berpindah satu frame.
+  static const scrubDpPerFrame = 6.0;
 
   final VideoAdjustController adjust;
   final VoidCallback onTap;
   final VoidCallback onDoubleTapLeft;
   final VoidCallback onDoubleTapRight;
+
+  /// Long-press diterima: mode scrub aktif.
+  final VoidCallback onScrubStart;
+
+  /// Selisih frame dari titik awal scrub (bisa negatif). Dipanggil hanya
+  /// saat nilainya berubah.
+  final ValueChanged<int> onScrubUpdate;
+  final VoidCallback onScrubEnd;
   final Widget child;
 
   @override
@@ -176,6 +192,30 @@ class _VideoGestureLayerState extends State<VideoGestureLayer> {
   double _dragStartValue = 0;
   double _dragDy = 0;
   Offset? _doubleTapPosition;
+  bool _scrubbing = false;
+  int _scrubFrames = 0;
+
+  void _onScrubStart() {
+    _scrubbing = true;
+    _scrubFrames = 0;
+    widget.onScrubStart();
+  }
+
+  void _onScrubMove(LongPressMoveUpdateDetails details) {
+    if (!_scrubbing) return;
+    final frames =
+        (details.offsetFromOrigin.dx / VideoGestureLayer.scrubDpPerFrame)
+            .round();
+    if (frames == _scrubFrames) return;
+    _scrubFrames = frames;
+    widget.onScrubUpdate(frames);
+  }
+
+  void _onScrubEnd() {
+    if (!_scrubbing) return;
+    _scrubbing = false;
+    widget.onScrubEnd();
+  }
 
   void _onVerticalDragStart(DragStartDetails details, Size size) {
     final y = details.localPosition.dy;
@@ -234,6 +274,10 @@ class _VideoGestureLayerState extends State<VideoGestureLayer> {
           onVerticalDragUpdate: (d) => _onVerticalDragUpdate(d, size),
           onVerticalDragEnd: (_) => _onVerticalDragEnd(),
           onVerticalDragCancel: _onVerticalDragEnd,
+          onLongPressStart: (_) => _onScrubStart(),
+          onLongPressMoveUpdate: _onScrubMove,
+          onLongPressEnd: (_) => _onScrubEnd(),
+          onLongPressCancel: _onScrubEnd,
           child: widget.child,
         );
       },

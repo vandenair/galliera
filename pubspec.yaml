@@ -44,6 +44,7 @@ dependencies:
   material_symbols_icons: ^4.2960.0
   screen_brightness: ^2.1.11
   flutter_volume_controller: ^2.0.2
+  shared_preferences: ^2.5.5
 
 dev_dependencies:
   flutter_test:

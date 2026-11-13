@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../player/widgets/custom_video_control.dart';
+import '../../player/widgets/video_coach_mark.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 
 class MediaViewerPage extends StatefulWidget {
@@ -40,6 +41,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   /// Kecerahan & volume; kecerahan dikembalikan saat viewer ditutup.
   final VideoAdjustController _adjust = VideoAdjustController();
+
+  // Coach mark gestur: sekali saat video pertama kali dibuka.
+  bool _coachChecked = false;
+  bool _coachVisible = false;
 
   // Jarak aman stabil untuk kontrol video. Dalam mode imersif inset system
   // bar menjadi 0, lalu kembali saat bar muncul; memakai nilai terbesar yang
@@ -75,6 +80,19 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.addListener(_syncSystemUi);
     _syncSystemUi();
     _adjust.init();
+    _maybeShowCoach();
+  }
+
+  Future<void> _maybeShowCoach() async {
+    if (_coachChecked || !_isVideo) return;
+    _coachChecked = true;
+    final seen = await VideoCoachMarkPrefs.seen();
+    if (!seen && mounted) setState(() => _coachVisible = true);
+  }
+
+  void _dismissCoach() {
+    setState(() => _coachVisible = false);
+    VideoCoachMarkPrefs.markSeen();
   }
 
   @override
@@ -123,6 +141,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     // Video yang baru di-swipe mulai tanpa kontrol.
     if (_isVideo) _controlsVisible.value = false;
     _syncSystemUi();
+    _maybeShowCoach();
   }
 
   @override
@@ -178,6 +197,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
             alignment: const Alignment(0, -0.55),
             child: VideoAdjustIndicator(adjust: _adjust),
           ),
+          if (_coachVisible)
+            Positioned.fill(child: VideoCoachMark(onDismiss: _dismissCoach)),
         ],
       ),
     );

@@ -81,6 +81,17 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   AnimationController? _previewAnimController;
   Animation<double>? _previewAnim;
 
+  // --- Scrub presisi (tahan lalu geser) ---
+  bool _scrubbing = false;
+  bool _scrubWasPlaying = false;
+  Duration _scrubOrigin = Duration.zero;
+  Duration _scrubTarget = Duration.zero;
+  Duration _frameDuration = const Duration(microseconds: 33333);
+  int _scrubFrames = 0;
+  bool _scrubAtBound = false;
+  bool _seekInFlight = false;
+  Duration? _pendingSeek;
+
   bool get _visible => widget.visible.value;
 
   @override
@@ -157,6 +168,100 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   void _seekRelative(Duration offset) {
     final newPosition = widget.player.state.position + offset;
     widget.player.seek(newPosition);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scrub presisi
+  // ---------------------------------------------------------------------------
+
+  /// fps dari track video (demux-fps); cadangan 30 fps.
+  double _detectFps() {
+    final state = widget.player.state;
+    final selected = state.track.video.fps;
+    if (selected != null && selected > 0) return selected;
+    for (final track in state.tracks.video) {
+      final fps = track.fps;
+      if (fps != null && fps > 0) return fps;
+    }
+    return 30;
+  }
+
+  void _onScrubStart() {
+    final state = widget.player.state;
+    _scrubWasPlaying = state.playing;
+    if (_scrubWasPlaying) widget.player.pause();
+    _scrubOrigin = state.position;
+    _scrubTarget = _scrubOrigin;
+    _scrubFrames = 0;
+    _scrubAtBound = false;
+    _frameDuration = Duration(
+      microseconds: (Duration.microsecondsPerSecond / _detectFps()).round(),
+    );
+    _setVisible(false);
+    HapticFeedback.lightImpact();
+    setState(() => _scrubbing = true);
+  }
+
+  void _onScrubUpdate(int frames) {
+    final duration = widget.player.state.duration;
+    var target = _scrubOrigin + _frameDuration * frames;
+    var atBound = false;
+    if (target <= Duration.zero) {
+      target = Duration.zero;
+      atBound = true;
+    } else if (duration > Duration.zero && target >= duration) {
+      target = duration;
+      atBound = true;
+    }
+
+    if (atBound) {
+      // Getar kuat sekali saat pertama menyentuh batas.
+      if (!_scrubAtBound) HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.selectionClick();
+    }
+    _scrubAtBound = atBound;
+
+    if (target == _scrubTarget) return;
+    setState(() {
+      _scrubTarget = target;
+      _scrubFrames = ((target - _scrubOrigin).inMicroseconds /
+              _frameDuration.inMicroseconds)
+          .round();
+    });
+    _requestSeek(target);
+  }
+
+  /// Seek berantai: satu seek berjalan, sisanya hanya target terakhir
+  /// (tidak menumpuk antrean seek saat jari bergerak cepat).
+  Future<void> _requestSeek(Duration target) async {
+    if (_seekInFlight) {
+      _pendingSeek = target;
+      return;
+    }
+    _seekInFlight = true;
+    var next = target;
+    while (true) {
+      try {
+        await widget.player.seek(next);
+      } catch (e) {
+        debugPrint('Seek scrub gagal: $e');
+      }
+      final pending = _pendingSeek;
+      _pendingSeek = null;
+      if (pending == null || pending == next) break;
+      next = pending;
+    }
+    _seekInFlight = false;
+  }
+
+  Future<void> _onScrubEnd() async {
+    // Tunggu seek terakhir selesai sebelum melanjutkan putar.
+    while (_seekInFlight) {
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+    if (_scrubWasPlaying) await widget.player.play();
+    if (mounted) setState(() => _scrubbing = false);
   }
 
   void _cycleFit() {
@@ -291,6 +396,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         _seekRelative(const Duration(seconds: 10));
         _setVisible(true);
       },
+      onScrubStart: _onScrubStart,
+      onScrubUpdate: _onScrubUpdate,
+      onScrubEnd: _onScrubEnd,
       child: Container(
         color: Colors.transparent,
         child: Stack(
@@ -318,6 +426,17 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 ),
               ),
             ),
+
+            // Overlay scrub: waktu presisi ms + selisih frame
+            if (_scrubbing)
+              Center(
+                child: IgnorePointer(
+                  child: _ScrubOverlay(
+                    time: _formatPrecise(_scrubTarget),
+                    frames: _scrubFrames,
+                  ),
+                ),
+              ),
 
             // Label ukuran tampilan (sebentar, di tengah)
             Center(
@@ -531,12 +650,69 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
+  /// `mm:ss.mmm` (atau `h:mm:ss.mmm`) untuk overlay scrub.
+  String _formatPrecise(Duration d) {
+    final ms = (d.inMilliseconds % 1000).toString().padLeft(3, '0');
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    final m = (d.inMinutes % 60).toString().padLeft(2, '0');
+    return d.inHours > 0 ? '${d.inHours}:$m:$s.$ms' : '$m:$s.$ms';
+  }
+
   String _formatDuration(Duration duration) {
     String twoDigits(int n) => n.toString().padLeft(2, "0");
     String twoDigitMinutes = twoDigits(duration.inMinutes.remainder(60));
     String twoDigitSeconds = twoDigits(duration.inSeconds.remainder(60));
     if (duration.inHours > 0) return "${twoDigits(duration.inHours)}:$twoDigitMinutes:$twoDigitSeconds";
     return "$twoDigitMinutes:$twoDigitSeconds";
+  }
+}
+
+/// Overlay scrub: waktu besar + selisih frame dari titik awal.
+class _ScrubOverlay extends StatelessWidget {
+  const _ScrubOverlay({required this.time, required this.frames});
+
+  final String time;
+  final int frames;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    const tabular = [FontFeature.tabularFigures()];
+    final delta = frames == 0
+        ? '0 frame'
+        : '${frames > 0 ? '+' : '−'}${frames.abs()} frame';
+
+    return Semantics(
+      liveRegion: true,
+      label: 'Posisi $time, $delta',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              time,
+              style: text.headlineMedium?.copyWith(
+                color: Colors.white,
+                fontFeatures: tabular,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              delta,
+              style: text.labelLarge?.copyWith(
+                color: Colors.white.withValues(alpha: 0.75),
+                fontFeatures: tabular,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

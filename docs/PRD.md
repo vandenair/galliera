@@ -13,7 +13,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | Fase | Isi | Status |
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
-| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Sebagian (Tema, GIF, gestur kecerahan/volume) |
+| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | Belum |
 | 3 | Halaman Album baru, buat album, grup album | Belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
@@ -41,9 +41,9 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 
 **Gestur video**
 - Geser vertikal sisi kiri = kecerahan (hanya layar aplikasi, dikembalikan saat keluar viewer); sisi kanan = volume. Tampilkan indikator persen. — selesai: volume = volume media HP (sinkron dengan tombol fisik); tombol volume fisik di viewer memakai indikator aplikasi, bukan panel sistem.
-- Tahan lalu geser horizontal = scrub halus per frame/milidetik (bukan per detik). Harus tidak bentrok dengan swipe antar video: aktif hanya setelah long-press.
-- Haptic ringan per langkah frame dan saat menyentuh batas.
-- Coach mark sekali saat pertama membuka video (bisa dilewati, disimpan di preferensi lokal).
+- Tahan lalu geser horizontal = scrub halus per frame/milidetik (bukan per detik). Harus tidak bentrok dengan swipe antar video: aktif hanya setelah long-press. — selesai: 6 dp per frame (fps dari track, cadangan 30), overlay mm:ss.mmm + selisih frame, jeda selama scrub lalu kembali ke keadaan sebelumnya; sensitivitas disesuaikan setelah uji.
+- Haptic ringan per langkah frame dan saat menyentuh batas. — selesai.
+- Coach mark sekali saat pertama membuka video (bisa dilewati, disimpan di preferensi lokal). — selesai (`shared_preferences`, kunci `coach_video_gestures_v1`).
 
 ## Fase 2 — Data lokal dan organisasi
 
