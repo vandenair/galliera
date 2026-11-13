@@ -11,7 +11,7 @@ class AssetTile extends StatefulWidget {
     super.key,
     required this.asset,
     required this.onTap,
-    this.radius = 14,
+    this.radius = AppRadius.xs,
     this.showDuration = true,
   });
 
@@ -55,7 +55,8 @@ class _AssetTileState extends State<AssetTile> {
     final isVideo = widget.asset.type == AssetType.video;
 
     return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      // Placeholder polos (tanpa spinner per tile) sesuai DESIGN.md.
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(widget.radius),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -64,13 +65,11 @@ class _AssetTileState extends State<AssetTile> {
           fit: StackFit.expand,
           children: [
             if (_bytes != null)
-              Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true)
-            else
-              const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+              Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true),
             if (isVideo && widget.showDuration)
               Positioned(
-                right: 8,
-                bottom: 8,
+                right: AppSpacing.xs,
+                bottom: AppSpacing.xs,
                 child: _DurationBadge(seconds: widget.asset.duration),
               ),
           ],

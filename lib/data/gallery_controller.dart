@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'gallery_repository.dart';
 
@@ -25,6 +26,12 @@ class GalleryController extends ChangeNotifier {
   bool hasMore = false;
   bool isLoadingMore = false;
 
+  /// Jumlah kolom grid foto (pinch 2 jari), diingat di preferensi lokal.
+  static const minGridColumns = 3;
+  static const maxGridColumns = 5;
+  static const _gridColumnsKey = 'grid_columns_v1';
+  int gridColumns = 4;
+
   // Debounce untuk perubahan galeri (mis. setelah simpan screenshot/GIF),
   // agar satu burst notifikasi tidak memicu banyak refresh beruntun.
   Timer? _changeDebounce;
@@ -41,6 +48,7 @@ class GalleryController extends ChangeNotifier {
   Future<void> bootstrap() async {
     status = GalleryStatus.loading;
     notifyListeners();
+    await _loadGridColumns();
 
     try {
       permission = await _repository.requestAccess();
@@ -106,6 +114,33 @@ class GalleryController extends ChangeNotifier {
       isLoadingMore = false;
       notifyListeners();
     }
+  }
+
+  Future<void> _loadGridColumns() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getInt(_gridColumnsKey);
+      if (saved != null) {
+        gridColumns = saved.clamp(minGridColumns, maxGridColumns);
+      }
+    } catch (e) {
+      debugPrint('Baca jumlah kolom gagal: $e');
+    }
+  }
+
+  void setGridColumns(int value) {
+    final next = value.clamp(minGridColumns, maxGridColumns);
+    if (next == gridColumns) return;
+    gridColumns = next;
+    notifyListeners();
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_gridColumnsKey, next);
+      } catch (e) {
+        debugPrint('Simpan jumlah kolom gagal: $e');
+      }
+    }());
   }
 
   void setSearch(String value) {

@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../data/gallery_controller.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
+import '../../widgets/pinch_grid_columns.dart';
 import '../viewer/media_viewer_page.dart';
 
 class AlbumsPage extends StatelessWidget {
   const AlbumsPage({super.key, required this.controller});
 
   final GalleryController controller;
+
+  /// Grid album 3 kolom (mock Album).
+  static const _columns = 3;
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +24,8 @@ class AlbumsPage extends StatelessWidget {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(onRequest: controller.bootstrap);
         }
-        if (controller.status == GalleryStatus.loading && controller.albums.isEmpty) {
+        if (controller.status == GalleryStatus.loading &&
+            controller.albums.isEmpty) {
           return const Center(child: CircularProgressIndicator());
         }
 
@@ -28,33 +34,49 @@ class AlbumsPage extends StatelessWidget {
           slivers: [
             const SliverAppBar(pinned: true, title: Text('Album')),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: 0.92,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final album = albums[index];
-                    return _AlbumCard(
-                      album: album,
-                      onOpen: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => AlbumDetailPage(
-                              album: album,
-                              controller: controller,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.sm,
+                AppSpacing.lg,
+                AppSpacing.xl,
+              ),
+              sliver: SliverLayoutBuilder(
+                builder: (context, constraints) {
+                  const gap = AppSpacing.md;
+                  final cell =
+                      (constraints.crossAxisExtent - gap * (_columns - 1)) /
+                      _columns;
+                  // Tinggi teks di bawah cover: jarak + labelLarge (20) +
+                  // labelMedium (16), ikut skala font sistem.
+                  final scaler = MediaQuery.textScalerOf(context);
+                  final textHeight =
+                      AppSpacing.sm + scaler.scale(20) + scaler.scale(16) + 2;
+
+                  return SliverGrid(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: _columns,
+                      mainAxisSpacing: AppSpacing.lg,
+                      crossAxisSpacing: gap,
+                      mainAxisExtent: cell + textHeight,
+                    ),
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      final album = albums[index];
+                      return _AlbumCard(
+                        album: album,
+                        onOpen: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => AlbumDetailPage(
+                                album: album,
+                                controller: controller,
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                  childCount: albums.length,
-                ),
+                          );
+                        },
+                      );
+                    }, childCount: albums.length),
+                  );
+                },
               ),
             ),
           ],
@@ -72,42 +94,58 @@ class _AlbumCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final name = album.isAll ? 'Semua' : album.name;
+
     return FutureBuilder<List<AssetEntity>>(
       future: album.getAssetListRange(start: 0, end: 1),
       builder: (context, snapshot) {
         final cover = snapshot.data?.firstOrNull;
-        return GestureDetector(
-          onTap: onOpen,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: cover == null
-                    ? Material(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(18),
-                      )
-                    : AssetTile(asset: cover, radius: 18, onTap: onOpen, showDuration: false),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                album.isAll ? 'Semua' : album.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              FutureBuilder<int>(
-                future: album.assetCountAsync,
-                builder: (context, count) {
-                  return Text(
-                    '${count.data ?? 0}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55),
-                    ),
-                  );
-                },
-              ),
-            ],
+        return Semantics(
+          button: true,
+          label: 'Album $name',
+          child: GestureDetector(
+            onTap: onOpen,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: cover == null
+                      ? Material(
+                          color: theme.colorScheme.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                        )
+                      : AssetTile(
+                          asset: cover,
+                          radius: AppRadius.md,
+                          onTap: onOpen,
+                          showDuration: false,
+                        ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                FutureBuilder<int>(
+                  future: album.assetCountAsync,
+                  builder: (context, count) {
+                    return Text(
+                      _formatCount(count.data ?? 0),
+                      maxLines: 1,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -115,8 +153,23 @@ class _AlbumCard extends StatelessWidget {
   }
 }
 
+/// Angka dengan pemisah ribuan gaya Indonesia: 1284 menjadi "1.284".
+String _formatCount(int value) {
+  final digits = value.toString();
+  final buffer = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
+    buffer.write(digits[i]);
+  }
+  return buffer.toString();
+}
+
 class AlbumDetailPage extends StatefulWidget {
-  const AlbumDetailPage({super.key, required this.album, required this.controller});
+  const AlbumDetailPage({
+    super.key,
+    required this.album,
+    required this.controller,
+  });
 
   final AssetPathEntity album;
   final GalleryController controller;
@@ -136,8 +189,12 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+
     return Scaffold(
-      appBar: AppBar(title: Text(widget.album.isAll ? 'Semua' : widget.album.name)),
+      appBar: AppBar(
+        title: Text(widget.album.isAll ? 'Semua' : widget.album.name),
+      ),
       body: FutureBuilder<List<AssetEntity>>(
         future: _future,
         builder: (context, snapshot) {
@@ -148,27 +205,54 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           if (assets.isEmpty) {
             return const EmptyGalleryView(message: 'Album kosong');
           }
-          return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              mainAxisSpacing: 6,
-              crossAxisSpacing: 6,
-            ),
-            itemCount: assets.length,
-            itemBuilder: (context, index) {
-              final asset = assets[index];
-              return AssetTile(
-                asset: asset,
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => MediaViewerPage(assets: assets, initialIndex: index),
-                    ),
+
+          // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
+          return ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => PinchGridColumns(
+              columns: controller.gridColumns,
+              min: GalleryController.minGridColumns,
+              max: GalleryController.maxGridColumns,
+              onChanged: controller.setGridColumns,
+              builder: (context, physics) => GridView.builder(
+                physics: physics,
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                  AppSpacing.lg,
+                  AppSpacing.xl,
+                ),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: controller.gridColumns,
+                  mainAxisSpacing: AppSpacing.grid,
+                  crossAxisSpacing: AppSpacing.grid,
+                ),
+                itemCount: assets.length,
+                // Aturan performa #1: key + findChildIndexCallback.
+                findChildIndexCallback: (key) {
+                  final id = (key as ValueKey<String>).value;
+                  final i = assets.indexWhere((a) => a.id == id);
+                  return i >= 0 ? i : null;
+                },
+                itemBuilder: (context, index) {
+                  final asset = assets[index];
+                  return AssetTile(
+                    key: ValueKey(asset.id),
+                    asset: asset,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MediaViewerPage(
+                            assets: assets,
+                            initialIndex: index,
+                          ),
+                        ),
+                      );
+                    },
                   );
                 },
-              );
-            },
+              ),
+            ),
           );
         },
       ),
