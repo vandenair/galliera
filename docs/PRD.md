@@ -37,6 +37,8 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - Ikon ukuran tampilan: Pas (contain) → Isi layar (cover) → Regangkan (fill), label singkat saat diganti.
 - Ikon putar layar portrait ↔ landscape atas permintaan pengguna (tidak otomatis); orientasi bebas lagi saat keluar viewer.
 
+**Lanjutan scrub (backlog)**: sensitivitas dinamis — geser pelan = per frame (6 dp sudah terasa pas), geser cepat = lompatan makin besar (akselerasi berdasarkan kecepatan jari), agar bisa pindah jauh tanpa melepas scrub.
+
 **Lanjutan GIF (backlog)**: preview instan — ketiga mode (Maju/Mundur/Keduanya) disiapkan sekaligus saat halaman dibuka, sehingga ganti mode tanpa menunggu; render ulang hanya saat rentang berubah.
 
 **Gestur video**
