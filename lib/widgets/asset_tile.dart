@@ -1,7 +1,10 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
+
+import '../core/theme/app_theme.dart';
 
 class AssetTile extends StatefulWidget {
   const AssetTile({
@@ -88,15 +91,26 @@ class _DurationBadge extends StatelessWidget {
     final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
     final secs = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
 
+    final media = GallieraColors.of(context);
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: media.onMedia,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        );
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.fromLTRB(2, 1, 6, 1),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.62),
-        borderRadius: BorderRadius.circular(8),
+        color: media.mediaScrim,
+        borderRadius: BorderRadius.circular(AppRadius.xs),
       ),
-      child: Text(
-        '$minutes:$secs',
-        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Symbols.play_arrow_rounded, fill: 1, size: 14, color: media.onMedia),
+          const SizedBox(width: 2),
+          Text('$minutes:$secs', style: style),
+        ],
       ),
     );
   }

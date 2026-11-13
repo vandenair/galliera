@@ -4,9 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
+
+import '../../data/media_tools.dart';
+import '../../features/gif/gif_editor_page.dart';
 
 class CustomVideoControls extends StatefulWidget {
   final Player player;
@@ -28,8 +28,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   double _dragValue = 0.0;
   bool _isDragging = false;
 
-  // Screenshot preview state
-  Uint8List? _screenshotPreview;
+  // Thumbnail konfirmasi simpan (screenshot / GIF), kiri bawah
+  Uint8List? _savedPreview;
+  Timer? _savedPreviewTimer;
   AnimationController? _previewAnimController;
   Animation<double>? _previewAnim;
 
@@ -50,6 +51,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   @override
   void dispose() {
+    _savedPreviewTimer?.cancel();
     _previewAnimController?.dispose();
     super.dispose();
   }
@@ -80,36 +82,41 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       if (bytes == null || !mounted) return;
 
       // Tampilkan preview DULU (prioritas UX), decode downscaled lewat cacheWidth
-      setState(() => _screenshotPreview = bytes);
-      _previewAnimController?.forward(from: 0.0);
+      _showSavedPreview(bytes);
 
       // Simpan ke galeri di background, tidak menahan UI thread
       unawaited(PhotoManager.editor.saveImage(
         bytes,
         filename: 'Screenshot_${DateTime.now().millisecondsSinceEpoch}.jpg',
       ));
-
-      // Hilangkan preview setelah 2.5 detik
-      Future.delayed(const Duration(milliseconds: 2500), () {
-        if (mounted) {
-          _previewAnimController?.reverse().then((_) {
-            if (mounted) setState(() => _screenshotPreview = null);
-          });
-        }
-      });
     } catch (e) {
       debugPrint("Screenshot error: $e");
     }
   }
 
-  void _openGifEditor() {
+  /// Thumbnail berborder putih di kiri bawah sebagai konfirmasi simpan
+  /// (pengganti snackbar sukses). Hilang sendiri setelah 2,5 detik.
+  void _showSavedPreview(Uint8List bytes) {
+    _savedPreviewTimer?.cancel();
+    setState(() => _savedPreview = bytes);
+    _previewAnimController?.forward(from: 0.0);
+
+    _savedPreviewTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (!mounted) return;
+      _previewAnimController?.reverse().then((_) {
+        if (mounted) setState(() => _savedPreview = null);
+      });
+    });
+  }
+
+  Future<void> _openGifEditor() async {
     if (widget.videoPath.isEmpty) return;
 
     widget.player.pause();
     final currentPosition = widget.player.state.position;
     final totalDuration = widget.player.state.duration;
 
-    Navigator.of(context).push(
+    final gifPath = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => GifEditorPage(
           videoPath: widget.videoPath,
@@ -118,6 +125,36 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         ),
       ),
     );
+    if (gifPath == null) return;
+
+    try {
+      // GIF hasil render kecil (beberapa MB); dimuat sekali untuk thumbnail.
+      final bytes = await File(gifPath).readAsBytes();
+      if (mounted) _showSavedPreview(bytes);
+    } catch (e) {
+      debugPrint('Baca GIF gagal: $e');
+    }
+
+    // Simpan ke galeri di background, lalu hapus file sementara.
+    unawaited(_saveGif(gifPath));
+  }
+
+  Future<void> _saveGif(String path) async {
+    try {
+      await PhotoManager.editor.saveImageWithPath(
+        path,
+        title: 'GIF_${DateTime.now().millisecondsSinceEpoch}.gif',
+      );
+    } catch (e) {
+      debugPrint('Simpan GIF gagal: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('GIF gagal disimpan ke galeri.')),
+        );
+      }
+    } finally {
+      await GifRenderer.deleteTemp(path);
+    }
   }
 
   @override
@@ -258,7 +295,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             ),
 
             // Screenshot preview thumbnail (One UI style, kiri bawah)
-            if (_screenshotPreview != null && _previewAnim != null)
+            if (_savedPreview != null && _previewAnim != null)
               Positioned(
                 left: 16,
                 bottom: 100,
@@ -284,7 +321,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(6),
                         child: Image.memory(
-                          _screenshotPreview!,
+                          _savedPreview!,
                           fit: BoxFit.cover,
                           gaplessPlayback: true,
                           // Decode versi kecil saja untuk preview → tidak jank
@@ -308,357 +345,5 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     String twoDigitSeconds = twoDigits(duration.inSeconds.remainder(60));
     if (duration.inHours > 0) return "${twoDigits(duration.inHours)}:$twoDigitMinutes:$twoDigitSeconds";
     return "$twoDigitMinutes:$twoDigitSeconds";
-  }
-}
-
-// ===========================================================================
-// GIF EDITOR PAGE — Full page trimmer ala One UI Gallery
-// ===========================================================================
-
-class GifEditorPage extends StatefulWidget {
-  final String videoPath;
-  final Duration totalDuration;
-  final Duration currentPosition;
-
-  const GifEditorPage({
-    super.key,
-    required this.videoPath,
-    required this.totalDuration,
-    required this.currentPosition,
-  });
-
-  @override
-  State<GifEditorPage> createState() => _GifEditorPageState();
-}
-
-class _GifEditorPageState extends State<GifEditorPage> {
-  late double _trimStart;
-  late double _trimEnd;
-  late double _maxDuration;
-  final double _maxGifDuration = 10.0;
-
-  bool _isGenerating = false;
-
-  bool _draggingLeft = false;
-  bool _draggingRight = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _maxDuration = widget.totalDuration.inMilliseconds / 1000.0;
-    final current = widget.currentPosition.inMilliseconds / 1000.0;
-
-    _trimStart = current;
-    _trimEnd = (current + 3.0).clamp(0.0, _maxDuration);
-
-    if (_trimEnd - _trimStart < 1.0 && _maxDuration > 1.0) {
-      _trimStart = (_trimEnd - 3.0).clamp(0.0, _maxDuration);
-    }
-  }
-
-  String _formatTime(double seconds) {
-    final dur = Duration(milliseconds: (seconds * 1000).toInt());
-    final m = dur.inMinutes.toString().padLeft(2, '0');
-    final s = (dur.inSeconds % 60).toString().padLeft(2, '0');
-    return "$m:$s";
-  }
-
-  Future<void> _generateGif() async {
-    setState(() => _isGenerating = true);
-
-    try {
-      final tempDir = await getTemporaryDirectory();
-      final outputPath =
-          '${tempDir.path}/output_${DateTime.now().millisecondsSinceEpoch}.gif';
-      final duration = _trimEnd - _trimStart;
-
-      final command =
-          '-ss $_trimStart -t $duration -i "${widget.videoPath}" '
-          '-vf "fps=10,scale=480:-1:flags=lanczos" -loop 0 "$outputPath"';
-
-      final session = await FFmpegKit.execute(command);
-      final returnCode = await session.getReturnCode();
-
-      if (ReturnCode.isSuccess(returnCode)) {
-        final bytes = await File(outputPath).readAsBytes();
-        await PhotoManager.editor.saveImage(
-          bytes,
-          filename: 'GIF_${DateTime.now().millisecondsSinceEpoch}.gif',
-        );
-
-        if (mounted) {
-          Navigator.pop(context);
-        }
-      } else {
-        throw Exception('Proses FFmpeg gagal.');
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isGenerating = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final gifDuration = _trimEnd - _trimStart;
-
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: const Text('Buat GIF'),
-        actions: [
-          if (!_isGenerating)
-            TextButton.icon(
-              onPressed: _generateGif,
-              icon: const Icon(Icons.check, color: Colors.white),
-              label: const Text('Simpan', style: TextStyle(color: Colors.white)),
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          const Spacer(),
-
-          Column(
-            children: [
-              Text(
-                '${_formatTime(_trimStart)} — ${_formatTime(_trimEnd)}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 1.2,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '${gifDuration.toStringAsFixed(1)} detik',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.7),
-                    fontSize: 14,
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          const Spacer(),
-
-          // === TRIMMER UI ===
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                return _buildTrimmer(constraints.maxWidth);
-              },
-            ),
-          ),
-
-          const SizedBox(height: 16),
-
-          Text(
-            'Maks ${_maxGifDuration.toInt()} detik',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.4),
-              fontSize: 12,
-            ),
-          ),
-
-          const SizedBox(height: 32),
-
-          if (_isGenerating)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 40),
-              child: Column(
-                children: [
-                  SizedBox(
-                    width: 48, height: 48,
-                    child: CircularProgressIndicator(
-                      color: Colors.blueAccent,
-                      strokeWidth: 3,
-                    ),
-                  ),
-                  SizedBox(height: 12),
-                  Text('Membuat GIF...', style: TextStyle(color: Colors.white54)),
-                ],
-              ),
-            )
-          else
-            const SizedBox(height: 40),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTrimmer(double totalWidth) {
-    if (_maxDuration <= 0) return const SizedBox.shrink();
-
-    const handleWidth = 16.0;
-    final trackWidth = totalWidth - handleWidth * 2;
-
-    final leftFrac = _trimStart / _maxDuration;
-    final rightFrac = _trimEnd / _maxDuration;
-
-    final leftPos = leftFrac * trackWidth;
-    final rightPos = rightFrac * trackWidth;
-    final selectedWidth = rightPos - leftPos;
-
-    return SizedBox(
-      height: 56,
-      child: GestureDetector(
-        onHorizontalDragStart: (details) {
-          final dx = details.localPosition.dx;
-          final leftHandleCenter = handleWidth + leftPos;
-          final rightHandleCenter = handleWidth + rightPos;
-
-          if ((dx - leftHandleCenter).abs() < (dx - rightHandleCenter).abs()) {
-            _draggingLeft = true;
-            _draggingRight = false;
-          } else {
-            _draggingLeft = false;
-            _draggingRight = true;
-          }
-        },
-        onHorizontalDragUpdate: (details) {
-          final secondsPerPixel = _maxDuration / trackWidth;
-          final delta = details.delta.dx * secondsPerPixel;
-
-          setState(() {
-            if (_draggingLeft) {
-              _trimStart = (_trimStart + delta).clamp(0.0, _trimEnd - 0.5);
-              if (_trimEnd - _trimStart > _maxGifDuration) {
-                _trimStart = _trimEnd - _maxGifDuration;
-              }
-            } else if (_draggingRight) {
-              _trimEnd = (_trimEnd + delta).clamp(_trimStart + 0.5, _maxDuration);
-              if (_trimEnd - _trimStart > _maxGifDuration) {
-                _trimEnd = _trimStart + _maxGifDuration;
-              }
-            }
-          });
-        },
-        onHorizontalDragEnd: (_) {
-          _draggingLeft = false;
-          _draggingRight = false;
-        },
-        child: Stack(
-          children: [
-            Positioned(
-              left: handleWidth,
-              right: handleWidth,
-              top: 8,
-              bottom: 8,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-            ),
-            Positioned(
-              left: handleWidth + leftPos,
-              top: 8,
-              bottom: 8,
-              width: selectedWidth,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.blueAccent.withValues(alpha: 0.35),
-                  border: const Border.symmetric(
-                    horizontal: BorderSide(color: Colors.blueAccent, width: 2),
-                  ),
-                ),
-              ),
-            ),
-            if (leftPos > 0)
-              Positioned(
-                left: handleWidth,
-                top: 8,
-                bottom: 8,
-                width: leftPos,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.5),
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(6),
-                      bottomLeft: Radius.circular(6),
-                    ),
-                  ),
-                ),
-              ),
-            if (rightPos < trackWidth)
-              Positioned(
-                left: handleWidth + rightPos,
-                top: 8,
-                bottom: 8,
-                width: trackWidth - rightPos,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.5),
-                    borderRadius: const BorderRadius.only(
-                      topRight: Radius.circular(6),
-                      bottomRight: Radius.circular(6),
-                    ),
-                  ),
-                ),
-              ),
-            Positioned(
-              left: leftPos,
-              top: 0,
-              bottom: 0,
-              width: handleWidth,
-              child: const _TrimHandle(isLeft: true),
-            ),
-            Positioned(
-              left: handleWidth + rightPos,
-              top: 0,
-              bottom: 0,
-              width: handleWidth,
-              child: const _TrimHandle(isLeft: false),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TrimHandle extends StatelessWidget {
-  final bool isLeft;
-  const _TrimHandle({required this.isLeft});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.blueAccent,
-        borderRadius: BorderRadius.horizontal(
-          left: isLeft ? const Radius.circular(6) : Radius.zero,
-          right: isLeft ? Radius.zero : const Radius.circular(6),
-        ),
-      ),
-      child: Center(
-        child: Container(
-          width: 3,
-          height: 20,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-      ),
-    );
   }
 }
