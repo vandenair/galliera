@@ -1,11 +1,21 @@
 package com.example.galliera
 
+import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    /// Saat true (viewer terbuka), tombol volume fisik ditangani di sini
+    /// tanpa panel volume sistem; Flutter menampilkan indikatornya sendiri
+    /// lewat listener volume.
+    private var interceptVolumeKeys = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Izinkan konten digambar di area poni/punch-hole pada sisi pendek
@@ -19,5 +29,41 @@ class MainActivity : FlutterActivity() {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/volume_keys")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setIntercept" -> {
+                        interceptVolumeKeys = call.arguments as? Boolean ?: false
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    // dispatchKeyEvent dipanggil paling awal (sebelum Flutter memproses
+    // tombol), jadi pencegatan tidak bergantung pada alur key event Flutter.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        if (interceptVolumeKeys &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            // Tahan tombol = event berulang (repeatCount > 0) → ikut naik/turun.
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                audio.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE
+                    else AudioManager.ADJUST_LOWER,
+                    0, // tanpa FLAG_SHOW_UI → panel sistem tidak muncul
+                )
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 }

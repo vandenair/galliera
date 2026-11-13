@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../player/widgets/custom_video_control.dart';
+import '../../player/widgets/video_gesture_layer.dart';
 
 class MediaViewerPage extends StatefulWidget {
   const MediaViewerPage({
@@ -36,6 +37,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   final ValueNotifier<BoxFit> _videoFit = ValueNotifier(BoxFit.contain);
 
   bool? _immersive;
+
+  /// Kecerahan & volume; kecerahan dikembalikan saat viewer ditutup.
+  final VideoAdjustController _adjust = VideoAdjustController();
 
   // Jarak aman stabil untuk kontrol video. Dalam mode imersif inset system
   // bar menjadi 0, lalu kembali saat bar muncul; memakai nilai terbesar yang
@@ -70,6 +74,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _pages = PageController(initialPage: widget.initialIndex);
     _controlsVisible.addListener(_syncSystemUi);
     _syncSystemUi();
+    _adjust.init();
   }
 
   @override
@@ -77,6 +82,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.removeListener(_syncSystemUi);
     _controlsVisible.dispose();
     _videoFit.dispose();
+    _adjust.dispose();
     _pages.dispose();
     // Kembalikan system bar & orientasi seperti semula.
     SystemChrome.setEnabledSystemUIMode(
@@ -144,23 +150,35 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-      body: PageView.builder(
-        controller: _pages,
-        itemCount: widget.assets.length,
-        onPageChanged: _onPageChanged,
-        itemBuilder: (context, index) {
-          final asset = widget.assets[index];
-          if (asset.type == AssetType.video) {
-            return _VideoView(
-              asset: asset,
-              active: index == _index,
-              controlsVisible: _controlsVisible,
-              fit: _videoFit,
-              safePadding: safePadding,
-            );
-          }
-          return _ImageView(asset: asset);
-        },
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _pages,
+            itemCount: widget.assets.length,
+            onPageChanged: _onPageChanged,
+            itemBuilder: (context, index) {
+              final asset = widget.assets[index];
+              if (asset.type == AssetType.video) {
+                return _VideoView(
+                  asset: asset,
+                  active: index == _index,
+                  controlsVisible: _controlsVisible,
+                  fit: _videoFit,
+                  safePadding: safePadding,
+                  adjust: _adjust,
+                );
+              }
+              return _ImageView(asset: asset);
+            },
+          ),
+          // Indikator kecerahan/volume (gestur & tombol volume fisik),
+          // di atas semua halaman agar juga tampil di halaman foto.
+          Align(
+            alignment: const Alignment(0, -0.55),
+            child: VideoAdjustIndicator(adjust: _adjust),
+          ),
+        ],
       ),
     );
   }
@@ -199,6 +217,7 @@ class _VideoView extends StatefulWidget {
     required this.controlsVisible,
     required this.fit,
     required this.safePadding,
+    required this.adjust,
   });
 
   final AssetEntity asset;
@@ -206,6 +225,7 @@ class _VideoView extends StatefulWidget {
   final ValueNotifier<bool> controlsVisible;
   final ValueNotifier<BoxFit> fit;
   final EdgeInsets safePadding;
+  final VideoAdjustController adjust;
 
   @override
   State<_VideoView> createState() => _VideoViewState();
@@ -279,6 +299,7 @@ class _VideoViewState extends State<_VideoView> {
           visible: widget.controlsVisible,
           fit: widget.fit,
           safePadding: widget.safePadding,
+          adjust: widget.adjust,
         ),
       ],
     );

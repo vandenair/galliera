@@ -13,7 +13,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | Fase | Isi | Status |
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
-| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Sebagian (Tema, GIF) |
+| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Sebagian (Tema, GIF, gestur kecerahan/volume) |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | Belum |
 | 3 | Halaman Album baru, buat album, grup album | Belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
@@ -40,7 +40,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 **Lanjutan GIF (backlog)**: preview instan — ketiga mode (Maju/Mundur/Keduanya) disiapkan sekaligus saat halaman dibuka, sehingga ganti mode tanpa menunggu; render ulang hanya saat rentang berubah.
 
 **Gestur video**
-- Geser vertikal sisi kiri = kecerahan (hanya layar aplikasi, dikembalikan saat keluar viewer); sisi kanan = volume. Tampilkan indikator persen.
+- Geser vertikal sisi kiri = kecerahan (hanya layar aplikasi, dikembalikan saat keluar viewer); sisi kanan = volume. Tampilkan indikator persen. — selesai: volume = volume media HP (sinkron dengan tombol fisik); tombol volume fisik di viewer memakai indikator aplikasi, bukan panel sistem.
 - Tahan lalu geser horizontal = scrub halus per frame/milidetik (bukan per detik). Harus tidak bentrok dengan swipe antar video: aktif hanya setelah long-press.
 - Haptic ringan per langkah frame dan saat menyentuh batas.
 - Coach mark sekali saat pertama membuka video (bisa dilewati, disimpan di preferensi lokal).

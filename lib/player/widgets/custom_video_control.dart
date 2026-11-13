@@ -8,6 +8,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../data/media_tools.dart';
 import '../../features/gif/gif_editor_page.dart';
+import 'video_gesture_layer.dart';
 
 /// Kontrol video layar penuh.
 ///
@@ -24,6 +25,9 @@ class CustomVideoControls extends StatefulWidget {
   /// dipakai sebagai ganti SafeArea agar kontrol tidak melompat.
   final EdgeInsets safePadding;
 
+  /// Kecerahan & volume (milik viewer).
+  final VideoAdjustController adjust;
+
   const CustomVideoControls({
     super.key,
     required this.player,
@@ -32,6 +36,7 @@ class CustomVideoControls extends StatefulWidget {
     required this.visible,
     required this.fit,
     required this.safePadding,
+    required this.adjust,
   });
 
   @override
@@ -271,38 +276,25 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
     final safe = widget.safePadding;
 
-    return GestureDetector(
+    // Tap = tampil/sembunyi kontrol; double-tap kiri/kanan = ±10 detik;
+    // geser vertikal kiri/kanan = kecerahan/volume.
+    return VideoGestureLayer(
+      adjust: widget.adjust,
       onTap: _toggleControls,
+      onDoubleTapLeft: () {
+        _seekRelative(const Duration(seconds: -10));
+        _setVisible(true);
+      },
+      onDoubleTapRight: () {
+        _seekRelative(const Duration(seconds: 10));
+        _setVisible(true);
+      },
       child: Container(
         color: Colors.transparent,
         child: Stack(
           children: [
-            // Double-tap zones (kiri: -10s, kanan: +10s)
-            Positioned(
-              left: 0, top: 0, bottom: 0,
-              width: width / 2,
-              child: GestureDetector(
-                onDoubleTap: () {
-                  _seekRelative(const Duration(seconds: -10));
-                  _setVisible(true);
-                },
-                behavior: HitTestBehavior.translucent,
-              ),
-            ),
-            Positioned(
-              right: 0, top: 0, bottom: 0,
-              width: width / 2,
-              child: GestureDetector(
-                onDoubleTap: () {
-                  _seekRelative(const Duration(seconds: 10));
-                  _setVisible(true);
-                },
-                behavior: HitTestBehavior.translucent,
-              ),
-            ),
 
             // Kontrol overlay
             AnimatedOpacity(
