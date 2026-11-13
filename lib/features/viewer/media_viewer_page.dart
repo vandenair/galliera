@@ -37,6 +37,32 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   bool? _immersive;
 
+  // Jarak aman stabil untuk kontrol video. Dalam mode imersif inset system
+  // bar menjadi 0, lalu kembali saat bar muncul; memakai nilai terbesar yang
+  // pernah terlihat (per orientasi) agar kontrol tidak melompat. Viewer
+  // dibangun sejak frame pertama (bar masih tampil), jadi nilai awalnya benar.
+  EdgeInsets _stablePadding = EdgeInsets.zero;
+  Orientation? _paddingOrientation;
+
+  EdgeInsets _resolveStablePadding(BuildContext context) {
+    final current = MediaQuery.paddingOf(context);
+    final orientation = MediaQuery.orientationOf(context);
+    if (orientation != _paddingOrientation) {
+      _paddingOrientation = orientation;
+      // Orientasi berubah: mulai dari nilai sekarang (bisa 0 bila imersif)
+      // dan bertambah begitu bar muncul.
+      _stablePadding = current;
+    } else {
+      _stablePadding = EdgeInsets.fromLTRB(
+        current.left > _stablePadding.left ? current.left : _stablePadding.left,
+        current.top > _stablePadding.top ? current.top : _stablePadding.top,
+        current.right > _stablePadding.right ? current.right : _stablePadding.right,
+        current.bottom > _stablePadding.bottom ? current.bottom : _stablePadding.bottom,
+      );
+    }
+    return _stablePadding;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -68,15 +94,23 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     final immersive = _isVideo && !_controlsVisible.value;
     if (immersive == _immersive) return;
     _immersive = immersive;
-    if (immersive) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } else {
-      SystemChrome.setEnabledSystemUIMode(
-        SystemUiMode.manual,
-        overlays: SystemUiOverlay.values,
-      );
-    }
+    // edgeToEdge (bukan manual): bar transparan digambar DI ATAS konten,
+    // ukuran jendela tetap → video tidak naik/turun saat bar muncul.
+    SystemChrome.setEnabledSystemUIMode(
+      immersive ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
   }
+
+  /// Bar sistem transparan dengan ikon terang di atas viewer yang gelap.
+  static const _overlayStyle = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    statusBarBrightness: Brightness.dark,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness: Brightness.light,
+    systemNavigationBarContrastEnforced: false,
+  );
 
   void _onPageChanged(int value) {
     setState(() => _index = value);
@@ -87,6 +121,14 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   @override
   Widget build(BuildContext context) {
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _overlayStyle,
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
+    final safePadding = _resolveStablePadding(context);
     return Scaffold(
       backgroundColor: Colors.black,
       // Video memakai seluruh layar; AppBar hanya untuk foto (menimpa foto).
@@ -114,6 +156,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
               active: index == _index,
               controlsVisible: _controlsVisible,
               fit: _videoFit,
+              safePadding: safePadding,
             );
           }
           return _ImageView(asset: asset);
@@ -155,12 +198,14 @@ class _VideoView extends StatefulWidget {
     required this.active,
     required this.controlsVisible,
     required this.fit,
+    required this.safePadding,
   });
 
   final AssetEntity asset;
   final bool active;
   final ValueNotifier<bool> controlsVisible;
   final ValueNotifier<BoxFit> fit;
+  final EdgeInsets safePadding;
 
   @override
   State<_VideoView> createState() => _VideoViewState();
@@ -233,6 +278,7 @@ class _VideoViewState extends State<_VideoView> {
           title: widget.asset.title ?? 'Video',
           visible: widget.controlsVisible,
           fit: widget.fit,
+          safePadding: widget.safePadding,
         ),
       ],
     );

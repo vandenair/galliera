@@ -20,6 +20,10 @@ class CustomVideoControls extends StatefulWidget {
   final ValueNotifier<bool> visible;
   final ValueNotifier<BoxFit> fit;
 
+  /// Jarak aman yang stabil dari viewer (tidak menyusut saat imersif),
+  /// dipakai sebagai ganti SafeArea agar kontrol tidak melompat.
+  final EdgeInsets safePadding;
+
   const CustomVideoControls({
     super.key,
     required this.player,
@@ -27,6 +31,7 @@ class CustomVideoControls extends StatefulWidget {
     required this.title,
     required this.visible,
     required this.fit,
+    required this.safePadding,
   });
 
   @override
@@ -267,6 +272,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
+    final safe = widget.safePadding;
 
     return GestureDetector(
       onTap: _toggleControls,
@@ -306,7 +312,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 ignoring: !_visible,
                 child: Container(
                   color: Colors.black.withValues(alpha: 0.4),
-                  child: SafeArea(
+                  child: Padding(
+                    padding: safe,
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -337,7 +344,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             if (_savedPreview != null && _previewAnim != null)
               Positioned(
                 left: 16,
-                bottom: 100 + MediaQuery.paddingOf(context).bottom,
+                bottom: 100 + safe.bottom,
                 child: FadeTransition(
                   opacity: _previewAnim!,
                   child: ScaleTransition(
