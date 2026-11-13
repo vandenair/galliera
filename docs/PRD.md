@@ -31,6 +31,14 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - Kualitas lebih tinggi dari sekarang (10 fps, 480 px): pakai palette per klip (`palettegen` + `paletteuse`); fps/resolusi final diputuskan lewat uji ukuran file (mulai dari 15 fps, lebar 720 px).
 - Setelah simpan: thumbnail kiri bawah (pola screenshot), bukan snackbar.
 
+**Tampilan video** — selesai
+- Video memakai seluruh layar; tombol kembali + judul di bilah atas kontrol.
+- Kontrol tersembunyi saat video dibuka; saat tersembunyi mode imersif (status & navigation bar disembunyikan), dikembalikan saat keluar viewer.
+- Ikon ukuran tampilan: Pas (contain) → Isi layar (cover) → Regangkan (fill), label singkat saat diganti.
+- Ikon putar layar portrait ↔ landscape atas permintaan pengguna (tidak otomatis); orientasi bebas lagi saat keluar viewer.
+
+**Lanjutan GIF (backlog)**: preview instan — ketiga mode (Maju/Mundur/Keduanya) disiapkan sekaligus saat halaman dibuka, sehingga ganti mode tanpa menunggu; render ulang hanya saat rentang berubah.
+
 **Gestur video**
 - Geser vertikal sisi kiri = kecerahan (hanya layar aplikasi, dikembalikan saat keluar viewer); sisi kanan = volume. Tampilkan indikator persen.
 - Tahan lalu geser horizontal = scrub halus per frame/milidetik (bukan per detik). Harus tidak bentrok dengan swipe antar video: aktif hanya setelah long-press.

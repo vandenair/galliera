@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -25,40 +26,94 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   late final PageController _pages;
   late int _index;
 
+  /// Kontrol video tampil/tersembunyi. Satu sumber untuk semua halaman video;
+  /// juga menentukan mode imersif (status & navigation bar disembunyikan).
+  /// Awalnya tersembunyi: video baru dibuka tanpa kontrol.
+  final ValueNotifier<bool> _controlsVisible = ValueNotifier(false);
+
+  /// Ukuran tampilan video (Pas / Isi layar / Regangkan), berlaku selama
+  /// viewer terbuka.
+  final ValueNotifier<BoxFit> _videoFit = ValueNotifier(BoxFit.contain);
+
+  bool? _immersive;
+
   @override
   void initState() {
     super.initState();
     _index = widget.initialIndex;
     _pages = PageController(initialPage: widget.initialIndex);
+    _controlsVisible.addListener(_syncSystemUi);
+    _syncSystemUi();
   }
 
   @override
   void dispose() {
+    _controlsVisible.removeListener(_syncSystemUi);
+    _controlsVisible.dispose();
+    _videoFit.dispose();
     _pages.dispose();
+    // Kembalikan system bar & orientasi seperti semula.
+    SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.manual,
+      overlays: SystemUiOverlay.values,
+    );
+    SystemChrome.setPreferredOrientations(const []);
     super.dispose();
   }
 
   AssetEntity get _current => widget.assets[_index];
+  bool get _isVideo => _current.type == AssetType.video;
+
+  void _syncSystemUi() {
+    final immersive = _isVideo && !_controlsVisible.value;
+    if (immersive == _immersive) return;
+    _immersive = immersive;
+    if (immersive) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.manual,
+        overlays: SystemUiOverlay.values,
+      );
+    }
+  }
+
+  void _onPageChanged(int value) {
+    setState(() => _index = value);
+    // Video yang baru di-swipe mulai tanpa kontrol.
+    if (_isVideo) _controlsVisible.value = false;
+    _syncSystemUi();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(_current.title ?? 'Media', overflow: TextOverflow.ellipsis),
-      ),
+      // Video memakai seluruh layar; AppBar hanya untuk foto (menimpa foto).
+      // Untuk video, tombol kembali & judul ada di bilah atas kontrol.
+      extendBodyBehindAppBar: true,
+      appBar: _isVideo
+          ? null
+          : AppBar(
+              backgroundColor: Colors.black.withValues(alpha: 0.4),
+              foregroundColor: Colors.white,
+              title: Text(
+                _current.title ?? 'Media',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
       body: PageView.builder(
         controller: _pages,
         itemCount: widget.assets.length,
-        onPageChanged: (value) => setState(() => _index = value),
+        onPageChanged: _onPageChanged,
         itemBuilder: (context, index) {
           final asset = widget.assets[index];
           if (asset.type == AssetType.video) {
             return _VideoView(
               asset: asset,
               active: index == _index,
+              controlsVisible: _controlsVisible,
+              fit: _videoFit,
             );
           }
           return _ImageView(asset: asset);
@@ -98,10 +153,14 @@ class _VideoView extends StatefulWidget {
   const _VideoView({
     required this.asset,
     required this.active,
+    required this.controlsVisible,
+    required this.fit,
   });
 
   final AssetEntity asset;
   final bool active;
+  final ValueNotifier<bool> controlsVisible;
+  final ValueNotifier<BoxFit> fit;
 
   @override
   State<_VideoView> createState() => _VideoViewState();
@@ -157,20 +216,25 @@ class _VideoViewState extends State<_VideoView> {
     if (!_ready) {
       return const Center(child: CircularProgressIndicator());
     }
-    return Center(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Video(
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ValueListenableBuilder<BoxFit>(
+          valueListenable: widget.fit,
+          builder: (context, fit, _) => Video(
             controller: _controller,
             controls: NoVideoControls,
+            fit: fit,
           ),
-          CustomVideoControls(
-            player: _player,
-            videoPath: _videoPath ?? '',
-          ),
-        ],
-      ),
+        ),
+        CustomVideoControls(
+          player: _player,
+          videoPath: _videoPath ?? '',
+          title: widget.asset.title ?? 'Video',
+          visible: widget.controlsVisible,
+          fit: widget.fit,
+        ),
+      ],
     );
   }
 }

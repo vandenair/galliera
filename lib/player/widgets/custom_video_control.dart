@@ -1,32 +1,69 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../data/media_tools.dart';
 import '../../features/gif/gif_editor_page.dart';
 
+/// Kontrol video layar penuh.
+///
+/// Tampil/tersembunyi dikendalikan [visible] (milik viewer, yang juga
+/// mengatur mode imersif). Ukuran tampilan dikendalikan [fit].
 class CustomVideoControls extends StatefulWidget {
   final Player player;
   final String videoPath;
+  final String title;
+  final ValueNotifier<bool> visible;
+  final ValueNotifier<BoxFit> fit;
 
   const CustomVideoControls({
     super.key,
     required this.player,
     required this.videoPath,
+    required this.title,
+    required this.visible,
+    required this.fit,
   });
 
   @override
   State<CustomVideoControls> createState() => _CustomVideoControlsState();
 }
 
+/// Mode ukuran tampilan: urutan siklus tombol, ikon, dan nama.
+class _FitMode {
+  const _FitMode(this.fit, this.icon, this.label);
+
+  final BoxFit fit;
+  final IconData icon;
+  final String label;
+
+  static const all = [
+    _FitMode(BoxFit.contain, Symbols.fit_screen_rounded, 'Pas'),
+    _FitMode(BoxFit.cover, Symbols.zoom_out_map_rounded, 'Isi layar'),
+    _FitMode(BoxFit.fill, Symbols.settings_overscan_rounded, 'Regangkan'),
+  ];
+
+  static _FitMode of(BoxFit fit) =>
+      all.firstWhere((m) => m.fit == fit, orElse: () => all.first);
+
+  _FitMode get next => all[(all.indexOf(this) + 1) % all.length];
+}
+
 class _CustomVideoControlsState extends State<CustomVideoControls>
     with TickerProviderStateMixin {
-  bool _showControls = true;
+  static const _autoHideDelay = Duration(seconds: 3);
+
   double _dragValue = 0.0;
   bool _isDragging = false;
+  Timer? _hideTimer;
+
+  // Label singkat di tengah saat ukuran tampilan diganti.
+  _FitMode? _fitToast;
+  Timer? _fitToastTimer;
 
   // Thumbnail konfirmasi simpan (screenshot / GIF), kiri bawah
   Uint8List? _savedPreview;
@@ -34,10 +71,12 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   AnimationController? _previewAnimController;
   Animation<double>? _previewAnim;
 
+  bool get _visible => widget.visible.value;
+
   @override
   void initState() {
     super.initState();
-    _hideControlsTimer();
+    widget.visible.addListener(_onVisibilityChanged);
 
     _previewAnimController = AnimationController(
       vsync: this,
@@ -50,28 +89,91 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   }
 
   @override
+  void didUpdateWidget(covariant CustomVideoControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      oldWidget.visible.removeListener(_onVisibilityChanged);
+      widget.visible.addListener(_onVisibilityChanged);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.visible.removeListener(_onVisibilityChanged);
+    _hideTimer?.cancel();
+    _fitToastTimer?.cancel();
     _savedPreviewTimer?.cancel();
     _previewAnimController?.dispose();
     super.dispose();
   }
 
-  void _hideControlsTimer() {
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted && widget.player.state.playing) {
-        setState(() => _showControls = false);
+  // ---------------------------------------------------------------------------
+  // Tampil / sembunyi
+  // ---------------------------------------------------------------------------
+
+  void _onVisibilityChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (_visible) {
+      _scheduleAutoHide();
+    } else {
+      _hideTimer?.cancel();
+    }
+  }
+
+  void _scheduleAutoHide() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(_autoHideDelay, () {
+      if (mounted && widget.player.state.playing && !_isDragging) {
+        widget.visible.value = false;
       }
     });
   }
 
-  void _toggleControls() {
-    setState(() => _showControls = !_showControls);
-    if (_showControls) _hideControlsTimer();
+  void _setVisible(bool value) {
+    if (widget.visible.value == value) {
+      if (value) _scheduleAutoHide();
+      return;
+    }
+    widget.visible.value = value;
   }
+
+  void _toggleControls() => _setVisible(!_visible);
+
+  // ---------------------------------------------------------------------------
+  // Aksi
+  // ---------------------------------------------------------------------------
 
   void _seekRelative(Duration offset) {
     final newPosition = widget.player.state.position + offset;
     widget.player.seek(newPosition);
+  }
+
+  void _cycleFit() {
+    final next = _FitMode.of(widget.fit.value).next;
+    widget.fit.value = next.fit;
+    _fitToastTimer?.cancel();
+    setState(() => _fitToast = next);
+    _fitToastTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _fitToast = null);
+    });
+    _scheduleAutoHide();
+  }
+
+  /// Ganti portrait ↔ landscape atas permintaan pengguna (tidak otomatis).
+  /// Viewer mengembalikan orientasi bebas saat ditutup.
+  void _toggleOrientation() {
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    SystemChrome.setPreferredOrientations(
+      landscape
+          ? const [DeviceOrientation.portraitUp]
+          : const [
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ],
+    );
+    _scheduleAutoHide();
   }
 
   // --- SCREENSHOT: One UI style preview, dioptimalkan agar minim jank ---
@@ -113,6 +215,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     if (widget.videoPath.isEmpty) return;
 
     widget.player.pause();
+    _hideTimer?.cancel();
     final currentPosition = widget.player.state.position;
     final totalDuration = widget.player.state.duration;
 
@@ -157,8 +260,14 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+
     return GestureDetector(
       onTap: _toggleControls,
       child: Container(
@@ -168,22 +277,22 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             // Double-tap zones (kiri: -10s, kanan: +10s)
             Positioned(
               left: 0, top: 0, bottom: 0,
-              width: MediaQuery.of(context).size.width / 2,
+              width: width / 2,
               child: GestureDetector(
                 onDoubleTap: () {
                   _seekRelative(const Duration(seconds: -10));
-                  setState(() => _showControls = true);
+                  _setVisible(true);
                 },
                 behavior: HitTestBehavior.translucent,
               ),
             ),
             Positioned(
               right: 0, top: 0, bottom: 0,
-              width: MediaQuery.of(context).size.width / 2,
+              width: width / 2,
               child: GestureDetector(
                 onDoubleTap: () {
                   _seekRelative(const Duration(seconds: 10));
-                  setState(() => _showControls = true);
+                  _setVisible(true);
                 },
                 behavior: HitTestBehavior.translucent,
               ),
@@ -191,122 +300,44 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
             // Kontrol overlay
             AnimatedOpacity(
-              opacity: _showControls ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 300),
+              opacity: _visible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 250),
               child: IgnorePointer(
-                ignoring: !_showControls,
+                ignoring: !_visible,
                 child: Container(
                   color: Colors.black.withValues(alpha: 0.4),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      // Top bar: GIF & Screenshot
-                      Padding(
-                        padding: const EdgeInsets.only(top: 40, left: 16, right: 16),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.gif_box, color: Colors.white, size: 30),
-                              onPressed: _openGifEditor,
-                            ),
-                            const SizedBox(width: 10),
-                            IconButton(
-                              icon: const Icon(Icons.camera_alt, color: Colors.white, size: 28),
-                              onPressed: _takeScreenshot,
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Center: seek -10s, play/pause, +10s
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.replay_10, color: Colors.white, size: 40),
-                            onPressed: () => _seekRelative(const Duration(seconds: -10)),
-                          ),
-                          StreamBuilder<bool>(
-                            stream: widget.player.stream.playing,
-                            // Wajib initialData: event `playing` pertama sudah
-                            // lewat sebelum kontrol dibangun.
-                            initialData: widget.player.state.playing,
-                            builder: (context, snapshot) {
-                              final playing =
-                                  snapshot.data ?? widget.player.state.playing;
-                              return IconButton(
-                                icon: Icon(
-                                  playing ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                                  color: Colors.white,
-                                  size: 70,
-                                ),
-                                tooltip: playing ? 'Jeda' : 'Putar',
-                                // Pakai state player saat ditekan, bukan nilai
-                                // snapshot yang bisa tertinggal.
-                                onPressed: () => widget.player.playOrPause(),
-                              );
-                            },
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.forward_10, color: Colors.white, size: 40),
-                            onPressed: () => _seekRelative(const Duration(seconds: 10)),
-                          ),
-                        ],
-                      ),
-
-                      // Bottom: seek slider
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 30, left: 16, right: 16),
-                        child: StreamBuilder<Duration>(
-                          stream: widget.player.stream.position,
-                          initialData: widget.player.state.position,
-                          builder: (context, positionSnapshot) {
-                            final position = positionSnapshot.data ?? Duration.zero;
-                            final duration = widget.player.state.duration;
-                            return Row(
-                              children: [
-                                Text(_formatDuration(position), style: const TextStyle(color: Colors.white)),
-                                Expanded(
-                                  child: SliderTheme(
-                                    data: SliderThemeData(
-                                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                                      activeTrackColor: Colors.white,
-                                      inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
-                                      thumbColor: Colors.white,
-                                    ),
-                                    child: Slider(
-                                      value: _isDragging
-                                          ? _dragValue
-                                          : position.inMilliseconds.toDouble().clamp(0.0, duration.inMilliseconds.toDouble()),
-                                      max: duration.inMilliseconds.toDouble() > 0 ? duration.inMilliseconds.toDouble() : 1.0,
-                                      onChangeStart: (value) => setState(() => _isDragging = true),
-                                      onChanged: (value) => setState(() => _dragValue = value),
-                                      onChangeEnd: (value) {
-                                        setState(() => _isDragging = false);
-                                        widget.player.seek(Duration(milliseconds: value.toInt()));
-                                      },
-                                    ),
-                                  ),
-                                ),
-                                Text(_formatDuration(duration), style: const TextStyle(color: Colors.white)),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
-                    ],
+                  child: SafeArea(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _buildTopBar(context),
+                        _buildCenterControls(),
+                        _buildSeekBar(),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
 
-            // Screenshot preview thumbnail (One UI style, kiri bawah)
+            // Label ukuran tampilan (sebentar, di tengah)
+            Center(
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _fitToast == null ? 0 : 1,
+                  duration: const Duration(milliseconds: 150),
+                  child: _fitToast == null
+                      ? const SizedBox.shrink()
+                      : _FitToast(mode: _fitToast!),
+                ),
+              ),
+            ),
+
+            // Thumbnail konfirmasi simpan (kiri bawah)
             if (_savedPreview != null && _previewAnim != null)
               Positioned(
                 left: 16,
-                bottom: 100,
+                bottom: 100 + MediaQuery.paddingOf(context).bottom,
                 child: FadeTransition(
                   opacity: _previewAnim!,
                   child: ScaleTransition(
@@ -347,11 +378,197 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
+  /// Bilah atas: kembali + judul, lalu ukuran tampilan, orientasi, GIF,
+  /// screenshot.
+  Widget _buildTopBar(BuildContext context) {
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: IconTheme(
+        data: const IconThemeData(color: Colors.white, size: 24),
+        child: Row(
+          children: [
+            IconButton(
+              icon: const Icon(Symbols.arrow_back_rounded),
+              tooltip: 'Kembali',
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(color: Colors.white),
+              ),
+            ),
+            ValueListenableBuilder<BoxFit>(
+              valueListenable: widget.fit,
+              builder: (context, fit, _) {
+                final mode = _FitMode.of(fit);
+                return IconButton(
+                  icon: Icon(mode.icon),
+                  tooltip: 'Ukuran tampilan: ${mode.label}',
+                  onPressed: _cycleFit,
+                );
+              },
+            ),
+            IconButton(
+              icon: const Icon(Symbols.screen_rotation_rounded),
+              tooltip: landscape ? 'Putar ke portrait' : 'Putar ke landscape',
+              onPressed: _toggleOrientation,
+            ),
+            IconButton(
+              icon: const Icon(Symbols.gif_box_rounded),
+              tooltip: 'Buat GIF',
+              onPressed: _openGifEditor,
+            ),
+            IconButton(
+              icon: const Icon(Symbols.photo_camera_rounded),
+              tooltip: 'Screenshot frame',
+              onPressed: _takeScreenshot,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCenterControls() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.replay_10, color: Colors.white, size: 40),
+          tooltip: 'Mundur 10 detik',
+          onPressed: () {
+            _seekRelative(const Duration(seconds: -10));
+            _scheduleAutoHide();
+          },
+        ),
+        StreamBuilder<bool>(
+          stream: widget.player.stream.playing,
+          // Wajib initialData: event `playing` pertama sudah
+          // lewat sebelum kontrol dibangun.
+          initialData: widget.player.state.playing,
+          builder: (context, snapshot) {
+            final playing = snapshot.data ?? widget.player.state.playing;
+            return IconButton(
+              icon: Icon(
+                playing ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                color: Colors.white,
+                size: 70,
+              ),
+              tooltip: playing ? 'Jeda' : 'Putar',
+              // Pakai state player saat ditekan, bukan nilai
+              // snapshot yang bisa tertinggal.
+              onPressed: () {
+                widget.player.playOrPause();
+                _scheduleAutoHide();
+              },
+            );
+          },
+        ),
+        IconButton(
+          icon: const Icon(Icons.forward_10, color: Colors.white, size: 40),
+          tooltip: 'Maju 10 detik',
+          onPressed: () {
+            _seekRelative(const Duration(seconds: 10));
+            _scheduleAutoHide();
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSeekBar() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
+      child: StreamBuilder<Duration>(
+        stream: widget.player.stream.position,
+        initialData: widget.player.state.position,
+        builder: (context, positionSnapshot) {
+          final position = positionSnapshot.data ?? Duration.zero;
+          final duration = widget.player.state.duration;
+          return Row(
+            children: [
+              Text(_formatDuration(position), style: const TextStyle(color: Colors.white)),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderThemeData(
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: _isDragging
+                        ? _dragValue
+                        : position.inMilliseconds.toDouble().clamp(0.0, duration.inMilliseconds.toDouble()),
+                    max: duration.inMilliseconds.toDouble() > 0 ? duration.inMilliseconds.toDouble() : 1.0,
+                    onChangeStart: (value) {
+                      _hideTimer?.cancel();
+                      setState(() => _isDragging = true);
+                    },
+                    onChanged: (value) => setState(() => _dragValue = value),
+                    onChangeEnd: (value) {
+                      setState(() => _isDragging = false);
+                      widget.player.seek(Duration(milliseconds: value.toInt()));
+                      _scheduleAutoHide();
+                    },
+                  ),
+                ),
+              ),
+              Text(_formatDuration(duration), style: const TextStyle(color: Colors.white)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   String _formatDuration(Duration duration) {
     String twoDigits(int n) => n.toString().padLeft(2, "0");
     String twoDigitMinutes = twoDigits(duration.inMinutes.remainder(60));
     String twoDigitSeconds = twoDigits(duration.inSeconds.remainder(60));
     if (duration.inHours > 0) return "${twoDigits(duration.inHours)}:$twoDigitMinutes:$twoDigitSeconds";
     return "$twoDigitMinutes:$twoDigitSeconds";
+  }
+}
+
+/// Label singkat "ikon + nama mode" saat ukuran tampilan diganti.
+class _FitToast extends StatelessWidget {
+  const _FitToast({required this.mode});
+
+  final _FitMode mode;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(mode.icon, color: Colors.white, size: 20),
+          const SizedBox(width: 8),
+          Text(
+            mode.label,
+            style: Theme.of(context)
+                .textTheme
+                .labelLarge
+                ?.copyWith(color: Colors.white),
+          ),
+        ],
+      ),
+    );
   }
 }
