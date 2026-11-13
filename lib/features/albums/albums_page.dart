@@ -31,6 +31,9 @@ class AlbumsPage extends StatelessWidget {
 
         final albums = controller.albums;
         return CustomScrollView(
+          // Bangun kartu ±1 layar di luar viewport agar cover sudah termuat
+          // sebelum terlihat (album jumlahnya sedikit, murah).
+          cacheExtent: 1000,
           slivers: [
             const SliverAppBar(pinned: true, title: Text('Album')),
             SliverPadding(
@@ -62,7 +65,9 @@ class AlbumsPage extends StatelessWidget {
                     delegate: SliverChildBuilderDelegate((context, index) {
                       final album = albums[index];
                       return _AlbumCard(
+                        key: ValueKey(album.id),
                         album: album,
+                        summary: controller.albumSummaries[album.id],
                         onOpen: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
@@ -87,68 +92,68 @@ class AlbumsPage extends StatelessWidget {
 }
 
 class _AlbumCard extends StatelessWidget {
-  const _AlbumCard({required this.album, required this.onOpen});
+  const _AlbumCard({
+    super.key,
+    required this.album,
+    required this.summary,
+    required this.onOpen,
+  });
 
   final AssetPathEntity album;
+
+  /// `null` hanya sesaat pertama kali (sebelum ringkasan selesai dimuat).
+  final AlbumSummary? summary;
   final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final name = album.isAll ? 'Semua' : album.name;
+    final cover = summary?.cover;
+    final count = summary?.count;
 
-    return FutureBuilder<List<AssetEntity>>(
-      future: album.getAssetListRange(start: 0, end: 1),
-      builder: (context, snapshot) {
-        final cover = snapshot.data?.firstOrNull;
-        return Semantics(
-          button: true,
-          label: 'Album $name',
-          child: GestureDetector(
-            onTap: onOpen,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AspectRatio(
-                  aspectRatio: 1,
-                  child: cover == null
-                      ? Material(
-                          color: theme.colorScheme.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                        )
-                      : AssetTile(
-                          asset: cover,
-                          radius: AppRadius.md,
-                          onTap: onOpen,
-                          showDuration: false,
-                        ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                FutureBuilder<int>(
-                  future: album.assetCountAsync,
-                  builder: (context, count) {
-                    return Text(
-                      _formatCount(count.data ?? 0),
-                      maxLines: 1,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    );
-                  },
-                ),
-              ],
+    return Semantics(
+      button: true,
+      label: 'Album $name',
+      child: GestureDetector(
+        onTap: onOpen,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: cover == null
+                  ? Material(
+                      color: theme.colorScheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    )
+                  : AssetTile(
+                      key: ValueKey(cover.id),
+                      asset: cover,
+                      radius: AppRadius.md,
+                      onTap: onOpen,
+                      showDuration: false,
+                    ),
             ),
-          ),
-        );
-      },
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            Text(
+              count == null ? '' : _formatCount(count),
+              maxLines: 1,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -8,6 +8,15 @@ import 'gallery_repository.dart';
 
 enum GalleryStatus { unknown, denied, loading, ready, empty, error }
 
+/// Cover + jumlah item sebuah album, dimuat sekali lalu dibaca langsung oleh
+/// kartu album (tidak diminta ulang setiap kartu muncul saat scroll).
+class AlbumSummary {
+  const AlbumSummary({required this.cover, required this.count});
+
+  final AssetEntity? cover;
+  final int count;
+}
+
 class GalleryController extends ChangeNotifier {
   GalleryController({GalleryRepository? repository})
     : _repository = repository ?? GalleryRepository();
@@ -21,6 +30,11 @@ class GalleryController extends ChangeNotifier {
 
   List<AssetEntity> recents = const [];
   List<AssetPathEntity> albums = const [];
+
+  /// Ringkasan per album (kunci: `AssetPathEntity.id`). Saat refresh,
+  /// ringkasan lama tetap dipakai sampai yang baru siap, agar tidak berkedip.
+  Map<String, AlbumSummary> albumSummaries = const {};
+  int _summaryGeneration = 0;
 
   int _page = 0;
   bool hasMore = false;
@@ -97,6 +111,34 @@ class GalleryController extends ChangeNotifier {
       errorMessage = error.toString();
     }
     notifyListeners();
+    unawaited(_loadAlbumSummaries());
+  }
+
+  /// Muat cover + jumlah semua album sekaligus (paralel), lalu satu
+  /// notifyListeners. Hasil usang (refresh baru sudah dimulai) dibuang.
+  Future<void> _loadAlbumSummaries() async {
+    final generation = ++_summaryGeneration;
+    final list = albums;
+    try {
+      final entries = await Future.wait(
+        list.map((album) async {
+          final results = await Future.wait<Object?>([
+            album.getAssetListRange(start: 0, end: 1),
+            album.assetCountAsync,
+          ]);
+          final covers = results[0] as List<AssetEntity>;
+          return MapEntry(
+            album.id,
+            AlbumSummary(cover: covers.firstOrNull, count: results[1] as int),
+          );
+        }),
+      );
+      if (generation != _summaryGeneration) return;
+      albumSummaries = Map.fromEntries(entries);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Muat ringkasan album gagal: $e');
+    }
   }
 
   Future<void> loadMore() async {

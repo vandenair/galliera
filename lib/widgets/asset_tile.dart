@@ -24,6 +24,35 @@ class AssetTile extends StatefulWidget {
   State<AssetTile> createState() => _AssetTileState();
 }
 
+/// Cache memori thumbnail (LRU) lintas tile.
+///
+/// Tile yang keluar layar dibuang oleh grid; saat muncul lagi, thumbnail
+/// diambil dari sini tanpa decode ulang / tanpa kedip placeholder. Instance
+/// `Uint8List` yang sama juga membuat `MemoryImage` kena image cache Flutter.
+/// ±400 px JPEG q82 ≈ 20–40 KB → 400 entri ≈ 8–16 MB.
+abstract final class ThumbnailCache {
+  static const _capacity = 400;
+  static final _entries = <String, Uint8List>{};
+
+  /// Kunci memuat waktu ubah agar file yang diedit mendapat thumbnail baru.
+  static String keyOf(AssetEntity asset) =>
+      '${asset.id}_${asset.modifiedDateSecond ?? 0}';
+
+  static Uint8List? get(String key) {
+    final value = _entries.remove(key);
+    if (value != null) _entries[key] = value; // tandai baru dipakai
+    return value;
+  }
+
+  static void put(String key, Uint8List value) {
+    _entries.remove(key);
+    _entries[key] = value;
+    while (_entries.length > _capacity) {
+      _entries.remove(_entries.keys.first); // buang yang paling lama
+    }
+  }
+}
+
 class _AssetTileState extends State<AssetTile> {
   Uint8List? _bytes;
 
@@ -36,18 +65,33 @@ class _AssetTileState extends State<AssetTile> {
   @override
   void didUpdateWidget(covariant AssetTile oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.asset.id != widget.asset.id) {
+    if (ThumbnailCache.keyOf(oldWidget.asset) !=
+        ThumbnailCache.keyOf(widget.asset)) {
       _bytes = null;
       _load();
     }
   }
 
   Future<void> _load() async {
-    final data = await widget.asset.thumbnailDataWithSize(
+    final asset = widget.asset;
+    final key = ThumbnailCache.keyOf(asset);
+
+    // Cache hit: tampil di frame pertama, tanpa placeholder.
+    final cached = ThumbnailCache.get(key);
+    if (cached != null) {
+      _bytes = cached;
+      return;
+    }
+
+    final data = await asset.thumbnailDataWithSize(
       const ThumbnailSize.square(400),
       quality: 82,
     );
-    if (mounted) setState(() => _bytes = data);
+    if (data != null) ThumbnailCache.put(key, data);
+    // Abaikan hasil bila tile sudah dipakai untuk asset lain.
+    if (mounted && ThumbnailCache.keyOf(widget.asset) == key) {
+      setState(() => _bytes = data);
+    }
   }
 
   @override
@@ -92,10 +136,10 @@ class _DurationBadge extends StatelessWidget {
 
     final media = GallieraColors.of(context);
     final style = Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: media.onMedia,
-          fontWeight: FontWeight.w600,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        );
+      color: media.onMedia,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
 
     return Container(
       padding: const EdgeInsets.fromLTRB(2, 1, 6, 1),
@@ -106,7 +150,12 @@ class _DurationBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Symbols.play_arrow_rounded, fill: 1, size: 14, color: media.onMedia),
+          Icon(
+            Symbols.play_arrow_rounded,
+            fill: 1,
+            size: 14,
+            color: media.onMedia,
+          ),
           const SizedBox(width: 2),
           Text('$minutes:$secs', style: style),
         ],
