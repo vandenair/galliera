@@ -1,0 +1,80 @@
+# PRD Galliera — Fitur Galeri
+
+Versi ringkas untuk implementasi. Sumber lengkap: dokumen PRD Galliera di claude.ai (12 Nov 2026).
+
+## Tujuan
+
+Galeri Android Flutter dengan UX ala One UI (referensi, bukan tiruan), pembeda utama: alat video presisi dan kolase cepat. Semua data tambahan (tag, favorit, album virtual, grup) disimpan **lokal**.
+
+Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi harian harus cepat; tugas berat (GIF, kolase, edit info) harus dipandu.
+
+## Status per fase
+
+| Fase | Isi | Status |
+| --- | --- | --- |
+| 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
+| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Belum |
+| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | Belum |
+| 3 | Halaman Album baru, buat album, grup album | Belum |
+| 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
+| 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
+
+## Fase 1 — Tema dan video
+
+**Tema**: terapkan `docs/DESIGN.md` ke `app_theme.dart` (light + dark), Roboto, ikon Material Symbols Rounded. Bottom bar floating tetap, dengan label dan indikator kapsul MD3.
+
+**GIF kualitas tinggi**
+- Tombol GIF → halaman preview. Rentang awal otomatis: 3 detik sebelum dan 3 detik sesudah posisi saat ini (dipotong di batas video).
+- Maks **6 detik**; trimmer kiri/kanan (sudah ada, ubah batasnya).
+- Mode putar: Maju, Mundur, Keduanya (ping-pong), pakai segmented button.
+- Preview berulang sebelum disimpan; progres + Batal saat render.
+- Kualitas lebih tinggi dari sekarang (10 fps, 480 px): pakai palette per klip (`palettegen` + `paletteuse`); fps/resolusi final diputuskan lewat uji ukuran file (mulai dari 15 fps, lebar 720 px).
+- Setelah simpan: thumbnail kiri bawah (pola screenshot), bukan snackbar.
+
+**Gestur video**
+- Geser vertikal sisi kiri = kecerahan (hanya layar aplikasi, dikembalikan saat keluar viewer); sisi kanan = volume. Tampilkan indikator persen.
+- Tahan lalu geser horizontal = scrub halus per frame/milidetik (bukan per detik). Harus tidak bentrok dengan swipe antar video: aktif hanya setelah long-press.
+- Haptic ringan per langkah frame dan saat menyentuh batas.
+- Coach mark sekali saat pertama membuka video (bisa dilewati, disimpan di preferensi lokal).
+
+## Fase 2 — Data lokal dan organisasi
+
+- Database lokal (mis. `sqflite`/`drift`) terikat ke `AssetEntity.id`: tag, favorit, album virtual, grup.
+- **Mode pilih banyak**: tekan lama untuk masuk; tekan lama + geser untuk memilih berderet; pilih semua; top app bar kontekstual + toolbar aksi.
+- **Favorit**: tombol hati (toggle) di viewer dan mode pilih; ikon hati kecil di thumbnail; album Favorit otomatis.
+- **Tag #**: banyak tag per item; saran saat mengetik; tag massal dari mode pilih; chip tag sering dipakai.
+- **Cari**: search bar menerima nama file dan `#tag`; mengetik `#` menampilkan daftar tag + jumlah.
+- **Panel info**: nama, tanggal, ukuran, resolusi, durasi, folder. Ganti nama (ekstensi tetap) dan tanggal (date + time picker). Android 11+ memunculkan dialog izin sistem — tangani alurnya.
+
+## Fase 3 — Album
+
+- Halaman Album: section "Album penting" (Terbaru, Favorit, Kamera, Screenshot, Video, Download) + "Lihat semua"; lalu "Album saya". Grid 3 kolom; nama dan jumlah di bawah cover.
+- Buat, ganti nama, hapus album (album **virtual**; hapus album tidak menghapus file).
+- Grup album: kartu bertumpuk; satu album hanya di satu grup.
+
+## Fase 4 — Hapus, share, kolase
+
+- Hapus: konfirmasi → tong sampah 30 hari bila didukung + snackbar "Urungkan" 5 detik.
+- Share: share sheet Android, satu atau banyak item.
+- Kolase 2–12 foto: tata letak sesuai jumlah, slider ketebalan border, borderless, latar putih atau blur foto. Simpan sebagai gambar baru; render pada resolusi terkontrol (tidak OOM dengan 12 foto).
+
+## Fase 5 — Edit dan ekspor
+
+- Edit foto: filter, crop, putar, kecerahan/kontras/saturasi; simpan sebagai salinan.
+- Kirim ke editor: file asli tanpa kompresi, bisa beberapa klip, aplikasi tujuan terakhir diingat.
+
+## Status kosong, error, aksesibilitas
+
+- Setiap layar punya status kosong/gagal/izin ditolak dengan satu aksi lanjut.
+- Target sentuh 48dp, semantics label pada ikon, dukung font besar dan mode gelap.
+
+## Asumsi (konfirmasi ke pemilik bila ragu)
+
+- "Keduanya" pada reverse = ping-pong.
+- Album buatan pengguna = virtual.
+- Tag tidak ikut terbawa bersama file.
+
+## Metrik
+
+- Ketuk GIF → tersimpan < 20 detik.
+- Tidak ada frame drop berarti saat scroll grid dan saat screenshot (cek Flutter DevTools, mode profile).
