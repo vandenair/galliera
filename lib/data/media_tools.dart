@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -32,6 +33,14 @@ class MediaTools {
 /// `-ss` sebelum `-i` + re-encode = seek akurat ke frame pada posisi itu;
 /// rotasi metadata diterapkan otomatis oleh FFmpeg.
 abstract final class FrameExtractor {
+  static Future<void>? _warmUp;
+
+  /// Muat library native FFmpegKit lebih awal (sekali per aplikasi) agar
+  /// screenshot pertama tidak menanggung waktu inisialisasi.
+  static Future<void> warmUp() => _warmUp ??= FFmpegKitConfig.init().catchError(
+    (Object e) => debugPrint('Warm-up FFmpeg gagal: $e'),
+  );
+
   /// Path JPEG sementara, atau `null` bila gagal.
   static Future<String?> extract({
     required String inputPath,

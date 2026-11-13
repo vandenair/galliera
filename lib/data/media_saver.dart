@@ -23,8 +23,10 @@ abstract final class MediaSaver {
   static Future<String>? _gifFolder;
 
   static Future<AssetEntity> saveScreenshot(Uint8List jpegBytes) async {
-    final folder = await (_screenshotFolder ??=
-        _resolveFolder(_screenshotNames, _screenshotFallback));
+    final folder = await (_screenshotFolder ??= _resolveFolder(
+      _screenshotNames,
+      _screenshotFallback,
+    ));
     return PhotoManager.editor.saveImage(
       jpegBytes,
       filename: 'Screenshot_${DateTime.now().millisecondsSinceEpoch}.jpg',
@@ -32,10 +34,19 @@ abstract final class MediaSaver {
     );
   }
 
+  /// Cari folder Screenshots/GIF lebih awal (di latar belakang) agar simpan
+  /// pertama tidak menunggu pembacaan daftar album.
+  static void warmUp() {
+    _screenshotFolder ??= _resolveFolder(_screenshotNames, _screenshotFallback);
+    _gifFolder ??= _resolveFolder(_gifNames, _gifFallback);
+  }
+
   /// Simpan screenshot dari file JPEG (hasil [FrameExtractor]).
   static Future<AssetEntity> saveScreenshotFile(String filePath) async {
-    final folder = await (_screenshotFolder ??=
-        _resolveFolder(_screenshotNames, _screenshotFallback));
+    final folder = await (_screenshotFolder ??= _resolveFolder(
+      _screenshotNames,
+      _screenshotFallback,
+    ));
     return PhotoManager.editor.saveImageWithPath(
       filePath,
       title: 'Screenshot_${DateTime.now().millisecondsSinceEpoch}.jpg',
@@ -44,8 +55,10 @@ abstract final class MediaSaver {
   }
 
   static Future<AssetEntity> saveGif(String filePath) async {
-    final folder =
-        await (_gifFolder ??= _resolveFolder(_gifNames, _gifFallback));
+    final folder = await (_gifFolder ??= _resolveFolder(
+      _gifNames,
+      _gifFallback,
+    ));
     return PhotoManager.editor.saveImageWithPath(
       filePath,
       title: 'GIF_${DateTime.now().millisecondsSinceEpoch}.gif',

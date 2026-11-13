@@ -112,6 +112,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   void initState() {
     super.initState();
     widget.visible.addListener(_onVisibilityChanged);
+    // Panaskan jalur screenshot setelah video tampil (tidak mengganggu
+    // pembukaan video).
+    _warmUpTimer = Timer(const Duration(seconds: 1), _warmUpScreenshot);
 
     _previewAnimController = AnimationController(
       vsync: this,
@@ -135,6 +138,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   @override
   void dispose() {
     widget.visible.removeListener(_onVisibilityChanged);
+    _warmUpTimer?.cancel();
     _hideTimer?.cancel();
     _fitToastTimer?.cancel();
     _savedPreviewTimer?.cancel();
@@ -314,6 +318,30 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   // SEDANG TAMPIL + tangkap layar kecil untuk thumbnail (seketika, persis
   // yang dilihat). File resolusi penuh diekstrak FFmpeg dari file asli di
   // latar belakang, jadi video tidak membeku dan frame-nya tepat.
+
+  Timer? _warmUpTimer;
+  static bool _captureWarmedUp = false;
+
+  /// Inisialisasi sekali-jalan yang membuat take pertama lambat: library
+  /// FFmpegKit, pencarian folder Screenshots, dan jalur toImage GPU.
+  Future<void> _warmUpScreenshot() async {
+    if (!mounted) return;
+    unawaited(FrameExtractor.warmUp());
+    MediaSaver.warmUp();
+    if (_captureWarmedUp) return;
+    _captureWarmedUp = true;
+    try {
+      final boundary = widget.frameKey.currentContext?.findRenderObject();
+      if (boundary is RenderRepaintBoundary && boundary.hasSize) {
+        final image = await boundary.toImage(pixelRatio: 0.05);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        image.dispose();
+        data?.lengthInBytes; // hanya pemanasan
+      }
+    } catch (_) {
+      _captureWarmedUp = false;
+    }
+  }
 
   Future<void> _takeScreenshot() async {
     try {
