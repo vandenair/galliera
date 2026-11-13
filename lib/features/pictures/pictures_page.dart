@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
@@ -10,9 +11,14 @@ import '../../widgets/pinch_grid_columns.dart';
 import '../viewer/media_viewer_page.dart';
 
 class PicturesPage extends StatefulWidget {
-  const PicturesPage({super.key, required this.controller});
+  const PicturesPage({
+    super.key,
+    required this.controller,
+    required this.favorites,
+  });
 
   final GalleryController controller;
+  final FavoritesStore favorites;
 
   @override
   State<PicturesPage> createState() => _PicturesPageState();
@@ -51,7 +57,11 @@ class _PicturesPageState extends State<PicturesPage> {
   Future<void> _openViewer(List<AssetEntity> assets, int index) {
     return Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => MediaViewerPage(assets: assets, initialIndex: index),
+        builder: (_) => MediaViewerPage(
+          assets: assets,
+          initialIndex: index,
+          favorites: widget.favorites,
+        ),
       ),
     );
   }
@@ -59,9 +69,11 @@ class _PicturesPageState extends State<PicturesPage> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final favorites = widget.favorites;
 
+    // Grid ikut diperbarui saat favorit berubah (ikon hati di tile).
     return ListenableBuilder(
-      listenable: controller,
+      listenable: Listenable.merge([controller, favorites]),
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(onRequest: controller.bootstrap);
@@ -195,6 +207,7 @@ class _PicturesPageState extends State<PicturesPage> {
                             return AssetTile(
                               key: ValueKey(asset.id),
                               asset: asset,
+                              favorite: favorites.isFavorite(asset.id),
                               onTap: () => _openViewer(
                                 assets,
                                 assetIndex[asset.id] ?? 0,

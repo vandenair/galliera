@@ -2,24 +2,92 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
 import '../viewer/media_viewer_page.dart';
 
+/// Satu kartu di grid Album: album folder perangkat atau album otomatis
+/// (Favorit).
+class _AlbumEntry {
+  const _AlbumEntry({
+    required this.key,
+    required this.name,
+    required this.summary,
+    required this.open,
+  });
+
+  final Key key;
+  final String name;
+  final AlbumSummary? summary;
+  final WidgetBuilder open;
+}
+
 class AlbumsPage extends StatelessWidget {
-  const AlbumsPage({super.key, required this.controller});
+  const AlbumsPage({
+    super.key,
+    required this.controller,
+    required this.favorites,
+  });
 
   final GalleryController controller;
+  final FavoritesStore favorites;
 
   /// Grid album 3 kolom (mock Album).
   static const _columns = 3;
 
+  static const favoritesEmptyMessage =
+      'Belum ada favorit. Ketuk ♡ saat melihat foto atau video.';
+
+  /// Urutan: "Semua", "Favorit" (otomatis), lalu album folder.
+  List<_AlbumEntry> _entries() {
+    _AlbumEntry folder(AssetPathEntity album) {
+      final name = album.isAll ? 'Semua' : album.name;
+      return _AlbumEntry(
+        key: ValueKey(album.id),
+        name: name,
+        summary: controller.albumSummaries[album.id],
+        open: (_) => AlbumDetailPage(
+          title: name,
+          controller: controller,
+          favorites: favorites,
+          loadAssets: (_) => controller.assetsForAlbum(album),
+        ),
+      );
+    }
+
+    final favoriteEntry = _AlbumEntry(
+      key: const ValueKey('__favorites__'),
+      name: 'Favorit',
+      summary: favorites.summary,
+      open: (_) => AlbumDetailPage(
+        title: 'Favorit',
+        controller: controller,
+        favorites: favorites,
+        emptyMessage: favoritesEmptyMessage,
+        // Muat ulang saat favorit berubah; entitas yang sudah ada dipakai
+        // lagi, file yang sudah dihapus dari HP dibersihkan dari DB.
+        reloadOn: favorites,
+        loadAssets: (known) => favorites.loadAssets(known: known),
+      ),
+    );
+
+    final albums = controller.albums;
+    final all = albums.where((a) => a.isAll).firstOrNull;
+    return [
+      if (all != null) folder(all),
+      favoriteEntry,
+      for (final album in albums)
+        if (album != all) folder(album),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: controller,
+      listenable: Listenable.merge([controller, favorites]),
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(onRequest: controller.bootstrap);
@@ -29,7 +97,7 @@ class AlbumsPage extends StatelessWidget {
           return const Center(child: CircularProgressIndicator());
         }
 
-        final albums = controller.albums;
+        final entries = _entries();
         return CustomScrollView(
           // Bangun kartu ±1 layar di luar viewport agar cover sudah termuat
           // sebelum terlihat (album jumlahnya sedikit, murah).
@@ -63,23 +131,18 @@ class AlbumsPage extends StatelessWidget {
                       mainAxisExtent: cell + textHeight,
                     ),
                     delegate: SliverChildBuilderDelegate((context, index) {
-                      final album = albums[index];
+                      final entry = entries[index];
                       return _AlbumCard(
-                        key: ValueKey(album.id),
-                        album: album,
-                        summary: controller.albumSummaries[album.id],
+                        key: entry.key,
+                        name: entry.name,
+                        summary: entry.summary,
                         onOpen: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => AlbumDetailPage(
-                                album: album,
-                                controller: controller,
-                              ),
-                            ),
-                          );
+                          Navigator.of(
+                            context,
+                          ).push(MaterialPageRoute(builder: entry.open));
                         },
                       );
-                    }, childCount: albums.length),
+                    }, childCount: entries.length),
                   );
                 },
               ),
@@ -94,12 +157,12 @@ class AlbumsPage extends StatelessWidget {
 class _AlbumCard extends StatelessWidget {
   const _AlbumCard({
     super.key,
-    required this.album,
+    required this.name,
     required this.summary,
     required this.onOpen,
   });
 
-  final AssetPathEntity album;
+  final String name;
 
   /// `null` hanya sesaat pertama kali (sebelum ringkasan selesai dimuat).
   final AlbumSummary? summary;
@@ -108,7 +171,6 @@ class _AlbumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final name = album.isAll ? 'Semua' : album.name;
     final cover = summary?.cover;
     final count = summary?.count;
 
@@ -169,98 +231,132 @@ String _formatCount(int value) {
   return buffer.toString();
 }
 
+/// Isi satu album dalam grid. Generik: album folder perangkat maupun album
+/// otomatis (Favorit) lewat [loadAssets].
 class AlbumDetailPage extends StatefulWidget {
   const AlbumDetailPage({
     super.key,
-    required this.album,
+    required this.title,
     required this.controller,
+    required this.favorites,
+    required this.loadAssets,
+    this.emptyMessage = 'Album kosong',
+    this.reloadOn,
   });
 
-  final AssetPathEntity album;
+  final String title;
   final GalleryController controller;
+  final FavoritesStore favorites;
+
+  /// Muat isi album. Argumen = entitas yang sudah tampil (kunci id), agar
+  /// pemuatan ulang tidak meminta ulang semuanya ke platform.
+  final Future<List<AssetEntity>> Function(Map<String, AssetEntity> known)
+  loadAssets;
+  final String emptyMessage;
+
+  /// Bila diberikan, isi dimuat ulang setiap [reloadOn] berubah.
+  final Listenable? reloadOn;
 
   @override
   State<AlbumDetailPage> createState() => _AlbumDetailPageState();
 }
 
 class _AlbumDetailPageState extends State<AlbumDetailPage> {
-  late Future<List<AssetEntity>> _future;
+  List<AssetEntity>? _assets;
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    _future = widget.controller.assetsForAlbum(widget.album);
+    widget.reloadOn?.addListener(_load);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    widget.reloadOn?.removeListener(_load);
+    super.dispose();
+  }
+
+  /// Isi lama tetap tampil sampai hasil baru siap (tanpa kedip spinner).
+  Future<void> _load() async {
+    final generation = ++_generation;
+    final known = {for (final a in _assets ?? const <AssetEntity>[]) a.id: a};
+    try {
+      final assets = await widget.loadAssets(known);
+      if (!mounted || generation != _generation) return;
+      setState(() => _assets = assets);
+    } catch (e) {
+      debugPrint('Muat album gagal: $e');
+      if (mounted && generation == _generation && _assets == null) {
+        setState(() => _assets = const []);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final favorites = widget.favorites;
+    final assets = _assets;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.album.isAll ? 'Semua' : widget.album.name),
-      ),
-      body: FutureBuilder<List<AssetEntity>>(
-        future: _future,
-        builder: (context, snapshot) {
-          final assets = snapshot.data;
-          if (assets == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (assets.isEmpty) {
-            return const EmptyGalleryView(message: 'Album kosong');
-          }
-
-          // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
-          return ListenableBuilder(
-            listenable: controller,
-            builder: (context, _) => PinchGridColumns(
-              columns: controller.gridColumns,
-              min: GalleryController.minGridColumns,
-              max: GalleryController.maxGridColumns,
-              onChanged: controller.setGridColumns,
-              builder: (context, physics) => GridView.builder(
-                physics: physics,
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.sm,
-                  AppSpacing.lg,
-                  AppSpacing.xl,
-                ),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: controller.gridColumns,
-                  mainAxisSpacing: AppSpacing.grid,
-                  crossAxisSpacing: AppSpacing.grid,
-                ),
-                itemCount: assets.length,
-                // Aturan performa #1: key + findChildIndexCallback.
-                findChildIndexCallback: (key) {
-                  final id = (key as ValueKey<String>).value;
-                  final i = assets.indexWhere((a) => a.id == id);
-                  return i >= 0 ? i : null;
-                },
-                itemBuilder: (context, index) {
-                  final asset = assets[index];
-                  return AssetTile(
-                    key: ValueKey(asset.id),
-                    asset: asset,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => MediaViewerPage(
-                            assets: assets,
-                            initialIndex: index,
+      appBar: AppBar(title: Text(widget.title)),
+      body: assets == null
+          ? const Center(child: CircularProgressIndicator())
+          : assets.isEmpty
+          ? EmptyGalleryView(message: widget.emptyMessage)
+          // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5);
+          // ikon hati di tile ikut berubah saat favorit berubah.
+          : ListenableBuilder(
+              listenable: Listenable.merge([controller, favorites]),
+              builder: (context, _) => PinchGridColumns(
+                columns: controller.gridColumns,
+                min: GalleryController.minGridColumns,
+                max: GalleryController.maxGridColumns,
+                onChanged: controller.setGridColumns,
+                builder: (context, physics) => GridView.builder(
+                  physics: physics,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                    AppSpacing.lg,
+                    AppSpacing.xl,
+                  ),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: controller.gridColumns,
+                    mainAxisSpacing: AppSpacing.grid,
+                    crossAxisSpacing: AppSpacing.grid,
+                  ),
+                  itemCount: assets.length,
+                  // Aturan performa #1: key + findChildIndexCallback.
+                  findChildIndexCallback: (key) {
+                    final id = (key as ValueKey<String>).value;
+                    final i = assets.indexWhere((a) => a.id == id);
+                    return i >= 0 ? i : null;
+                  },
+                  itemBuilder: (context, index) {
+                    final asset = assets[index];
+                    return AssetTile(
+                      key: ValueKey(asset.id),
+                      asset: asset,
+                      favorite: favorites.isFavorite(asset.id),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => MediaViewerPage(
+                              assets: assets,
+                              initialIndex: index,
+                              favorites: favorites,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  );
-                },
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
             ),
-          );
-        },
-      ),
     );
   }
 }

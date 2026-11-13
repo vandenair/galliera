@@ -9,9 +9,11 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../data/favorites_store.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
 import '../../features/gif/gif_editor_page.dart';
+import '../../widgets/favorite_button.dart';
 import 'video_gesture_layer.dart';
 
 /// Kontrol video layar penuh.
@@ -40,6 +42,10 @@ class CustomVideoControls extends StatefulWidget {
   /// letterbox dari tangkapan layar.
   final ValueListenable<Rect?> videoRect;
 
+  /// Favorit (tombol hati di bilah atas) untuk [assetId].
+  final FavoritesStore favorites;
+  final String assetId;
+
   const CustomVideoControls({
     super.key,
     required this.player,
@@ -51,6 +57,8 @@ class CustomVideoControls extends StatefulWidget {
     required this.adjust,
     required this.frameKey,
     required this.videoRect,
+    required this.favorites,
+    required this.assetId,
   });
 
   @override
@@ -654,8 +662,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
-  /// Bilah atas: kembali + judul, lalu ukuran tampilan, orientasi, GIF,
-  /// screenshot.
+  /// Bilah atas: kembali + judul, lalu favorit, ukuran tampilan, orientasi,
+  /// GIF, screenshot.
   Widget _buildTopBar(BuildContext context) {
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -680,6 +688,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                   context,
                 ).textTheme.titleMedium?.copyWith(color: Colors.white),
               ),
+            ),
+            FavoriteButton(
+              favorites: widget.favorites,
+              assetId: widget.assetId,
+              onPressed: _scheduleAutoHide,
             ),
             ValueListenableBuilder<BoxFit>(
               valueListenable: widget.fit,

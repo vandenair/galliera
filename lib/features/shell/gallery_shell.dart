@@ -2,15 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../albums/albums_page.dart';
 import '../pictures/pictures_page.dart';
 import '../stories/stories_page.dart';
 
 class GalleryShell extends StatefulWidget {
-  const GalleryShell({super.key, required this.controller});
+  const GalleryShell({
+    super.key,
+    required this.controller,
+    required this.favorites,
+  });
 
   final GalleryController controller;
+  final FavoritesStore favorites;
 
   @override
   State<GalleryShell> createState() => _GalleryShellState();
@@ -22,9 +28,9 @@ class _GalleryShellState extends State<GalleryShell> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      PicturesPage(controller: widget.controller),
-      AlbumsPage(controller: widget.controller),
-      StoriesPage(controller: widget.controller),
+      PicturesPage(controller: widget.controller, favorites: widget.favorites),
+      AlbumsPage(controller: widget.controller, favorites: widget.favorites),
+      StoriesPage(controller: widget.controller, favorites: widget.favorites),
     ];
 
     return Scaffold(
@@ -77,7 +83,10 @@ class _FloatingNavBar extends StatelessWidget {
                   label: 'Gambar',
                 ),
                 _Destination(icon: Symbols.photo_album_rounded, label: 'Album'),
-                _Destination(icon: Symbols.auto_awesome_rounded, label: 'Cerita'),
+                _Destination(
+                  icon: Symbols.auto_awesome_rounded,
+                  label: 'Cerita',
+                ),
               ],
             ),
           ),

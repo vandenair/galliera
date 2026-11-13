@@ -6,19 +6,23 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../data/favorites_store.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../../player/widgets/video_gesture_layer.dart';
+import '../../widgets/favorite_button.dart';
 
 class MediaViewerPage extends StatefulWidget {
   const MediaViewerPage({
     super.key,
     required this.assets,
     required this.initialIndex,
+    required this.favorites,
   });
 
   final List<AssetEntity> assets;
   final int initialIndex;
+  final FavoritesStore favorites;
 
   @override
   State<MediaViewerPage> createState() => _MediaViewerPageState();
@@ -172,6 +176,13 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                 _current.title ?? 'Media',
                 overflow: TextOverflow.ellipsis,
               ),
+              actions: [
+                FavoriteButton(
+                  key: ValueKey(_current.id),
+                  favorites: widget.favorites,
+                  assetId: _current.id,
+                ),
+              ],
             ),
       body: Stack(
         fit: StackFit.expand,
@@ -190,6 +201,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                   fit: _videoFit,
                   safePadding: safePadding,
                   adjust: _adjust,
+                  favorites: widget.favorites,
                 );
               }
               return _ImageView(asset: asset);
@@ -241,6 +253,7 @@ class _VideoView extends StatefulWidget {
     required this.fit,
     required this.safePadding,
     required this.adjust,
+    required this.favorites,
   });
 
   final AssetEntity asset;
@@ -249,6 +262,7 @@ class _VideoView extends StatefulWidget {
   final ValueNotifier<BoxFit> fit;
   final EdgeInsets safePadding;
   final VideoAdjustController adjust;
+  final FavoritesStore favorites;
 
   @override
   State<_VideoView> createState() => _VideoViewState();
@@ -332,6 +346,8 @@ class _VideoViewState extends State<_VideoView> {
           adjust: widget.adjust,
           frameKey: _frameKey,
           videoRect: _controller.rect,
+          favorites: widget.favorites,
+          assetId: widget.asset.id,
         ),
       ],
     );

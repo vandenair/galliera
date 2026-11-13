@@ -13,12 +13,16 @@ class AssetTile extends StatefulWidget {
     required this.onTap,
     this.radius = AppRadius.xs,
     this.showDuration = true,
+    this.favorite = false,
   });
 
   final AssetEntity asset;
   final VoidCallback onTap;
   final double radius;
   final bool showDuration;
+
+  /// Tampilkan ikon hati kecil di kiri bawah.
+  final bool favorite;
 
   @override
   State<AssetTile> createState() => _AssetTileState();
@@ -115,6 +119,22 @@ class _AssetTileState extends State<AssetTile> {
                 right: AppSpacing.xs,
                 bottom: AppSpacing.xs,
                 child: _DurationBadge(seconds: widget.asset.duration),
+              ),
+            if (widget.favorite)
+              Positioned(
+                left: AppSpacing.xs,
+                bottom: AppSpacing.xs,
+                child: Icon(
+                  Symbols.favorite_rounded,
+                  fill: 1,
+                  size: 16,
+                  color: GallieraColors.of(context).onMedia,
+                  semanticLabel: 'Favorit',
+                  // Bayangan tipis agar tetap terbaca di atas foto terang.
+                  shadows: const [
+                    Shadow(color: Color(0x66000000), blurRadius: 3),
+                  ],
+                ),
               ),
           ],
         ),

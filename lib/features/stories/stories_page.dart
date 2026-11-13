@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
@@ -7,9 +8,14 @@ import '../../widgets/permission_view.dart';
 import '../viewer/media_viewer_page.dart';
 
 class StoriesPage extends StatelessWidget {
-  const StoriesPage({super.key, required this.controller});
+  const StoriesPage({
+    super.key,
+    required this.controller,
+    required this.favorites,
+  });
 
   final GalleryController controller;
+  final FavoritesStore favorites;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +56,7 @@ class StoriesPage extends StatelessWidget {
                             MaterialPageRoute(
                               builder: (_) => MediaViewerPage(
                                 assets: story.assets,
+                                favorites: favorites,
                                 initialIndex: 0,
                               ),
                             ),
@@ -75,6 +82,7 @@ class StoriesPage extends StatelessWidget {
                                               MaterialPageRoute(
                                                 builder: (_) => MediaViewerPage(
                                                   assets: story.assets,
+                                                  favorites: favorites,
                                                   initialIndex: i,
                                                 ),
                                               ),
