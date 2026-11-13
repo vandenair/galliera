@@ -63,6 +63,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - Halaman Album: section "Album penting" (Terbaru, Favorit, Kamera, Screenshot, Video, Download) + "Lihat semua"; lalu "Album saya". Grid 3 kolom; nama dan jumlah di bawah cover.
 - Buat, ganti nama, hapus album (album **virtual**; hapus album tidak menghapus file).
 - Grup album: kartu bertumpuk; satu album hanya di satu grup.
+- Urutan album manual: tahan lalu drag untuk memindah posisi; album "Semua" tetap di posisi pertama (tidak bisa dipindah). Urutan disimpan di database lokal. Interaksi tekan lama diselaraskan dengan mode pilih banyak (Fase 2b).
 
 ## Fase 4 — Hapus, share, kolase
 
