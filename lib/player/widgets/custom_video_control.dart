@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:photo_manager/photo_manager.dart';
 
+import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
 import '../../features/gif/gif_editor_page.dart';
 import 'video_gesture_layer.dart';
@@ -302,12 +302,23 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       _showSavedPreview(bytes);
 
       // Simpan ke galeri di background, tidak menahan UI thread
-      unawaited(PhotoManager.editor.saveImage(
-        bytes,
-        filename: 'Screenshot_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      ));
+      // Masuk folder Screenshots (folder sistem bila ada).
+      unawaited(_saveScreenshot(bytes));
     } catch (e) {
       debugPrint("Screenshot error: $e");
+    }
+  }
+
+  Future<void> _saveScreenshot(Uint8List bytes) async {
+    try {
+      await MediaSaver.saveScreenshot(bytes);
+    } catch (e) {
+      debugPrint('Simpan screenshot gagal: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Screenshot gagal disimpan.')),
+        );
+      }
     }
   }
 
@@ -359,10 +370,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   Future<void> _saveGif(String path) async {
     try {
-      await PhotoManager.editor.saveImageWithPath(
-        path,
-        title: 'GIF_${DateTime.now().millisecondsSinceEpoch}.gif',
-      );
+      // Masuk folder GIF (folder yang sudah ada bila ada).
+      await MediaSaver.saveGif(path);
     } catch (e) {
       debugPrint('Simpan GIF gagal: $e');
       if (mounted) {

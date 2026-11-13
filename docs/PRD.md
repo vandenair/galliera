@@ -37,6 +37,8 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - Ikon ukuran tampilan: Pas (contain) → Isi layar (cover) → Regangkan (fill), label singkat saat diganti.
 - Ikon putar layar portrait ↔ landscape atas permintaan pengguna (tidak otomatis); orientasi bebas lagi saat keluar viewer.
 
+**Folder simpan**: screenshot frame → folder album "Screenshots" yang sudah ada (mis. `DCIM/Screenshots/` sistem), bila tidak ada `Pictures/Screenshots/`; GIF → album "GIF" yang ada, bila tidak ada `Pictures/GIF/`. Hanya Android 10+ (MediaStore `RELATIVE_PATH`); Android 7–9 tetap ke Pictures.
+
 **Lanjutan scrub (backlog)**: sensitivitas dinamis — geser pelan = per frame (6 dp sudah terasa pas), geser cepat = lompatan makin besar (akselerasi berdasarkan kecepatan jari), agar bisa pindah jauh tanpa melepas scrub.
 
 **Lanjutan GIF (backlog)**: preview instan — ketiga mode (Maju/Mundur/Keduanya) disiapkan sekaligus saat halaman dibuka, sehingga ganti mode tanpa menunggu; render ulang hanya saat rentang berubah.

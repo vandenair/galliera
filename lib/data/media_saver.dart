@@ -1,0 +1,69 @@
+import 'package:flutter/foundation.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+/// Menyimpan hasil aplikasi (screenshot frame, GIF) ke folder yang tepat.
+///
+/// Folder dipilih dengan urutan:
+/// 1. Folder album yang sudah ada di HP dengan nama yang cocok (mis.
+///    `DCIM/Screenshots/` buatan sistem Samsung), agar tidak muncul dua album
+///    bernama sama.
+/// 2. Folder standar Android (`Pictures/Screenshots/`, `Pictures/GIF/`).
+///
+/// Catatan: `relativePath` hanya dipakai MediaStore di Android 10+; di
+/// Android 7–9 file masuk ke folder default (Pictures).
+abstract final class MediaSaver {
+  static const _screenshotNames = {'screenshots', 'screenshot'};
+  static const _screenshotFallback = 'Pictures/Screenshots/';
+
+  static const _gifNames = {'gif', 'gifs'};
+  static const _gifFallback = 'Pictures/GIF/';
+
+  // Hasil pencarian folder di-cache selama aplikasi berjalan.
+  static Future<String>? _screenshotFolder;
+  static Future<String>? _gifFolder;
+
+  static Future<AssetEntity> saveScreenshot(Uint8List jpegBytes) async {
+    final folder = await (_screenshotFolder ??=
+        _resolveFolder(_screenshotNames, _screenshotFallback));
+    return PhotoManager.editor.saveImage(
+      jpegBytes,
+      filename: 'Screenshot_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      relativePath: folder,
+    );
+  }
+
+  static Future<AssetEntity> saveGif(String filePath) async {
+    final folder =
+        await (_gifFolder ??= _resolveFolder(_gifNames, _gifFallback));
+    return PhotoManager.editor.saveImageWithPath(
+      filePath,
+      title: 'GIF_${DateTime.now().millisecondsSinceEpoch}.gif',
+      relativePath: folder,
+    );
+  }
+
+  /// Cari folder album yang sudah ada dengan nama di [names]; bila tidak ada
+  /// (atau gagal dibaca) pakai [fallback].
+  static Future<String> _resolveFolder(
+    Set<String> names,
+    String fallback,
+  ) async {
+    try {
+      final paths = await PhotoManager.getAssetPathList(
+        type: RequestType.image,
+        hasAll: false,
+      );
+      for (final path in paths) {
+        if (!names.contains(path.name.trim().toLowerCase())) continue;
+        final assets = await path.getAssetListRange(start: 0, end: 1);
+        final relative = assets.isEmpty ? null : assets.first.relativePath;
+        if (relative != null && relative.isNotEmpty) {
+          return relative.endsWith('/') ? relative : '$relative/';
+        }
+      }
+    } catch (e) {
+      debugPrint('Cari folder ${names.first} gagal: $e');
+    }
+    return fallback;
+  }
+}
