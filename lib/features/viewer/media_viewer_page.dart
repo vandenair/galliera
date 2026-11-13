@@ -123,8 +123,14 @@ class _VideoViewState extends State<_VideoView> {
     final file = await widget.asset.file;
     if (!mounted || file == null) return;
     _videoPath = file.path;
-    await _player.open(Media(file.path), play: widget.active);
-    if (mounted) setState(() => _ready = true);
+    // Buka dalam keadaan jeda, lalu play() eksplisit (sama seperti jalur
+    // swipe). Dengan open(play: true), event `pause` dari mpv bisa datang
+    // terlambat dan membuat state.playing = false padahal video berputar,
+    // sehingga ikon play/pause salah saat dibuka dari thumbnail.
+    await _player.open(Media(file.path), play: false);
+    if (!mounted) return;
+    setState(() => _ready = true);
+    if (widget.active) await _player.play();
   }
 
   @override
