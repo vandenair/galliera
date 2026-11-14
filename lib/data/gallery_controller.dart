@@ -302,8 +302,12 @@ class GalleryController extends ChangeNotifier {
 
   Future<void> openLimitedPicker() => _repository.openLimitedPicker();
 
-  Future<List<AssetEntity>> assetsForAlbum(AssetPathEntity album) {
-    return _repository.assetsForAlbum(album);
+  /// Satu halaman isi album (per [GalleryRepository.pageSize]).
+  Future<List<AssetEntity>> assetsForAlbum(
+    AssetPathEntity album, {
+    int page = 0,
+  }) {
+    return _repository.assetsForAlbum(album, page: page);
   }
 
   @override

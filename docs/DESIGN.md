@@ -9,7 +9,7 @@ Kerangka **Material Design 3**, skin **netral minimalis dengan satu aksen**, iko
 - Anatomi MD3 tidak diubah (padding, slot ikon, 48dp, state). Yang diganti hanya token.
 - Elevasi tonal; bayangan hanya untuk yang mengambang (nav bar, FAB, menu).
 - Grid foto rapat: gap 2dp, sudut 4dp.
-- Viewer foto/video selalu gelap, terlepas dari tema.
+- Viewer: mode preview dengan bar tampil mengikuti tema — latar (termasuk sisa rasio) dan bar atas/bawah solid `surface`, teks/ikon `onSurface`, nama file `titleMedium`. Bar disembunyikan (tap) atau pemutar video = latar hitam, imersif.
 
 ## Warna (light / dark)
 

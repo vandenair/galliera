@@ -21,11 +21,18 @@ class MediaViewerPage extends StatefulWidget {
     required this.assets,
     required this.initialIndex,
     required this.favorites,
+    this.onLoadMore,
   });
 
   final List<AssetEntity> assets;
   final int initialIndex;
   final FavoritesStore favorites;
+
+  /// Muat halaman berikutnya dari daftar asal (mis. grid Gambar yang
+  /// dipaging) lalu kembalikan daftar lengkap terbaru; null = tidak ada.
+  /// Dipanggil saat swipe mendekati ujung, agar cakupan swipe = seluruh
+  /// daftar asal, bukan hanya yang sudah termuat saat viewer dibuka.
+  final Future<List<AssetEntity>?> Function()? onLoadMore;
 
   @override
   State<MediaViewerPage> createState() => _MediaViewerPageState();
@@ -34,10 +41,17 @@ class MediaViewerPage extends StatefulWidget {
 class _MediaViewerPageState extends State<MediaViewerPage> {
   late final PageController _pages;
   late int _index;
+  late List<AssetEntity> _assets;
+  bool _loadingMore = false;
 
-  /// Kontrol video tampil/tersembunyi. Satu sumber untuk semua halaman video;
-  /// juga menentukan mode imersif (status & navigation bar disembunyikan).
-  /// Awalnya tersembunyi: video baru dibuka tanpa kontrol.
+  /// Halaman aktif (video) sedang di pemutar. false = mode preview.
+  bool _playerMode = false;
+
+  /// Bar atas/bawah mode preview tampil/tersembunyi (tap gambar).
+  final ValueNotifier<bool> _barsVisible = ValueNotifier(true);
+
+  /// Kontrol video tampil/tersembunyi (mode pemutar). Awalnya tersembunyi:
+  /// setelah ▶ diketuk video berputar tanpa kontrol.
   final ValueNotifier<bool> _controlsVisible = ValueNotifier(false);
 
   /// Ukuran tampilan video (Pas / Isi layar / Regangkan), berlaku selama
@@ -52,7 +66,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Kecerahan & volume; kecerahan dikembalikan saat viewer ditutup.
   final VideoAdjustController _adjust = VideoAdjustController();
 
-  // Coach mark gestur: sekali saat video pertama kali dibuka.
+  // Coach mark gestur: sekali saat pemutar video pertama kali dibuka.
   bool _coachChecked = false;
   bool _coachVisible = false;
 
@@ -89,15 +103,17 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   @override
   void initState() {
     super.initState();
+    _assets = widget.assets;
     _index = widget.initialIndex;
     _pages = PageController(initialPage: widget.initialIndex);
     _controlsVisible.addListener(_syncSystemUi);
+    _barsVisible.addListener(_syncSystemUi);
     _syncSystemUi();
     _adjust.init();
     AmbientPrefs.load().then((value) {
       if (mounted) _ambient.value = value;
     });
-    _maybeShowCoach();
+    _maybeLoadMore();
   }
 
   Future<void> _maybeShowCoach() async {
@@ -115,7 +131,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   @override
   void dispose() {
     _controlsVisible.removeListener(_syncSystemUi);
+    _barsVisible.removeListener(_syncSystemUi);
     _controlsVisible.dispose();
+    _barsVisible.dispose();
     _videoFit.dispose();
     _ambient.dispose();
     _adjust.dispose();
@@ -129,11 +147,15 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     super.dispose();
   }
 
-  AssetEntity get _current => widget.assets[_index];
+  AssetEntity get _current => _assets[_index];
   bool get _isVideo => _current.type == AssetType.video;
 
+  /// Imersif = pemutar dengan kontrol tersembunyi, atau preview dengan bar
+  /// tersembunyi.
   void _syncSystemUi() {
-    final immersive = _isVideo && !_controlsVisible.value;
+    final immersive = _playerMode
+        ? !_controlsVisible.value
+        : !_barsVisible.value;
     if (immersive == _immersive) return;
     _immersive = immersive;
     // edgeToEdge (bukan manual): bar transparan digambar DI ATAS konten,
@@ -154,70 +176,194 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     systemNavigationBarContrastEnforced: false,
   );
 
-  void _onPageChanged(int value) {
-    setState(() => _index = value);
-    // Video yang baru di-swipe mulai tanpa kontrol.
-    if (_isVideo) _controlsVisible.value = false;
+  /// Ikon system bar gelap di atas latar preview terang.
+  static const _overlayStyleLight = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness: Brightness.dark,
+    systemNavigationBarContrastEnforced: false,
+  );
+
+  void _toggleBars() => _barsVisible.value = !_barsVisible.value;
+
+  /// ▶ di preview: masuk pemutar (kontrol tersembunyi dulu).
+  void _enterPlayer() {
+    if (!_isVideo || _playerMode) return;
+    _controlsVisible.value = false;
+    setState(() => _playerMode = true);
     _syncSystemUi();
     _maybeShowCoach();
   }
 
+  /// Kembali dari pemutar ke preview item yang sama (frame terakhir).
+  void _exitPlayer() {
+    if (!_playerMode) return;
+    _controlsVisible.value = false;
+    _barsVisible.value = true;
+    setState(() => _playerMode = false);
+    _syncSystemUi();
+  }
+
+  void _onPageChanged(int value) {
+    final wasPlayer = _playerMode;
+    setState(() {
+      _index = value;
+      // Item tujuan swipe selalu tampil sebagai preview.
+      _playerMode = false;
+    });
+    _controlsVisible.value = false;
+    if (wasPlayer) _barsVisible.value = true;
+    _syncSystemUi();
+    _maybeLoadMore();
+  }
+
+  /// Mendekati ujung daftar → minta halaman berikutnya dari daftar asal.
+  /// Hanya dipakai bila hasilnya kelanjutan daftar yang sama (urutan lama
+  /// tetap), agar indeks halaman tidak bergeser.
+  Future<void> _maybeLoadMore() async {
+    final load = widget.onLoadMore;
+    if (load == null || _loadingMore || _index < _assets.length - 5) return;
+    _loadingMore = true;
+    try {
+      final next = await load();
+      if (!mounted || next == null || next.length <= _assets.length) return;
+      final last = _assets.length - 1;
+      if (last >= 0 && next[last].id != _assets[last].id) return;
+      setState(() => _assets = next);
+    } catch (e) {
+      debugPrint('Muat lanjutan viewer gagal: $e');
+    } finally {
+      _loadingMore = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: _overlayStyle,
-      child: _buildScaffold(context),
+    return PopScope(
+      // Kembali dari pemutar = kembali ke preview, bukan keluar viewer.
+      canPop: !_playerMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _exitPlayer();
+      },
+      // Preview dengan bar tampil = latar & bar mengikuti tema (putih di tema
+      // terang); bar disembunyikan atau pemutar video = gelap.
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _barsVisible,
+        builder: (context, barsVisible, _) {
+          final scheme = Theme.of(context).colorScheme;
+          final chrome = !_playerMode && barsVisible;
+          final background = chrome ? scheme.surface : Colors.black;
+          final foreground = chrome ? scheme.onSurface : Colors.white;
+          final lightBackground =
+              chrome && scheme.brightness == Brightness.light;
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: lightBackground ? _overlayStyleLight : _overlayStyle,
+            child: _buildScaffold(
+              context,
+              chrome: chrome,
+              background: background,
+              foreground: foreground,
+            ),
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildScaffold(BuildContext context) {
+  Widget _buildScaffold(
+    BuildContext context, {
+    required bool chrome,
+    required Color background,
+    required Color foreground,
+  }) {
     final safePadding = _resolveStablePadding(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Scaffold(
       backgroundColor: Colors.black,
-      // Video memakai seluruh layar; AppBar hanya untuk foto (menimpa foto).
-      // Untuk video, tombol kembali & judul ada di bilah atas kontrol.
-      extendBodyBehindAppBar: true,
-      appBar: _isVideo
-          ? null
-          : AppBar(
-              backgroundColor: Colors.black.withValues(alpha: 0.4),
-              foregroundColor: Colors.white,
-              title: Text(
-                _current.title ?? 'Media',
-                overflow: TextOverflow.ellipsis,
-              ),
-              actions: [
-                FavoriteButton(
-                  key: ValueKey(_current.id),
-                  favorites: widget.favorites,
-                  assetId: _current.id,
-                ),
-              ],
-            ),
       body: Stack(
         fit: StackFit.expand,
         children: [
-          PageView.builder(
-            controller: _pages,
-            itemCount: widget.assets.length,
-            onPageChanged: _onPageChanged,
-            itemBuilder: (context, index) {
-              final asset = widget.assets[index];
-              if (asset.type == AssetType.video) {
-                return _VideoView(
-                  asset: asset,
-                  active: index == _index,
-                  controlsVisible: _controlsVisible,
-                  fit: _videoFit,
-                  ambient: _ambient,
-                  safePadding: safePadding,
-                  adjust: _adjust,
-                  favorites: widget.favorites,
-                );
-              }
-              return _ImageView(asset: asset);
-            },
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            color: background,
           ),
+          // Warna teks/ikon status kosong/gagal di halaman ikut latar.
+          IconTheme(
+            data: IconThemeData(color: foreground),
+            child: DefaultTextStyle.merge(
+              style: TextStyle(color: foreground),
+              child: PageView.builder(
+                controller: _pages,
+                itemCount: _assets.length,
+                onPageChanged: _onPageChanged,
+                itemBuilder: (context, index) {
+                  final asset = _assets[index];
+                  final current = index == _index;
+                  if (asset.type == AssetType.video) {
+                    return _VideoPage(
+                      key: ValueKey(asset.id),
+                      asset: asset,
+                      playing: current && _playerMode,
+                      onPlay: _enterPlayer,
+                      onTap: _toggleBars,
+                      controlsVisible: _controlsVisible,
+                      fit: _videoFit,
+                      ambient: _ambient,
+                      safePadding: safePadding,
+                      adjust: _adjust,
+                      favorites: widget.favorites,
+                    );
+                  }
+                  return GestureDetector(
+                    key: ValueKey(asset.id),
+                    onTap: _toggleBars,
+                    child: _ImageView(asset: asset),
+                  );
+                },
+              ),
+            ),
+          ),
+          // Bar atas & bawah mode preview (solid, warna tema).
+          if (!_playerMode)
+            IgnorePointer(
+              ignoring: !chrome,
+              child: AnimatedOpacity(
+                opacity: chrome ? 1 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    AppBar(
+                      backgroundColor: scheme.surface,
+                      foregroundColor: scheme.onSurface,
+                      elevation: 0,
+                      scrolledUnderElevation: 0,
+                      // Nama file: titleMedium (16), bukan titleLarge (22).
+                      titleTextStyle: theme.textTheme.titleMedium?.copyWith(
+                        color: scheme.onSurface,
+                      ),
+                      title: Text(
+                        _current.title ?? 'Media',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    _PreviewBottomBar(
+                      children: [
+                        FavoriteButton(
+                          key: ValueKey(_current.id),
+                          favorites: widget.favorites,
+                          assetId: _current.id,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // Indikator kecerahan/volume (gestur & tombol volume fisik),
           // di atas semua halaman agar juga tampil di halaman foto.
           Align(
@@ -227,6 +373,40 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
           if (_coachVisible)
             Positioned.fill(child: VideoCoachMark(onDismiss: _dismissCoach)),
         ],
+      ),
+    );
+  }
+}
+
+/// Bar bawah mode preview: ikon aksi berjejer (Favorit; Tag, Info, Edit,
+/// Bagikan, Hapus menyusul sesuai fasenya).
+class _PreviewBottomBar extends StatelessWidget {
+  const _PreviewBottomBar({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: scheme.surface,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 64,
+          child: Theme(
+            data: theme.copyWith(
+              iconButtonTheme: IconButtonThemeData(
+                style: IconButton.styleFrom(foregroundColor: scheme.onSurface),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: children,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -262,35 +442,38 @@ class _ImageView extends StatelessWidget {
 }
 
 /// Status gagal viewer: file sudah tidak ada di perangkat. Satu aksi lanjut
-/// (Kembali). Selalu gelap seperti viewer.
+/// (Kembali). Warna mengikuti latar viewer.
 class _MissingFileView extends StatelessWidget {
   const _MissingFileView();
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    // Warna dari latar viewer (terang saat bar preview tampil, gelap saat
+    // bar disembunyikan / pemutar).
+    final foreground = IconTheme.of(context).color ?? Colors.white;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
+            Icon(
               Symbols.broken_image_rounded,
               size: 48,
-              color: Colors.white70,
+              color: foreground.withValues(alpha: 0.7),
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(
               'File ini sudah tidak ada di perangkat',
               textAlign: TextAlign.center,
-              style: text.bodyMedium?.copyWith(color: Colors.white),
+              style: text.bodyMedium?.copyWith(color: foreground),
             ),
             const SizedBox(height: AppSpacing.lg),
             OutlinedButton(
               style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                side: const BorderSide(color: Colors.white54),
+                foregroundColor: foreground,
+                side: BorderSide(color: foreground.withValues(alpha: 0.54)),
               ),
               onPressed: () => Navigator.of(context).maybePop(),
               child: const Text('Kembali'),
@@ -302,10 +485,19 @@ class _MissingFileView extends StatelessWidget {
   }
 }
 
-class _VideoView extends StatefulWidget {
-  const _VideoView({
+/// Halaman video di viewer.
+///
+/// Preview (bawaan): gambar diam ukuran layar + tombol ▶. Pemutar mpv baru
+/// dibuat saat ▶ diketuk ([playing] = true), jadi swipe melewati banyak video
+/// tidak membuka pemutar untuk masing-masing. Setelah kembali ke preview,
+/// pemutar dijeda dan videonya tetap tampil di frame posisi terakhir.
+class _VideoPage extends StatefulWidget {
+  const _VideoPage({
+    super.key,
     required this.asset,
-    required this.active,
+    required this.playing,
+    required this.onPlay,
+    required this.onTap,
     required this.controlsVisible,
     required this.fit,
     required this.ambient,
@@ -315,7 +507,13 @@ class _VideoView extends StatefulWidget {
   });
 
   final AssetEntity asset;
-  final bool active;
+
+  /// Halaman ini aktif dan sedang di mode pemutar.
+  final bool playing;
+  final VoidCallback onPlay;
+
+  /// Tap di preview (sembunyikan/tampilkan bar).
+  final VoidCallback onTap;
   final ValueNotifier<bool> controlsVisible;
   final ValueNotifier<BoxFit> fit;
   final ValueNotifier<bool> ambient;
@@ -324,24 +522,69 @@ class _VideoView extends StatefulWidget {
   final FavoritesStore favorites;
 
   @override
-  State<_VideoView> createState() => _VideoViewState();
+  State<_VideoPage> createState() => _VideoPageState();
 }
 
-class _VideoViewState extends State<_VideoView> {
-  late final Player _player = Player();
-  late final VideoController _controller = VideoController(_player);
+class _VideoPageState extends State<_VideoPage> {
+  Player? _player;
+  VideoController? _controller;
   bool _ready = false;
   bool _missing = false;
   String? _videoPath;
 
+  /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
+  Future<Uint8List?>? _poster;
+
   /// Batas lapisan video saja (tanpa kontrol) untuk thumbnail screenshot
-  /// instan dari layar.
+  /// instan dari layar dan ambient.
   final GlobalKey _frameKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
-    _open();
+    if (widget.playing) _startPlayback();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _poster ??= _loadPoster();
+  }
+
+  /// Gambar diam seukuran layar (aturan performa #4: tidak decode resolusi
+  /// penuh), rasio asli dipertahankan.
+  Future<Uint8List?> _loadPoster() async {
+    final media = MediaQuery.of(context);
+    final longest = (media.size.longestSide * media.devicePixelRatio)
+        .clamp(480.0, 1600.0)
+        .round();
+    try {
+      return await widget.asset.thumbnailDataWithSize(
+        ThumbnailSize(longest, longest),
+        quality: 90,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playing && !oldWidget.playing) _startPlayback();
+    // Keluar pemutar (kembali / swipe): jeda di frame terakhir.
+    if (!widget.playing && oldWidget.playing) _player?.pause();
+  }
+
+  void _startPlayback() {
+    if (_player == null) {
+      final player = Player();
+      _player = player;
+      _controller = VideoController(player);
+      _open();
+    } else if (_ready) {
+      _player!.play();
+    }
   }
 
   Future<void> _open() async {
@@ -356,82 +599,120 @@ class _VideoViewState extends State<_VideoView> {
       return;
     }
     _videoPath = file.path;
-    // Buka dalam keadaan jeda, lalu play() eksplisit (sama seperti jalur
-    // swipe). Dengan open(play: true), event `pause` dari mpv bisa datang
-    // terlambat dan membuat state.playing = false padahal video berputar,
-    // sehingga ikon play/pause salah saat dibuka dari thumbnail.
-    await _player.open(Media(file.path), play: false);
+    // Buka dalam keadaan jeda, lalu play() eksplisit. Dengan
+    // open(play: true), event `pause` dari mpv bisa datang terlambat dan
+    // membuat state.playing = false padahal video berputar.
+    await _player!.open(Media(file.path), play: false);
     if (!mounted) return;
     setState(() => _ready = true);
-    if (widget.active) await _player.play();
-  }
-
-  @override
-  void didUpdateWidget(covariant _VideoView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // Pause video ketika halaman ini sudah tidak aktif (user swipe ke video lain)
-    if (!widget.active && oldWidget.active) {
-      _player.pause();
-    }
-    // Resume jika kembali aktif dan sudah ready
-    if (widget.active && !oldWidget.active && _ready) {
-      _player.play();
-    }
+    if (widget.playing) await _player!.play();
   }
 
   @override
   void dispose() {
-    _player.dispose();
+    _player?.dispose();
     super.dispose();
+  }
+
+  Widget _buildPoster() {
+    return FutureBuilder<Uint8List?>(
+      future: _poster,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes == null) return const SizedBox.expand();
+        return Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true);
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     if (_missing) return const _MissingFileView();
-    if (!_ready) {
-      return const Center(child: CircularProgressIndicator());
-    }
+
+    final player = _player;
+    final controller = _controller;
+    final playing = widget.playing;
+
     return Stack(
       fit: StackFit.expand,
       children: [
-        // Cahaya ambient di belakang video (terlihat di area bar hitam).
-        AmbientBackdrop(
-          player: _player,
-          frameKey: _frameKey,
-          videoRect: _controller.rect,
-          fit: widget.fit,
-          ambient: widget.ambient,
-          active: widget.active,
-        ),
-        RepaintBoundary(
-          key: _frameKey,
-          child: ValueListenableBuilder<BoxFit>(
-            valueListenable: widget.fit,
-            builder: (context, fit, _) => Video(
-              controller: _controller,
-              controls: NoVideoControls,
-              fit: fit,
-              // Bar letterbox transparan: latar viewer tetap hitam, dan
-              // ambient terlihat di baliknya bila aktif.
-              fill: Colors.transparent,
+        if (player != null && controller != null && _ready) ...[
+          // Cahaya ambient di belakang video (hanya di pemutar).
+          AmbientBackdrop(
+            player: player,
+            frameKey: _frameKey,
+            videoRect: controller.rect,
+            fit: widget.fit,
+            ambient: widget.ambient,
+            active: playing,
+          ),
+          RepaintBoundary(
+            key: _frameKey,
+            child: ValueListenableBuilder<BoxFit>(
+              valueListenable: widget.fit,
+              builder: (context, fit, _) => Video(
+                controller: controller,
+                controls: NoVideoControls,
+                // Preview selalu "Pas"; ukuran pilihan hanya di pemutar.
+                fit: playing ? fit : BoxFit.contain,
+                // Bar letterbox transparan: latar viewer tetap hitam, dan
+                // ambient terlihat di baliknya bila aktif.
+                fill: Colors.transparent,
+              ),
             ),
           ),
-        ),
-        CustomVideoControls(
-          player: _player,
-          videoPath: _videoPath ?? '',
-          title: widget.asset.title ?? 'Video',
-          visible: widget.controlsVisible,
-          fit: widget.fit,
-          ambient: widget.ambient,
-          safePadding: widget.safePadding,
-          adjust: widget.adjust,
-          frameKey: _frameKey,
-          videoRect: _controller.rect,
-          favorites: widget.favorites,
-          assetId: widget.asset.id,
-        ),
+        ] else
+          _buildPoster(),
+        if (playing && player != null && controller != null && _ready)
+          CustomVideoControls(
+            player: player,
+            videoPath: _videoPath ?? '',
+            title: widget.asset.title ?? 'Video',
+            visible: widget.controlsVisible,
+            fit: widget.fit,
+            ambient: widget.ambient,
+            safePadding: widget.safePadding,
+            adjust: widget.adjust,
+            frameKey: _frameKey,
+            videoRect: controller.rect,
+            favorites: widget.favorites,
+            assetId: widget.asset.id,
+          )
+        else if (playing)
+          // ▶ sudah diketuk, pemutar sedang membuka file.
+          const Center(child: CircularProgressIndicator())
+        else
+          // Preview: tap = sembunyikan/tampilkan bar; ▶ = putar.
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Center(child: _PlayButton(onPressed: widget.onPlay)),
+          ),
       ],
+    );
+  }
+}
+
+/// Tombol ▶ besar di tengah preview video.
+class _PlayButton extends StatelessWidget {
+  const _PlayButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black.withValues(alpha: 0.45),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: IconButton(
+        tooltip: 'Putar video',
+        iconSize: 44,
+        padding: const EdgeInsets.all(14),
+        color: Colors.white,
+        icon: const Icon(Symbols.play_arrow_rounded, fill: 1),
+        onPressed: onPressed,
+      ),
     );
   }
 }

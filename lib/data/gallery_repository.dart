@@ -65,11 +65,12 @@ class GalleryRepository {
     return path.getAssetListPaged(page: page, size: pageSize);
   }
 
+  /// Satu halaman ([pageSize]) isi album.
   Future<List<AssetEntity>> assetsForAlbum(
     AssetPathEntity album, {
-    int size = 200,
+    int page = 0,
   }) {
-    return album.getAssetListPaged(page: 0, size: size);
+    return album.getAssetListPaged(page: page, size: pageSize);
   }
 
   void addChangeListener(void Function() onChanged) {

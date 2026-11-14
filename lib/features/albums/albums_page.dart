@@ -4,6 +4,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
+import '../../data/gallery_repository.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
@@ -57,6 +58,7 @@ class AlbumsPage extends StatelessWidget {
           controller: controller,
           favorites: favorites,
           loadAssets: (_) => controller.assetsForAlbum(album),
+          loadPage: (page) => controller.assetsForAlbum(album, page: page),
         ),
       );
     }
@@ -247,6 +249,7 @@ class AlbumDetailPage extends StatefulWidget {
     required this.loadAssets,
     this.emptyMessage = 'Album kosong',
     this.reloadOn,
+    this.loadPage,
   });
 
   final String title;
@@ -262,6 +265,10 @@ class AlbumDetailPage extends StatefulWidget {
   /// Bila diberikan, isi dimuat ulang setiap [reloadOn] berubah.
   final Listenable? reloadOn;
 
+  /// Bila diberikan, isi dipaging: [loadAssets] = halaman pertama, halaman
+  /// berikutnya dimuat saat scroll (atau swipe di viewer) mendekati ujung.
+  final Future<List<AssetEntity>> Function(int page)? loadPage;
+
   @override
   State<AlbumDetailPage> createState() => _AlbumDetailPageState();
 }
@@ -269,6 +276,11 @@ class AlbumDetailPage extends StatefulWidget {
 class _AlbumDetailPageState extends State<AlbumDetailPage> {
   List<AssetEntity>? _assets;
   int _generation = 0;
+
+  // Paging album folder.
+  int _page = 0;
+  bool _hasMore = false;
+  bool _loadingMore = false;
   final SelectionController _selection = SelectionController();
   final ScrollController _scroll = ScrollController();
 
@@ -294,12 +306,43 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     try {
       final assets = await widget.loadAssets(known);
       if (!mounted || generation != _generation) return;
-      setState(() => _assets = assets);
+      setState(() {
+        _assets = assets;
+        _page = 0;
+        _hasMore =
+            widget.loadPage != null &&
+            assets.length >= GalleryRepository.pageSize;
+      });
     } catch (e) {
       debugPrint('Muat album gagal: $e');
       if (mounted && generation == _generation && _assets == null) {
         setState(() => _assets = const []);
       }
+    }
+  }
+
+  /// Muat halaman berikutnya (album folder). Hasil usang dibuang.
+  Future<void> _loadMore() async {
+    final loadPage = widget.loadPage;
+    final current = _assets;
+    if (loadPage == null || current == null || !_hasMore || _loadingMore) {
+      return;
+    }
+    _loadingMore = true;
+    final generation = _generation;
+    try {
+      final next = _page + 1;
+      final extra = await loadPage(next);
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _assets = [...current, ...extra];
+        _page = next;
+        _hasMore = extra.length >= GalleryRepository.pageSize;
+      });
+    } catch (e) {
+      debugPrint('Muat lanjutan album gagal: $e');
+    } finally {
+      _loadingMore = false;
     }
   }
 
@@ -309,6 +352,11 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     final favorites = widget.favorites;
     final assets = _assets;
     final selection = _selection;
+    // Peta id → index untuk findChildIndexCallback (O(1), album bisa
+    // ribuan item setelah dipaging).
+    final indexOf = <String, int>{
+      for (var i = 0; i < (assets?.length ?? 0); i++) assets![i].id: i,
+    };
     selection.universe = [
       for (final a in assets ?? const <AssetEntity>[]) a.id,
     ];
@@ -358,51 +406,64 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                   builder: (context, physics) => DragSelectRegion(
                     selection: selection,
                     scroll: _scroll,
-                    child: GridView.builder(
-                      controller: _scroll,
-                      physics: physics,
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpacing.lg,
-                        AppSpacing.sm,
-                        AppSpacing.lg,
-                        AppSpacing.xl,
-                      ),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: controller.gridColumns,
-                        mainAxisSpacing: AppSpacing.grid,
-                        crossAxisSpacing: AppSpacing.grid,
-                      ),
-                      itemCount: assets.length,
-                      // Aturan performa #1: key + findChildIndexCallback.
-                      findChildIndexCallback: (key) {
-                        final id = (key as ValueKey<String>).value;
-                        final i = assets.indexWhere((a) => a.id == id);
-                        return i >= 0 ? i : null;
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: (notification) {
+                        if (notification.metrics.pixels >
+                            notification.metrics.maxScrollExtent - 800) {
+                          _loadMore();
+                        }
+                        return false;
                       },
-                      itemBuilder: (context, index) {
-                        final asset = assets[index];
-                        return AssetTile(
-                          key: ValueKey(asset.id),
-                          asset: asset,
-                          favorites: favorites,
-                          selection: selection,
-                          onTap: () {
-                            if (selection.active) {
-                              selection.toggle(asset.id);
-                              return;
-                            }
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => MediaViewerPage(
-                                  assets: assets,
-                                  initialIndex: index,
-                                  favorites: favorites,
+                      child: GridView.builder(
+                        controller: _scroll,
+                        physics: physics,
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.lg,
+                          AppSpacing.sm,
+                          AppSpacing.lg,
+                          AppSpacing.xl,
+                        ),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: controller.gridColumns,
+                          mainAxisSpacing: AppSpacing.grid,
+                          crossAxisSpacing: AppSpacing.grid,
+                        ),
+                        itemCount: assets.length,
+                        // Aturan performa #1: key + findChildIndexCallback.
+                        findChildIndexCallback: (key) =>
+                            indexOf[(key as ValueKey<String>).value],
+                        itemBuilder: (context, index) {
+                          final asset = assets[index];
+                          return AssetTile(
+                            key: ValueKey(asset.id),
+                            asset: asset,
+                            favorites: favorites,
+                            selection: selection,
+                            onTap: () {
+                              if (selection.active) {
+                                selection.toggle(asset.id);
+                                return;
+                              }
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => MediaViewerPage(
+                                    assets: assets,
+                                    initialIndex: index,
+                                    favorites: favorites,
+                                    // Swipe mencakup seluruh isi album.
+                                    onLoadMore: widget.loadPage == null
+                                        ? null
+                                        : () async {
+                                            await _loadMore();
+                                            return _assets;
+                                          },
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                        );
-                      },
+                              );
+                            },
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),

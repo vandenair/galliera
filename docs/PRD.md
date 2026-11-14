@@ -14,7 +14,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
-| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter) selesai, lolos uji HP; tag dan panel info belum |
+| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview) selesai, lolos uji HP; 2e tag dan 2f panel info belum |
 | 3 | Halaman Album baru, buat album, grup album | Belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
@@ -72,11 +72,13 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - **2a — selesai** (lolos uji HP): `sqflite`, satu file `galliera.db` dengan migrasi per versi (v1 = tabel `favorites(asset_id, added_at)`; tabel lain ditambah lewat migrasi saat fiturnya dikerjakan). Tombol hati di AppBar foto dan bilah atas kontrol video (haptic, tanpa snackbar); ikon hati putih kiri bawah thumbnail; album "Favorit" otomatis di posisi kedua setelah "Semua", urut terakhir ditambahkan; favorit yang file-nya sudah dihapus dibersihkan saat album Favorit dibuka.
   - 2b: favorit massal dari mode pilih banyak — selesai.
   - **2c — selesai** (lolos uji HP): chip Semua · Foto · Video · Favorit di Gambar. Semua/Foto/Video punya feed paging sendiri (MediaStore per jenis), dimuat di background setelah galeri tampil → ganti chip instan + fade 180 ms, posisi paging diingat per filter. Favorit = semua favorit (bukan hanya yang termuat), urut tanggal dibuat, dimuat di background setelah izin galeri pasti ada. Cerita selalu memakai feed Semua. Chip disembunyikan selama mode pilih; chip tag menyusul di fase Tag.
-- **Viewer preview + bar bawah (2d, dikerjakan sebelum Tag)** — mengikuti pola galeri umum:
+- **Viewer preview + bar bawah (2d) — selesai** (lolos uji HP) — mengikuti pola galeri umum:
   - Foto dan video dibuka dalam mode preview. Video = gambar diam + tombol ▶ besar di tengah; pemutar mpv baru dibuat saat ▶ diketuk (lebih ringan daripada membuka pemutar untuk tiap video yang di-swipe).
   - Bar atas: kembali + judul. Bar bawah: ikon aksi berjejer — ♡ Favorit (pindah dari AppBar foto), 🏷 Tag (2e), ⓘ Info (2f), lalu Edit/Bagikan/Hapus saat fasenya selesai. Tap gambar = sembunyikan/tampilkan bar (imersif).
   - ▶ → pemutar yang sekarang (layar penuh, kontrol tersembunyi dulu, gestur, ambient, screenshot, GIF). Kembali dari pemutar → preview item yang sama dengan frame posisi terakhir.
   - Cakupan swipe = daftar asal: dari Gambar = semua item filter aktif (viewer ikut memuat halaman berikutnya saat mendekati ujung), dari album = hanya isi album itu.
+  - Tampilan: saat bar tampil, latar (termasuk sisa rasio) dan bar atas/bawah solid warna tema (putih di tema terang), nama file `titleMedium`; tap = bar hilang + latar hitam + imersif. Pemutar selalu hitam.
+  - Isi album folder kini dipaging per 120 (sebelumnya terpotong di 200 item); viewer dari album ikut memuat lanjutan.
   - Dicatat (keputusan ditunda): perilaku swipe saat video berputar yang sekarang disukai pemilik — saat swipe ditahan pelan, halaman yang dominan (lebih dari setengah) yang berputar, yang lain diam. Di 2d: swipe dari pemutar membawa ke item tujuan dalam mode preview; perilaku "dominan berputar" ditinjau ulang setelah preview jadi.
 - **Tag #** (2e): banyak tag per item; saran saat mengetik; tag massal dari mode pilih; chip tag sering dipakai.
   - Aturan nama: huruf kecil, spasi → `_`, hanya huruf/angka/`_`, **maks 25 karakter** (mis. "Liburan Bali" → `#liburan_bali`).

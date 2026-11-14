@@ -160,6 +160,14 @@ class _PicturesPageState extends State<PicturesPage>
           assets: assets,
           initialIndex: index,
           favorites: widget.favorites,
+          // Swipe mencakup seluruh filter aktif: viewer memuat halaman
+          // berikutnya saat mendekati ujung (Favorit sudah lengkap).
+          onLoadMore: widget.controller.filter == GalleryFilter.favorites
+              ? null
+              : () async {
+                  await widget.controller.loadMore();
+                  return widget.controller.visibleRecents;
+                },
         ),
       ),
     );
