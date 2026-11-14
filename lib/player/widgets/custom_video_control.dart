@@ -554,7 +554,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     final currentPosition = widget.player.state.position;
     final totalDuration = widget.player.state.duration;
 
-    final gifPath = await Navigator.of(context).push<String>(
+    final result = await Navigator.of(context).push<GifEditorResult>(
       MaterialPageRoute(
         builder: (_) => GifEditorPage(
           videoPath: widget.videoPath,
@@ -563,18 +563,14 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         ),
       ),
     );
-    if (gifPath == null) return;
+    if (result == null) return;
 
-    try {
-      // GIF hasil render kecil (beberapa MB); dimuat sekali untuk thumbnail.
-      final bytes = await File(gifPath).readAsBytes();
-      if (mounted) _showSavedPreview(bytes);
-    } catch (e) {
-      debugPrint('Baca GIF gagal: $e');
-    }
+    // Thumbnail konfirmasi dari JPEG frame kecil (GIF-nya bisa puluhan MB).
+    final thumbnail = result.thumbnail;
+    if (thumbnail != null && mounted) _showSavedPreview(thumbnail);
 
     // Simpan ke galeri di background, lalu hapus file sementara.
-    unawaited(_saveGif(gifPath));
+    unawaited(_saveGif(result.path));
   }
 
   Future<void> _saveGif(String path) async {

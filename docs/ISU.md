@@ -41,17 +41,33 @@ beserta commit-nya.
   - Pertimbangkan menyembunyikan ✎ Tanggal untuk format yang tidak didukung
     alih-alih menampilkan snackbar setelah dipilih.
 
-### ISU-002 — Preview trim GIF lama loading
+### ISU-003 — Hot restart (debug) membuat aplikasi crash
 
-- **Jenis:** Alur / Performa · **Status:** Terbuka
-- **Gejala:** layar trim di editor GIF menunggu loading sebelum preview
-  tampil.
-- **Penyebab:** belum diselidiki.
-- **Usulan:** ukur dulu bagian yang lambat (ekstrak frame vs. render
-  preview); terkait backlog "preview GIF instan 3 mode" di PRD.
+- **Jenis:** Alur (pengembangan) · **Status:** Terbuka · **Prioritas:** rendah
+- **Gejala:** saat `R` (hot restart) di `flutter run`, aplikasi tertutup dan
+  koneksi debug putus ("Lost connection to device").
+- **Penyebab (dari logcat 14 Nov 2026):** native abort
+  `runtime_entry.cc: Callback invoked after it has been deleted`, salah satunya
+  di thread `mpv/mpv core`. Hot restart membuang isolate Dart tanpa
+  `dispose()`, sementara instance mpv (media_kit) masih hidup dan memanggil
+  callback FFI yang sudah dihapus. Tidak terjadi di pemakaian normal.
+- **Sementara:** pakai hot reload (`r`); untuk restart, hentikan lalu
+  `flutter run` ulang.
+- **Usulan:** cek apakah versi media_kit lebih baru menangani hot restart;
+  bila tidak, biarkan (khusus debug).
 
 ---
 
 ## Selesai
 
-(belum ada)
+### ISU-002 — Preview trim GIF lama loading
+
+- **Jenis:** Alur / Performa · **Status:** Selesai (pemolesan GIF, 14 Nov 2026)
+- **Gejala:** layar trim di editor GIF menunggu loading sebelum preview
+  tampil.
+- **Penyebab:** FFmpeg (ffmpeg-kit) men-decode video di CPU — video 4K
+  ±15 detik per preview — dan preview GIF dirender ulang tiap ganti
+  mode/rentang.
+- **Solusi:** decoder hardware MediaCodec + frame jendela 6 detik diambil
+  sekali (1,6–2 detik), preview diputar dari frame di Flutter, GIF akhir
+  dirender dari frame yang sama. Detail: PRD "Pemolesan — GIF".

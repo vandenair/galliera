@@ -13,7 +13,8 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | Fase | Isi | Status |
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
-| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
+| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark); GIF dirombak di pemolesan (654 px, bayer, preview instan) |
+| P | Pemolesan sebelum Fase 4: isu, alur UX, performa, tampilan | Berjalan — GIF selesai, lolos uji HP |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC/GIF ditunda (ISU-001) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
@@ -23,7 +24,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 
 **Tema**: terapkan `docs/DESIGN.md` ke `app_theme.dart` (light + dark), Poppins, ikon Material Symbols Rounded. Bottom bar floating tetap, dengan label dan indikator kapsul MD3.
 
-**GIF kualitas tinggi** — selesai (menunggu uji ukuran file untuk fps/lebar final; jendela trimmer ±20 detik di sekitar posisi)
+**GIF kualitas tinggi** — selesai; dirombak di putaran pemolesan (lihat "Pemolesan — GIF" di bawah)
 - Tombol GIF → halaman preview. Rentang awal otomatis: 3 detik sebelum dan 3 detik sesudah posisi saat ini (dipotong di batas video).
 - Maks **6 detik**; trimmer kiri/kanan (sudah ada, ubah batasnya).
 - Mode putar: Maju, Mundur, Keduanya (ping-pong), pakai segmented button.
@@ -41,7 +42,17 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 
 **Lanjutan scrub (backlog)**: sensitivitas dinamis — geser pelan = per frame (6 dp sudah terasa pas), geser cepat = lompatan makin besar (akselerasi berdasarkan kecepatan jari), agar bisa pindah jauh tanpa melepas scrub.
 
-**Lanjutan GIF (backlog)**: preview instan — ketiga mode (Maju/Mundur/Keduanya) disiapkan sekaligus saat halaman dibuka, sehingga ganti mode tanpa menunggu; render ulang hanya saat rentang berubah.
+**Lanjutan GIF**: preview instan 3 mode — selesai di "Pemolesan — GIF".
+
+**Pemolesan — GIF** (14 Nov 2026, lolos uji HP)
+- Masalah: preview video 4K ±15 detik (FFmpeg decode di CPU + render GIF ulang tiap ganti mode/rentang), preview 360 px 26 MB, trimmer mewakili ±20 detik dengan label membingungkan.
+- Decoder hardware: codec dibaca FFprobe → `-c:v h264_mediacodec`/`hevc_mediacodec`/… sebelum `-i`; gagal → ulang otomatis dengan decoder CPU (`HwDecoder`, `lib/data/media_tools.dart`).
+- Frame jendela 6 detik diambil **sekali** saat editor dibuka (JPEG q2, 15 fps, sisi panjang 654 px): uji HP video 4K 1,6–2 detik. Preview diputar dari frame di Flutter → ganti Maju/Mundur/Keduanya & geser trim instan; geser handle menampilkan frame di titik itu.
+- Trimmer: bar = jendela 6 detik di sekitar posisi (digeser di dekat awal/akhir video; video < 6 detik = semua), strip frame video, luar rentang diredupkan, garis playhead.
+- GIF akhir dirender **dari frame itu** (tanpa decode ulang video; fallback dari video). Sisi panjang **654 px** (acuan galeri One UI 654×368), 15 fps, palette per klip, dithering **`bayer:bayer_scale=3`** (uji HP 6 dtk: 14,9 MB / 3,4 dtk vs `sierra2_4a` 16,0 MB / 7,9 dtk; kualitas dinilai bagus).
+- Thumbnail konfirmasi simpan dari JPEG frame kecil (bukan membaca GIF utuh).
+- Perbaikan: folder GIF/Screenshot yang ada di luar `DCIM/`/`Pictures/` (mis. `SHAREit/…/GIF`) dilewati — sebelumnya simpan gagal.
+- **Backlog**: kurangi ukuran GIF 25–30% tanpa penurunan kualitas yang terlihat (opsi: `bayer_scale` 4–5, 12 fps, `palettegen` `max_colors`, crop rentang sumber).
 
 **Gestur video**
 - Geser vertikal sisi kiri = kecerahan (hanya layar aplikasi, dikembalikan saat keluar viewer); sisi kanan = volume. Tampilkan indikator persen. — selesai: volume = volume media HP (sinkron dengan tombol fisik); tombol volume fisik di viewer memakai indikator aplikasi, bukan panel sistem.

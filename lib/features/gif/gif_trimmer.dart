@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// Format waktu GIF: `mm:ss.d` (presisi 0,1 detik).
@@ -16,12 +17,12 @@ String formatGifLength(Duration d) =>
 
 /// Trimmer rentang GIF.
 ///
-/// Trek hanya mewakili jendela `[windowStart, windowEnd]` (±20 detik di
-/// sekitar posisi awal), bukan seluruh video, agar rentang ≤6 detik tetap
-/// cukup lebar untuk digeser.
+/// Trek mewakili jendela `[windowStart, windowEnd]` (maks 6 detik di
+/// sekitar posisi video), berisi strip frame ([strip]); bagian di luar
+/// rentang diredupkan.
 ///
 /// Geser handle kiri/kanan untuk mengubah batas; geser bagian tengah untuk
-/// memindahkan seluruh rentang.
+/// memindahkan seluruh rentang. [playhead] = posisi frame preview.
 class GifTrimmer extends StatefulWidget {
   const GifTrimmer({
     super.key,
@@ -34,7 +35,15 @@ class GifTrimmer extends StatefulWidget {
     required this.onChanged,
     this.onChangeEnd,
     this.enabled = true,
+    this.strip,
+    this.playhead,
   });
+
+  /// Isi trek (strip frame video), memenuhi lebar jendela.
+  final Widget? strip;
+
+  /// Waktu frame preview yang sedang tampil (garis tipis di trek).
+  final ValueListenable<Duration?>? playhead;
 
   final Duration windowStart;
   final Duration windowEnd;
@@ -53,7 +62,10 @@ class GifTrimmer extends StatefulWidget {
 enum _DragTarget { left, right, body }
 
 class _GifTrimmerState extends State<GifTrimmer> {
-  static const _height = 56.0;
+  static const _height = 60.0;
+
+  /// Jarak strip frame dari tepi atas/bawah (bingkai rentang).
+  static const _inset = 3.0;
   static const _handleWidth = 18.0;
 
   /// Setengah target sentuh minimum 48dp di sekitar handle.
@@ -111,7 +123,12 @@ class _GifTrimmerState extends State<GifTrimmer> {
   }
 
   /// Terapkan geseran [deltaMs] ke [target] dengan semua batasan.
-  void _apply(_DragTarget target, double startMs, double endMs, double deltaMs) {
+  void _apply(
+    _DragTarget target,
+    double startMs,
+    double endMs,
+    double deltaMs,
+  ) {
     final wStart = widget.windowStart.inMilliseconds.toDouble();
     final wEnd = widget.windowEnd.inMilliseconds.toDouble();
     final minLen = widget.minLength.inMilliseconds.toDouble();
@@ -160,7 +177,9 @@ class _GifTrimmerState extends State<GifTrimmer> {
         final left = _toX(widget.start, trackWidth);
         final right = _toX(widget.end, trackWidth);
 
+        // Lebar penuh eksplisit: Column induk memberi batas longgar.
         return SizedBox(
+          width: constraints.maxWidth,
           height: _height,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -173,36 +192,101 @@ class _GifTrimmerState extends State<GifTrimmer> {
             onHorizontalDragEnd: widget.enabled ? (_) => _onDragEnd() : null,
             onHorizontalDragCancel: widget.enabled ? _onDragEnd : null,
             child: Stack(
+              // Selalu selebar trimmer, apa pun anaknya.
+              fit: StackFit.expand,
               clipBehavior: Clip.none,
               children: [
-                // Trek jendela.
+                // Trek jendela + strip frame.
                 Positioned(
                   left: _handleWidth,
                   right: _handleWidth,
-                  top: 8,
-                  bottom: 8,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(4),
+                  top: _inset,
+                  bottom: _inset,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(color: Colors.white.withValues(alpha: 0.12)),
+                        ?widget.strip,
+                        // Redupkan bagian di luar rentang.
+                        Positioned(
+                          left: 0,
+                          width: left.clamp(0.0, trackWidth),
+                          top: 0,
+                          bottom: 0,
+                          child: const ColoredBox(color: Color(0xA6000000)),
+                        ),
+                        Positioned(
+                          left: right.clamp(0.0, trackWidth),
+                          right: 0,
+                          top: 0,
+                          bottom: 0,
+                          child: const ColoredBox(color: Color(0xA6000000)),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                // Rentang terpilih.
+                // Bingkai rentang terpilih.
                 Positioned(
                   left: _handleWidth + left,
                   width: (right - left).clamp(0.0, trackWidth),
-                  top: 8,
-                  bottom: 8,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.28),
-                      border: Border.symmetric(
-                        horizontal: BorderSide(color: scheme.primary, width: 2),
+                  top: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border.symmetric(
+                          horizontal: BorderSide(
+                            color: widget.enabled
+                                ? scheme.primary
+                                : scheme.outline,
+                            width: _inset,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
+                // Posisi frame preview.
+                if (widget.playhead != null)
+                  ValueListenableBuilder<Duration?>(
+                    valueListenable: widget.playhead!,
+                    builder: (context, at, _) {
+                      if (at == null || at < widget.start || at > widget.end) {
+                        // Wajib tetap Positioned: anak non-Positioned
+                        // berukuran 0 membuat Stack menyusut ke lebar 0
+                        // (trimmer melompat ke tengah layar).
+                        return const Positioned(
+                          left: 0,
+                          top: 0,
+                          width: 0,
+                          height: 0,
+                          child: SizedBox.shrink(),
+                        );
+                      }
+                      return Positioned(
+                        left: _handleWidth + _toX(at, trackWidth) - 1,
+                        width: 2,
+                        top: _inset,
+                        bottom: _inset,
+                        child: const IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Color(0x99000000),
+                                  blurRadius: 2,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 Positioned(
                   left: left,
                   width: _handleWidth,

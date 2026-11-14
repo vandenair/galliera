@@ -66,6 +66,14 @@ abstract final class MediaSaver {
     );
   }
 
+  /// Android 10+ hanya mengizinkan gambar baru di bawah `DCIM/` atau
+  /// `Pictures/` (folder utama lain → IllegalArgumentException).
+  @visibleForTesting
+  static bool isImageSavePath(String relativePath) {
+    final lower = relativePath.trim().toLowerCase();
+    return lower.startsWith('dcim/') || lower.startsWith('pictures/');
+  }
+
   /// Cari folder album yang sudah ada dengan nama di [names]; bila tidak ada
   /// (atau gagal dibaca) pakai [fallback].
   static Future<String> _resolveFolder(
@@ -81,7 +89,9 @@ abstract final class MediaSaver {
         if (!names.contains(path.name.trim().toLowerCase())) continue;
         final assets = await path.getAssetListRange(start: 0, end: 1);
         final relative = assets.isEmpty ? null : assets.first.relativePath;
-        if (relative != null && relative.isNotEmpty) {
+        // Folder aplikasi lain di luar DCIM/Pictures (mis. `SHAREit/…/GIF`)
+        // ditolak MediaStore untuk gambar → lewati.
+        if (relative != null && isImageSavePath(relative)) {
           return relative.endsWith('/') ? relative : '$relative/';
         }
       }

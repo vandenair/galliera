@@ -1,17 +1,32 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/media_tools.dart';
 import 'gif_trimmer.dart';
 
+/// Hasil editor GIF: file GIF sementara (pemanggil yang menyimpan ke galeri
+/// lalu menghapusnya) + JPEG kecil frame pertama untuk thumbnail konfirmasi
+/// (agar GIF besar tidak perlu dibaca utuh).
+class GifEditorResult {
+  const GifEditorResult(this.path, this.thumbnail);
+
+  final String path;
+  final Uint8List? thumbnail;
+}
+
 /// Halaman pembuat GIF (selalu gelap, seperti viewer).
 ///
-/// Mengembalikan path GIF sementara lewat `Navigator.pop`; pemanggil yang
-/// menyimpan ke galeri lalu menghapus file sementaranya.
+/// Saat dibuka, frame kecil jendela 6 detik di sekitar posisi video diambil
+/// sekali ([GifRenderer.extractFrames], decoder hardware). Preview diputar
+/// dari frame itu di Flutter, jadi ganti mode / geser trim langsung terlihat;
+/// GIF sungguhan baru dibuat saat Simpan.
 class GifEditorPage extends StatefulWidget {
   const GifEditorPage({
     super.key,
@@ -29,14 +44,8 @@ class GifEditorPage extends StatefulWidget {
 }
 
 class _GifEditorPageState extends State<GifEditorPage> {
-  /// Rentang awal: sekian detik sebelum & sesudah posisi saat ini.
-  static const _initialHalfRange = Duration(seconds: 3);
-
-  /// Jendela trimmer: sekian detik sebelum & sesudah posisi saat ini.
-  static const _windowHalf = Duration(seconds: 20);
-
   static const _minLength = Duration(milliseconds: 500);
-  static const _previewDebounce = Duration(milliseconds: 350);
+  static const _fps = GifRenderer.fps;
 
   late final Duration _windowStart;
   late final Duration _windowEnd;
@@ -44,13 +53,20 @@ class _GifEditorPageState extends State<GifEditorPage> {
   late Duration _end;
   GifPlayMode _mode = GifPlayMode.forward;
 
-  // Preview
-  String? _previewPath;
-  GifRenderJob? _previewJob;
-  Timer? _previewTimer;
-  int _previewGeneration = 0;
-  bool _previewLoading = false;
-  bool _previewFailed = false;
+  // Frame preview
+  GifFrameJob? _frames;
+  final List<ui.Image> _images = [];
+  bool _decoding = false;
+  bool _framesDone = false;
+  bool _framesFailed = false;
+  bool _disposed = false;
+
+  // Pemutaran preview
+  Timer? _ticker;
+  int _tick = 0;
+  bool _scrubbing = false;
+  final ValueNotifier<int?> _shown = ValueNotifier(null);
+  final ValueNotifier<Duration?> _playhead = ValueNotifier(null);
 
   // Render final
   GifRenderJob? _renderJob;
@@ -64,31 +80,38 @@ class _GifEditorPageState extends State<GifEditorPage> {
     final total = widget.totalDuration;
     final pos = _clamp(widget.currentPosition, Duration.zero, total);
 
-    _windowStart = _clamp(pos - _windowHalf, Duration.zero, total);
-    _windowEnd = _clamp(pos + _windowHalf, Duration.zero, total);
+    // Jendela = 6 detik di sekitar posisi (−3 s … +3 s); di dekat awal/akhir
+    // video jendela digeser agar tetap 6 detik. Video lebih pendek = semua.
+    final windowLength = total < GifRenderer.maxLength
+        ? total
+        : GifRenderer.maxLength;
+    _windowStart = _clamp(
+      pos - windowLength ~/ 2,
+      Duration.zero,
+      total - windowLength,
+    );
+    _windowEnd = _windowStart + windowLength;
+    _start = _windowStart;
+    _end = _windowEnd;
 
-    // Dipotong di batas video, tidak digeser.
-    _start = _clamp(pos - _initialHalfRange, Duration.zero, total);
-    _end = _clamp(pos + _initialHalfRange, Duration.zero, total);
-
-    // Pastikan panjang minimum (mis. posisi persis di ujung video pendek).
-    if (_end - _start < _minLength) {
-      if (_start + _minLength <= total) {
-        _end = _start + _minLength;
-      } else {
-        _start = _clamp(_end - _minLength, Duration.zero, total);
-      }
-    }
-
-    _schedulePreview(immediate: true);
+    _loadFrames();
+    _ticker = Timer.periodic(
+      Duration(microseconds: Duration.microsecondsPerSecond ~/ _fps),
+      (_) => _onTick(),
+    );
   }
 
   @override
   void dispose() {
-    _previewTimer?.cancel();
-    unawaited(_previewJob?.cancel());
+    _disposed = true;
+    _ticker?.cancel();
     unawaited(_renderJob?.cancel());
-    _discardPreview(_previewPath);
+    unawaited(_frames?.dispose());
+    for (final image in _images) {
+      image.dispose();
+    }
+    _shown.dispose();
+    _playhead.dispose();
     super.dispose();
   }
 
@@ -96,66 +119,143 @@ class _GifEditorPageState extends State<GifEditorPage> {
       v < lo ? lo : (v > hi ? hi : v);
 
   // ---------------------------------------------------------------------------
-  // Preview
+  // Frame
   // ---------------------------------------------------------------------------
 
-  void _schedulePreview({bool immediate = false}) {
-    _previewTimer?.cancel();
-    if (immediate) {
-      _renderPreview();
-    } else {
-      _previewTimer = Timer(_previewDebounce, _renderPreview);
+  void _loadFrames() {
+    if (widget.videoPath.isEmpty) return;
+    final old = _frames;
+    if (old != null) unawaited(old.dispose());
+    for (final image in _images) {
+      image.dispose();
     }
-  }
+    _images.clear();
+    _shown.value = null;
+    _framesDone = false;
+    _framesFailed = false;
 
-  Future<void> _renderPreview() async {
-    if (widget.videoPath.isEmpty || _rendering) return;
-
-    unawaited(_previewJob?.cancel());
-    final generation = ++_previewGeneration;
-    setState(() {
-      _previewLoading = true;
-      _previewFailed = false;
-    });
-
-    final job = GifRenderer.render(
+    final job = GifRenderer.extractFrames(
       inputPath: widget.videoPath,
-      start: _start,
-      length: _end - _start,
-      mode: _mode,
-      width: GifRenderer.previewWidth,
+      start: _windowStart,
+      length: _windowEnd - _windowStart,
     );
-    _previewJob = job;
-
-    String? path;
-    var failed = false;
-    try {
-      path = await job.result;
-    } on GifRenderException catch (e) {
-      debugPrint('Preview GIF gagal: ${e.message}');
-      failed = true;
-    }
-
-    // Hasil usang (rentang/mode sudah berubah) atau halaman ditutup.
-    if (!mounted || generation != _previewGeneration) {
-      _discardPreview(path);
-      return;
-    }
-
-    final old = _previewPath;
-    setState(() {
-      if (path != null) _previewPath = path;
-      _previewLoading = false;
-      _previewFailed = failed;
-    });
-    if (path != null) _discardPreview(old);
+    _frames = job;
+    job.ready.addListener(_decodeReady);
+    unawaited(
+      job.done.then((count) {
+        if (_disposed || _frames != job) return;
+        setState(() {
+          _framesDone = true;
+          _framesFailed = count == null || count == 0;
+        });
+        _decodeReady();
+      }),
+    );
   }
 
-  /// Keluarkan dari image cache lalu hapus file preview.
-  void _discardPreview(String? path) {
-    if (path == null) return;
-    unawaited(FileImage(File(path)).evict());
-    unawaited(GifRenderer.deleteTemp(path));
+  /// Jumlah frame jendela (perkiraan sampai pengambilan selesai).
+  int get _frameCount {
+    final job = _frames;
+    if (job == null) return 0;
+    return _framesDone ? job.ready.value : job.expectedCount;
+  }
+
+  /// Decode frame yang sudah ditulis, berurutan, di luar build.
+  Future<void> _decodeReady() async {
+    final job = _frames;
+    if (_decoding || job == null) return;
+    _decoding = true;
+    try {
+      while (!_disposed && _frames == job && _images.length < job.ready.value) {
+        final index = _images.length;
+        final bytes = await File(job.framePath(index)).readAsBytes();
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        codec.dispose();
+        if (_disposed || _frames != job) {
+          frame.image.dispose();
+          return;
+        }
+        _images.add(frame.image);
+        if (_shown.value == null) _show(index);
+        // Strip frame cukup diperbarui sesekali.
+        if (index % 6 == 0 || _images.length == job.ready.value) {
+          setState(() {});
+        }
+      }
+    } catch (e) {
+      debugPrint('[GIF] decode frame gagal: $e');
+    } finally {
+      _decoding = false;
+    }
+  }
+
+  int _indexAt(Duration t) =>
+      ((t - _windowStart).inMilliseconds * _fps / 1000).round();
+
+  Duration _timeOf(int index) =>
+      _windowStart + Duration(milliseconds: (index * 1000 / _fps).round());
+
+  /// Index frame rentang saat ini: `[first, end)`; null bila belum ada frame.
+  (int, int)? _range() {
+    final count = _frameCount;
+    if (count == 0) return null;
+    final a = _indexAt(_start).clamp(0, count - 1);
+    final b = _indexAt(_end).clamp(a + 1, count);
+    return (a, b);
+  }
+
+  /// Urutan index frame untuk rentang + mode saat ini (sama dengan graf
+  /// filter render: Keduanya = maju lalu mundur tanpa frame balik ganda).
+  List<int> _sequence() {
+    final range = _range();
+    if (range == null) return const [];
+    final (a, b) = range;
+    final forward = [for (var i = a; i < b; i++) i];
+    return switch (_mode) {
+      GifPlayMode.forward => forward,
+      GifPlayMode.reverse => forward.reversed.toList(),
+      GifPlayMode.pingPong => [...forward, ...forward.reversed.skip(1)],
+    };
+  }
+
+  void _onTick() {
+    if (_scrubbing || _rendering || _images.isEmpty) return;
+    final sequence = _sequence();
+    if (sequence.isEmpty) return;
+    final index = sequence[_tick % sequence.length];
+    _tick++;
+    // Frame belum siap: tetap di frame terakhir yang tampil.
+    if (index < _images.length) _show(index);
+  }
+
+  void _show(int index, {bool playhead = true}) {
+    if (index < 0 || index >= _images.length) return;
+    _shown.value = index;
+    _playhead.value = playhead ? _timeOf(index) : null;
+  }
+
+  /// Saat trim digeser: tampilkan frame di batas yang sedang digeser. Garis
+  /// playhead disembunyikan selama menggeser (posisinya di tepi rentang
+  /// membuatnya muncul-hilang).
+  void _onTrimChanged(Duration start, Duration end) {
+    final at = start != _start
+        ? start
+        : end != _end
+        ? end - const Duration(milliseconds: 1000 ~/ _fps)
+        : start;
+    setState(() {
+      _start = start;
+      _end = end;
+      _scrubbing = true;
+    });
+    if (_images.isEmpty) return;
+    _show(_indexAt(at).clamp(0, _images.length - 1), playhead: false);
+  }
+
+  void _onTrimEnd() {
+    _scrubbing = false;
+    _tick = 0;
   }
 
   // ---------------------------------------------------------------------------
@@ -165,24 +265,34 @@ class _GifEditorPageState extends State<GifEditorPage> {
   Future<void> _save() async {
     if (_rendering || widget.videoPath.isEmpty) return;
 
-    // Hentikan preview agar CPU dipakai penuh untuk hasil akhir.
-    _previewTimer?.cancel();
-    _previewGeneration++;
-    unawaited(_previewJob?.cancel());
+    void onProgress(double value) {
+      if (mounted && _renderJob != null) setState(() => _progress = value);
+    }
 
-    final job = GifRenderer.render(
-      inputPath: widget.videoPath,
-      start: _start,
-      length: _end - _start,
-      mode: _mode,
-      onProgress: (value) {
-        if (mounted && _renderJob != null) setState(() => _progress = value);
-      },
-    );
+    // Dari frame yang sudah diambil bila lengkap (tanpa decode ulang video);
+    // selain itu langsung dari video.
+    final frames = _frames;
+    final range = _range();
+    final fromFrames =
+        frames != null && _framesDone && !_framesFailed && range != null;
+    final job = fromFrames
+        ? GifRenderer.renderFromFrames(
+            frames: frames,
+            firstIndex: range.$1,
+            count: range.$2 - range.$1,
+            mode: _mode,
+            onProgress: onProgress,
+          )
+        : GifRenderer.render(
+            inputPath: widget.videoPath,
+            start: _start,
+            length: _end - _start,
+            mode: _mode,
+            onProgress: onProgress,
+          );
     setState(() {
       _renderJob = job;
       _progress = null;
-      _previewLoading = false;
     });
 
     try {
@@ -192,7 +302,12 @@ class _GifEditorPageState extends State<GifEditorPage> {
         return;
       }
       if (path != null) {
-        Navigator.of(context).pop(path);
+        final thumbnail = await _thumbnail();
+        if (!mounted) {
+          unawaited(GifRenderer.deleteTemp(path));
+          return;
+        }
+        Navigator.of(context).pop(GifEditorResult(path, thumbnail));
         return;
       }
       // Dibatalkan: kembali ke mode edit.
@@ -204,6 +319,20 @@ class _GifEditorPageState extends State<GifEditorPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Gagal membuat GIF. Coba rentang lain.')),
       );
+    }
+  }
+
+  /// JPEG kecil frame pertama GIF (urutan mode) untuk thumbnail konfirmasi.
+  Future<Uint8List?> _thumbnail() async {
+    final job = _frames;
+    final sequence = _sequence();
+    if (job == null || sequence.isEmpty) return null;
+    final index = sequence.first;
+    if (index >= job.ready.value) return null;
+    try {
+      return await File(job.framePath(index)).readAsBytes();
+    } catch (_) {
+      return null;
     }
   }
 
@@ -288,34 +417,10 @@ class _GifEditorPageState extends State<GifEditorPage> {
                 minLength: _minLength,
                 maxLength: GifRenderer.maxLength,
                 enabled: !_rendering,
-                onChanged: (s, e) => setState(() {
-                  _start = s;
-                  _end = e;
-                }),
-                onChangeEnd: _schedulePreview,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg + 18,
-                AppSpacing.xs,
-                AppSpacing.lg + 18,
-                0,
-              ),
-              child: DefaultTextStyle(
-                style: text.labelSmall!.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(formatGifTime(_windowStart)),
-                    Text(
-                      'Maks ${GifRenderer.maxLength.inSeconds} detik',
-                    ),
-                    Text(formatGifTime(_windowEnd)),
-                  ],
-                ),
+                strip: _FrameStrip(images: _images, total: _frameCount),
+                playhead: _playhead,
+                onChanged: _onTrimChanged,
+                onChangeEnd: _onTrimEnd,
               ),
             ),
             const SizedBox(height: AppSpacing.xl),
@@ -343,8 +448,11 @@ class _GifEditorPageState extends State<GifEditorPage> {
                   onSelectionChanged: _rendering
                       ? null
                       : (value) {
-                          setState(() => _mode = value.first);
-                          _schedulePreview();
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _mode = value.first;
+                            _tick = 0;
+                          });
                         },
                 ),
               ),
@@ -359,46 +467,72 @@ class _GifEditorPageState extends State<GifEditorPage> {
 
   Widget _buildPreview(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final path = _previewPath;
 
-    Widget content;
-    if (path != null) {
-      content = Image.file(
-        File(path),
-        fit: BoxFit.contain,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-        semanticLabel: 'Pratinjau GIF',
+    if (_framesFailed && _images.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Pratinjau gagal dibuat',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextButton(
+              onPressed: () => setState(_loadFrames),
+              child: const Text('Coba lagi'),
+            ),
+          ],
+        ),
       );
-    } else if (_previewFailed) {
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            'Pratinjau gagal dibuat',
-            style: TextStyle(color: scheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          TextButton(
-            onPressed: () => _schedulePreview(immediate: true),
-            child: const Text('Coba lagi'),
-          ),
-        ],
-      );
-    } else {
-      content = const SizedBox.shrink();
     }
 
-    return Stack(
-      alignment: Alignment.center,
+    final count = _frameCount;
+    final loading = !_framesDone && count > 0;
+    return Column(
       children: [
-        Positioned.fill(child: Center(child: content)),
-        if (_previewLoading)
-          const SizedBox(
-            width: 32,
-            height: 32,
-            child: CircularProgressIndicator(strokeWidth: 3),
+        Expanded(
+          child: ValueListenableBuilder<int?>(
+            valueListenable: _shown,
+            builder: (context, index, _) {
+              if (index == null || index >= _images.length) {
+                return const Center(
+                  child: SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  ),
+                );
+              }
+              return Semantics(
+                image: true,
+                label: 'Pratinjau GIF',
+                child: RawImage(
+                  image: _images[index],
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                ),
+              );
+            },
           ),
+        ),
+        // Progres pengambilan frame; tinggi tetap agar tata letak diam.
+        SizedBox(
+          height: AppSpacing.lg,
+          child: Center(
+            child: AnimatedOpacity(
+              opacity: loading ? 1 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: SizedBox(
+                width: 96,
+                child: LinearProgressIndicator(
+                  value: count == 0 ? null : _images.length / count,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -420,9 +554,7 @@ class _GifEditorPageState extends State<GifEditorPage> {
             ? const SizedBox.expand()
             : Padding(
                 key: const ValueKey('render'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.lg,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                 child: Row(
                   children: [
                     Expanded(
@@ -453,6 +585,47 @@ class _GifEditorPageState extends State<GifEditorPage> {
                 ),
               ),
       ),
+    );
+  }
+}
+
+/// Strip frame di trek trimmer: beberapa frame merata sepanjang jendela.
+/// Sel yang frame-nya belum siap dibiarkan kosong.
+class _FrameStrip extends StatelessWidget {
+  const _FrameStrip({required this.images, required this.total});
+
+  final List<ui.Image> images;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (total == 0) return const SizedBox.shrink();
+        // Sel kira-kira berbentuk potret (lebar ±0,6 × tinggi).
+        final cells = (constraints.maxWidth / (constraints.maxHeight * 0.6))
+            .ceil()
+            .clamp(1, total);
+        return Row(
+          children: [
+            for (var k = 0; k < cells; k++)
+              Expanded(child: _cell(_frameFor(k, cells))),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Frame di tengah sel ke-[k].
+  int _frameFor(int k, int cells) =>
+      (((k + 0.5) / cells) * total).floor().clamp(0, total - 1);
+
+  Widget _cell(int index) {
+    if (index >= images.length) return const SizedBox.expand();
+    return RawImage(
+      image: images[index],
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.low,
     );
   }
 }
