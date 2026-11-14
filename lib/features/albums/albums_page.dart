@@ -137,9 +137,11 @@ class AlbumsPage extends StatelessWidget {
                         name: entry.name,
                         summary: entry.summary,
                         onOpen: () {
-                          Navigator.of(
-                            context,
-                          ).push(MaterialPageRoute(builder: entry.open));
+                          Navigator.of(context)
+                              .push(MaterialPageRoute(builder: entry.open))
+                              // Cover Favorit dimuat ulang setelah kembali,
+                              // bukan selagi viewer/video terbuka.
+                              .then((_) => favorites.refreshCoverIfStale());
                         },
                       );
                     }, childCount: entries.length),
@@ -306,10 +308,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           ? const Center(child: CircularProgressIndicator())
           : assets.isEmpty
           ? EmptyGalleryView(message: widget.emptyMessage)
-          // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5);
-          // ikon hati di tile ikut berubah saat favorit berubah.
+          // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
+          // Ikon hati di tile mendengarkan store sendiri.
           : ListenableBuilder(
-              listenable: Listenable.merge([controller, favorites]),
+              listenable: controller,
               builder: (context, _) => PinchGridColumns(
                 columns: controller.gridColumns,
                 min: GalleryController.minGridColumns,
@@ -340,7 +342,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                     return AssetTile(
                       key: ValueKey(asset.id),
                       asset: asset,
-                      favorite: favorites.isFavorite(asset.id),
+                      favorites: favorites,
                       onTap: () {
                         Navigator.of(context).push(
                           MaterialPageRoute(

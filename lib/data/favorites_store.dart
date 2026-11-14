@@ -109,7 +109,7 @@ class FavoritesStore extends ChangeNotifier {
     return assets;
   }
 
-  /// Muat ulang cover kartu Favorit (mis. setelah izin galeri diberikan).
+  /// Muat cover kartu Favorit (saat bootstrap, setelah izin galeri ada).
   Future<void> refreshCover() async {
     final generation = ++_coverGeneration;
     AssetEntity? cover;
@@ -144,18 +144,28 @@ class FavoritesStore extends ChangeNotifier {
     _changed();
   }
 
-  /// Perbarui UI segera; cover diperbarui menyusul bila favorit terbaru
-  /// berubah.
+  /// Muat ulang cover hanya bila favorit terbaru sudah berubah. Dipanggil
+  /// saat kartu Favorit benar-benar akan dilihat (tab Album dibuka / kembali
+  /// dari isi album), bukan saat toggle: toggle bisa terjadi selagi video
+  /// berputar, dan memuat cover (thumbnail video) saat itu ikut membebani
+  /// decoder pemutar.
+  void refreshCoverIfStale() {
+    final newest = idsNewestFirst.firstOrNull;
+    if (newest != null && summary.cover?.id != newest) {
+      unawaited(refreshCover());
+    }
+  }
+
+  /// Perbarui UI segera (jumlah, ikon hati). Cover menyusul lewat
+  /// [refreshCoverIfStale].
   void _changed() {
     if (_disposed) return;
     final newest = idsNewestFirst.firstOrNull;
-    final coverStale = summary.cover?.id != newest;
     summary = AlbumSummary(
       cover: newest == null ? null : summary.cover,
       count: count,
     );
     notifyListeners();
-    if (coverStale && newest != null) unawaited(refreshCover());
   }
 
   void _write(Future<void> Function(Database db) op) {

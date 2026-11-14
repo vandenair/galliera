@@ -37,7 +37,12 @@ class _GalleryShellState extends State<GalleryShell> {
       body: IndexedStack(index: _index, children: pages),
       bottomNavigationBar: _FloatingNavBar(
         currentIndex: _index,
-        onTap: (value) => setState(() => _index = value),
+        onTap: (value) {
+          setState(() => _index = value);
+          // Cover kartu Favorit dimuat saat tab Album dilihat (lihat
+          // FavoritesStore.refreshCoverIfStale).
+          if (value == 1) widget.favorites.refreshCoverIfStale();
+        },
       ),
     );
   }

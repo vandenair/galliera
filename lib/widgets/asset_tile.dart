@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../core/theme/app_theme.dart';
+import '../data/favorites_store.dart';
 
 class AssetTile extends StatefulWidget {
   const AssetTile({
@@ -13,7 +14,7 @@ class AssetTile extends StatefulWidget {
     required this.onTap,
     this.radius = AppRadius.xs,
     this.showDuration = true,
-    this.favorite = false,
+    this.favorites,
   });
 
   final AssetEntity asset;
@@ -21,8 +22,11 @@ class AssetTile extends StatefulWidget {
   final double radius;
   final bool showDuration;
 
-  /// Tampilkan ikon hati kecil di kiri bawah.
-  final bool favorite;
+  /// Bila diberikan, ikon hati kecil tampil di kiri bawah saat item ini
+  /// favorit. Hanya ikon ini yang mendengarkan store, jadi toggle favorit
+  /// tidak membangun ulang seluruh grid (bisa terjadi selagi video berputar
+  /// di viewer di atasnya).
+  final FavoritesStore? favorites;
 
   @override
   State<AssetTile> createState() => _AssetTileState();
@@ -120,25 +124,44 @@ class _AssetTileState extends State<AssetTile> {
                 bottom: AppSpacing.xs,
                 child: _DurationBadge(seconds: widget.asset.duration),
               ),
-            if (widget.favorite)
+            if (widget.favorites case final favorites?)
               Positioned(
                 left: AppSpacing.xs,
                 bottom: AppSpacing.xs,
-                child: Icon(
-                  Symbols.favorite_rounded,
-                  fill: 1,
-                  size: 16,
-                  color: GallieraColors.of(context).onMedia,
-                  semanticLabel: 'Favorit',
-                  // Bayangan tipis agar tetap terbaca di atas foto terang.
-                  shadows: const [
-                    Shadow(color: Color(0x66000000), blurRadius: 3),
-                  ],
+                child: _FavoriteBadge(
+                  favorites: favorites,
+                  assetId: widget.asset.id,
                 ),
               ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _FavoriteBadge extends StatelessWidget {
+  const _FavoriteBadge({required this.favorites, required this.assetId});
+
+  final FavoritesStore favorites;
+  final String assetId;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: favorites,
+      builder: (context, _) {
+        if (!favorites.isFavorite(assetId)) return const SizedBox.shrink();
+        return Icon(
+          Symbols.favorite_rounded,
+          fill: 1,
+          size: 16,
+          color: GallieraColors.of(context).onMedia,
+          semanticLabel: 'Favorit',
+          // Bayangan tipis agar tetap terbaca di atas foto terang.
+          shadows: const [Shadow(color: Color(0x66000000), blurRadius: 3)],
+        );
+      },
     );
   }
 }

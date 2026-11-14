@@ -71,9 +71,10 @@ class _PicturesPageState extends State<PicturesPage> {
     final controller = widget.controller;
     final favorites = widget.favorites;
 
-    // Grid ikut diperbarui saat favorit berubah (ikon hati di tile).
+    // Favorit tidak ikut di sini: ikon hati di tile mendengarkan store
+    // sendiri, jadi toggle favorit tidak membangun ulang seluruh grid.
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, favorites]),
+      listenable: controller,
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(onRequest: controller.bootstrap);
@@ -207,7 +208,7 @@ class _PicturesPageState extends State<PicturesPage> {
                             return AssetTile(
                               key: ValueKey(asset.id),
                               asset: asset,
-                              favorite: favorites.isFavorite(asset.id),
+                              favorites: favorites,
                               onTap: () => _openViewer(
                                 assets,
                                 assetIndex[asset.id] ?? 0,
