@@ -1,22 +1,19 @@
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
-class GalleryLoadResult {
-  const GalleryLoadResult({
-    required this.recents,
-    required this.albums,
-    required this.hasMore,
-  });
-
-  final List<AssetEntity> recents;
-  final List<AssetPathEntity> albums;
-  final bool hasMore;
-}
-
 class GalleryRepository {
   static const pageSize = 120;
 
-  AssetPathEntity? _recentsPath;
+  /// Path "semua" per jenis media: `common` (foto + video), `image`, `video`.
+  /// Dikosongkan setiap [loadAlbums] agar mengikuti isi galeri terbaru.
+  final Map<RequestType, AssetPathEntity?> _paths = {};
+
+  static FilterOptionGroup get _filter => FilterOptionGroup(
+    imageOption: const FilterOption(needTitle: true),
+    videoOption: const FilterOption(needTitle: true),
+    orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+  );
+
   void Function(MethodCall call)? _changeCallback;
 
   Future<PermissionState> requestAccess() {
@@ -34,42 +31,44 @@ class GalleryRepository {
     return PhotoManager.presentLimited(type: RequestType.common);
   }
 
-  Future<GalleryLoadResult> loadInitial() async {
+  /// Daftar album (folder) + path "semua" foto & video.
+  Future<List<AssetPathEntity>> loadAlbums() async {
     final albums = await PhotoManager.getAssetPathList(
       type: RequestType.common,
       hasAll: true,
       onlyAll: false,
-      filterOption: FilterOptionGroup(
-        imageOption: const FilterOption(needTitle: true),
-        videoOption: const FilterOption(needTitle: true),
-        orders: [
-          const OrderOption(type: OrderOptionType.createDate, asc: false),
-        ],
-      ),
+      filterOption: _filter,
     );
-
-    _recentsPath = albums.where((album) => album.isAll).firstOrNull ??
-        (albums.isEmpty ? null : albums.first);
-
-    if (_recentsPath == null) {
-      return const GalleryLoadResult(recents: [], albums: [], hasMore: false);
-    }
-
-    final recents = await _recentsPath!.getAssetListPaged(page: 0, size: pageSize);
-    return GalleryLoadResult(
-      recents: recents,
-      albums: albums,
-      hasMore: recents.length >= pageSize,
-    );
+    _paths
+      ..clear()
+      ..[RequestType.common] =
+          albums.where((album) => album.isAll).firstOrNull ??
+          albums.firstOrNull;
+    return albums;
   }
 
-  Future<List<AssetEntity>> loadPage(int page) async {
-    final path = _recentsPath;
+  Future<AssetPathEntity?> _pathFor(RequestType type) async {
+    if (_paths.containsKey(type)) return _paths[type];
+    final paths = await PhotoManager.getAssetPathList(
+      type: type,
+      hasAll: true,
+      onlyAll: true,
+      filterOption: _filter,
+    );
+    return _paths[type] = paths.firstOrNull;
+  }
+
+  /// Satu halaman ([pageSize]) dari path "semua" jenis [type].
+  Future<List<AssetEntity>> loadPage(RequestType type, int page) async {
+    final path = await _pathFor(type);
     if (path == null) return const [];
     return path.getAssetListPaged(page: page, size: pageSize);
   }
 
-  Future<List<AssetEntity>> assetsForAlbum(AssetPathEntity album, {int size = 200}) {
+  Future<List<AssetEntity>> assetsForAlbum(
+    AssetPathEntity album, {
+    int size = 200,
+  }) {
     return album.getAssetListPaged(page: 0, size: size);
   }
 

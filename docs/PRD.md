@@ -14,7 +14,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
-| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit) dan 2b (mode pilih banyak) selesai, lolos uji HP; 2c dst. belum |
+| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter) selesai, lolos uji HP; tag dan panel info belum |
 | 3 | Halaman Album baru, buat album, grup album | Belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
@@ -57,7 +57,8 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - Catatan: "Pilih semua" di Gambar hanya mencakup item yang sudah dimuat (paging 120). Slot toolbar untuk Tag, Bagikan, Hapus diisi di fasenya.
 - **Favorit**: tombol hati (toggle) di viewer dan mode pilih; ikon hati kecil di thumbnail; album Favorit otomatis.
   - **2a — selesai** (lolos uji HP): `sqflite`, satu file `galliera.db` dengan migrasi per versi (v1 = tabel `favorites(asset_id, added_at)`; tabel lain ditambah lewat migrasi saat fiturnya dikerjakan). Tombol hati di AppBar foto dan bilah atas kontrol video (haptic, tanpa snackbar); ikon hati putih kiri bawah thumbnail; album "Favorit" otomatis di posisi kedua setelah "Semua", urut terakhir ditambahkan; favorit yang file-nya sudah dihapus dibersihkan saat album Favorit dibuka.
-  - 2b: favorit massal dari mode pilih banyak — selesai. 2c: chip filter Favorit di Gambar.
+  - 2b: favorit massal dari mode pilih banyak — selesai.
+  - **2c — selesai** (lolos uji HP): chip Semua · Foto · Video · Favorit di Gambar. Semua/Foto/Video punya feed paging sendiri (MediaStore per jenis), dimuat di background setelah galeri tampil → ganti chip instan + fade 180 ms, posisi paging diingat per filter. Favorit = semua favorit (bukan hanya yang termuat), urut tanggal dibuat, dimuat di background setelah izin galeri pasti ada. Cerita selalu memakai feed Semua. Chip disembunyikan selama mode pilih; chip tag menyusul di fase Tag.
 - **Tag #**: banyak tag per item; saran saat mengetik; tag massal dari mode pilih; chip tag sering dipakai.
 - **Cari**: search bar menerima nama file dan `#tag`; mengetik `#` menampilkan daftar tag + jumlah.
 - **Panel info**: nama, tanggal, ukuran, resolusi, durasi, folder. Ganti nama (ekstensi tetap) dan tanggal (date + time picker). Android 11+ memunculkan dialog izin sistem — tangani alurnya.

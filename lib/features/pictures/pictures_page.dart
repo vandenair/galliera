@@ -8,6 +8,7 @@ import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
+import '../albums/albums_page.dart';
 import '../selection/drag_select_region.dart';
 import '../selection/selection_bars.dart';
 import '../selection/selection_controller.dart';
@@ -31,16 +32,107 @@ class PicturesPage extends StatefulWidget {
   State<PicturesPage> createState() => _PicturesPageState();
 }
 
-class _PicturesPageState extends State<PicturesPage> {
+class _PicturesPageState extends State<PicturesPage>
+    with SingleTickerProviderStateMixin {
   final _search = TextEditingController();
   final _scroll = ScrollController();
   bool _searching = false;
 
+  /// Isi filter Favorit (semua favorit, urut tanggal dibuat). Dimuat di
+  /// background setelah galeri siap dan diperbarui tiap favorit berubah,
+  /// jadi chip Favorit tampil instan. null = belum dimuat.
+  List<AssetEntity>? _favoriteAssets;
+  int _favoritesGeneration = 0;
+  bool _favoritesRequested = false;
+
+  /// Fade singkat isi grid saat ganti chip.
+  late final AnimationController _fade;
+  late final Animation<double> _fadeCurve;
+
+  @override
+  void initState() {
+    super.initState();
+    // Dibuat di sini (bukan lazy) agar dispose() tidak membuatnya saat
+    // grid tidak pernah tampil (mis. izin ditolak).
+    _fade = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      value: 1,
+    );
+    _fadeCurve = CurvedAnimation(parent: _fade, curve: Curves.easeOut);
+    widget.favorites.addListener(_onFavoritesChanged);
+  }
+
   @override
   void dispose() {
+    widget.favorites.removeListener(_onFavoritesChanged);
+    _fade.dispose();
     _search.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  bool get _showingFavorites =>
+      widget.controller.filter == GalleryFilter.favorites;
+
+  void _onFavoritesChanged() {
+    if (_favoritesRequested) _loadFavorites();
+  }
+
+  /// Mulai memuat daftar Favorit sekali, setelah galeri siap. Wajib menunggu
+  /// izin galeri: tanpa izin `fromId` gagal dan favorit akan dianggap file
+  /// yang sudah dihapus lalu dibersihkan dari DB.
+  void _ensureFavorites() {
+    if (_favoritesRequested ||
+        widget.controller.status != GalleryStatus.ready) {
+      return;
+    }
+    _favoritesRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadFavorites();
+    });
+  }
+
+  Future<void> _loadFavorites() async {
+    if (widget.controller.status != GalleryStatus.ready) return;
+    final generation = ++_favoritesGeneration;
+    final known = {
+      for (final a in _favoriteAssets ?? const <AssetEntity>[]) a.id: a,
+    };
+    final assets = await widget.favorites.loadAssets(known: known);
+    if (!mounted || generation != _favoritesGeneration) return;
+    // Dikelompokkan per tanggal seperti grid Gambar → urut tanggal dibuat.
+    assets.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
+    // Di filter lain cukup disimpan (grid tidak perlu dibangun ulang; ikon
+    // hati di tile sudah berubah sendiri).
+    if (_showingFavorites) {
+      setState(() => _favoriteAssets = assets);
+    } else {
+      _favoriteAssets = assets;
+    }
+  }
+
+  void _setFilter(GalleryFilter next) {
+    final controller = widget.controller;
+    if (next == controller.filter) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    controller.setFilter(next);
+    if (next == GalleryFilter.favorites && _favoriteAssets == null) {
+      _loadFavorites();
+    }
+    _fade.forward(from: 0);
+  }
+
+  String _emptyMessage(GalleryController controller) {
+    if (controller.searchQuery.trim().isNotEmpty) {
+      return 'Tidak ada hasil pencarian';
+    }
+    return switch (controller.filter) {
+      GalleryFilter.all => 'Belum ada foto atau video',
+      GalleryFilter.photo => 'Belum ada foto',
+      GalleryFilter.video => 'Belum ada video',
+      GalleryFilter.favorites => AlbumsPage.favoritesEmptyMessage,
+    };
   }
 
   /// Ganti jumlah kolom sambil menjaga posisi scroll kira-kira tetap:
@@ -100,7 +192,14 @@ class _PicturesPageState extends State<PicturesPage> {
           return const EmptyGalleryView(message: 'Belum ada foto atau video');
         }
 
-        final assets = controller.visibleRecents;
+        _ensureFavorites();
+        final favoritesFilter = controller.filter == GalleryFilter.favorites;
+        final assets = favoritesFilter
+            ? controller.applySearch(_favoriteAssets ?? const [])
+            : controller.visibleRecents;
+        final switching =
+            controller.filterLoading ||
+            (favoritesFilter && _favoriteAssets == null);
         final sections = GalleryGrouping.byDay(assets);
         final limited = controller.permission?.isLimited ?? false;
 
@@ -173,6 +272,19 @@ class _PicturesPageState extends State<PicturesPage> {
                             ],
                           ),
                   ),
+                  // Chip filter; disembunyikan selama mode pilih agar
+                  // pilihan tidak bercampur antar-filter.
+                  ListenableBuilder(
+                    listenable: selection,
+                    builder: (context, _) => SliverToBoxAdapter(
+                      child: selection.active
+                          ? const SizedBox.shrink()
+                          : _FilterChips(
+                              filter: controller.filter,
+                              onSelected: _setFilter,
+                            ),
+                    ),
+                  ),
                   if (limited)
                     SliverToBoxAdapter(
                       child: Padding(
@@ -191,82 +303,97 @@ class _PicturesPageState extends State<PicturesPage> {
                         ),
                       ),
                     ),
-                  if (assets.isEmpty)
-                    const SliverFillRemaining(
-                      child: EmptyGalleryView(
-                        message: 'Tidak ada hasil pencarian',
-                      ),
-                    )
-                  else
-                    for (final section in sections) ...[
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.lg,
-                          ),
-                          child: SectionHeader(
-                            title: section.label,
-                            trailing: Text(
-                              '${section.assets.length} item',
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
+                  // Isi grid memudar masuk saat ganti chip.
+                  SliverFadeTransition(
+                    opacity: _fadeCurve,
+                    sliver: SliverMainAxisGroup(
+                      slivers: [
+                        if (switching)
+                          const SliverFillRemaining(
+                            child: Center(child: CircularProgressIndicator()),
+                          )
+                        else if (assets.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: EmptyGalleryView(
+                              message: _emptyMessage(controller),
+                            ),
+                          )
+                        else
+                          for (final section in sections) ...[
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.lg,
+                                ),
+                                child: SectionHeader(
+                                  title: section.label,
+                                  trailing: Text(
+                                    '${section.assets.length} item',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                        ),
                                   ),
+                                ),
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.lg,
+                              ),
+                              sliver: SliverGrid(
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: columns,
+                                      mainAxisSpacing: AppSpacing.grid,
+                                      crossAxisSpacing: AppSpacing.grid,
+                                    ),
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    final asset = section.assets[index];
+                                    return AssetTile(
+                                      key: ValueKey(asset.id),
+                                      asset: asset,
+                                      favorites: favorites,
+                                      selection: selection,
+                                      onTap: () => selection.active
+                                          ? selection.toggle(asset.id)
+                                          : _openViewer(
+                                              assets,
+                                              assetIndex[asset.id] ?? 0,
+                                            ),
+                                    );
+                                  },
+                                  childCount: section.assets.length,
+                                  // Cocokkan tile lama ke posisi baru lewat key, jadi
+                                  // thumbnail tidak dimuat ulang saat list bergeser
+                                  // (mis. screenshot baru masuk di urutan paling atas).
+                                  findChildIndexCallback: (key) {
+                                    final id = (key as ValueKey<String>).value;
+                                    final i = section.assets.indexWhere(
+                                      (a) => a.id == id,
+                                    );
+                                    return i >= 0 ? i : null;
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
+                        if (controller.isLoadingMore)
+                          const SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Center(child: CircularProgressIndicator()),
                             ),
                           ),
-                        ),
-                      ),
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.lg,
-                        ),
-                        sliver: SliverGrid(
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: columns,
-                                mainAxisSpacing: AppSpacing.grid,
-                                crossAxisSpacing: AppSpacing.grid,
-                              ),
-                          delegate: SliverChildBuilderDelegate(
-                            (context, index) {
-                              final asset = section.assets[index];
-                              return AssetTile(
-                                key: ValueKey(asset.id),
-                                asset: asset,
-                                favorites: favorites,
-                                selection: selection,
-                                onTap: () => selection.active
-                                    ? selection.toggle(asset.id)
-                                    : _openViewer(
-                                        assets,
-                                        assetIndex[asset.id] ?? 0,
-                                      ),
-                              );
-                            },
-                            childCount: section.assets.length,
-                            // Cocokkan tile lama ke posisi baru lewat key, jadi
-                            // thumbnail tidak dimuat ulang saat list bergeser
-                            // (mis. screenshot baru masuk di urutan paling atas).
-                            findChildIndexCallback: (key) {
-                              final id = (key as ValueKey<String>).value;
-                              final i = section.assets.indexWhere(
-                                (a) => a.id == id,
-                              );
-                              return i >= 0 ? i : null;
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
-                  if (controller.isLoadingMore)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
+                      ],
                     ),
+                  ),
                   const SliverToBoxAdapter(child: SizedBox(height: 24)),
                 ],
               ),
@@ -274,6 +401,49 @@ class _PicturesPageState extends State<PicturesPage> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Chip filter Gambar (DESIGN.md → Gambar): Semua, Foto, Video, Favorit.
+/// Chip tag menyusul di fase Tag.
+class _FilterChips extends StatelessWidget {
+  const _FilterChips({required this.filter, required this.onSelected});
+
+  final GalleryFilter filter;
+  final ValueChanged<GalleryFilter> onSelected;
+
+  static const _labels = {
+    GalleryFilter.all: 'Semua',
+    GalleryFilter.photo: 'Foto',
+    GalleryFilter.video: 'Video',
+    GalleryFilter.favorites: 'Favorit',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.lg,
+        AppSpacing.xs,
+      ),
+      child: Row(
+        children: [
+          for (final entry in _labels.entries) ...[
+            if (entry.key != GalleryFilter.all)
+              const SizedBox(width: AppSpacing.sm),
+            ChoiceChip(
+              label: Text(entry.value),
+              selected: filter == entry.key,
+              showCheckmark: false,
+              onSelected: (_) => onSelected(entry.key),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

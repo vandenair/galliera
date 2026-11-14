@@ -8,6 +8,21 @@ import 'gallery_repository.dart';
 
 enum GalleryStatus { unknown, denied, loading, ready, empty, error }
 
+/// Filter chip di halaman Gambar.
+enum GalleryFilter { all, photo, video, favorites }
+
+/// Satu sumber grid yang dipaging: Semua, Foto, atau Video.
+class _Feed {
+  List<AssetEntity> items = const [];
+  int page = 0;
+  bool hasMore = false;
+  bool loaded = false;
+  bool loadingMore = false;
+
+  /// Naik setiap halaman pertama dimuat ulang; hasil usang dibuang.
+  int generation = 0;
+}
+
 /// Cover + jumlah item sebuah album, dimuat sekali lalu dibaca langsung oleh
 /// kartu album (tidak diminta ulang setiap kartu muncul saat scroll).
 class AlbumSummary {
@@ -28,17 +43,45 @@ class GalleryController extends ChangeNotifier {
   String? errorMessage;
   String searchQuery = '';
 
-  List<AssetEntity> recents = const [];
+  /// Filter grid Gambar. Semua/Foto/Video masing-masing punya feed paging
+  /// sendiri yang dimuat lebih dulu di background, jadi ganti chip instan
+  /// dan posisi paging tiap filter diingat. Favorit diurus halaman Gambar
+  /// (daftar dari FavoritesStore).
+  GalleryFilter filter = GalleryFilter.all;
+
+  final Map<RequestType, _Feed> _feeds = {
+    RequestType.common: _Feed(),
+    RequestType.image: _Feed(),
+    RequestType.video: _Feed(),
+  };
+
+  static RequestType _typeOf(GalleryFilter filter) => switch (filter) {
+    GalleryFilter.photo => RequestType.image,
+    GalleryFilter.video => RequestType.video,
+    GalleryFilter.all || GalleryFilter.favorites => RequestType.common,
+  };
+
+  _Feed get _current => _feeds[_typeOf(filter)]!;
+
+  /// Semua foto + video (tanpa filter); dipakai Cerita dan status kosong.
+  List<AssetEntity> get recents => _feeds[RequestType.common]!.items;
+
+  /// Isi grid Gambar untuk filter Semua/Foto/Video.
+  List<AssetEntity> get filteredAssets => _current.items;
+
+  bool get hasMore => _current.hasMore;
+  bool get isLoadingMore => _current.loadingMore;
+
+  /// Feed filter aktif belum pernah termuat (jarang: prefetch belum selesai).
+  bool get filterLoading =>
+      filter != GalleryFilter.favorites && !_current.loaded;
+
   List<AssetPathEntity> albums = const [];
 
   /// Ringkasan per album (kunci: `AssetPathEntity.id`). Saat refresh,
   /// ringkasan lama tetap dipakai sampai yang baru siap, agar tidak berkedip.
   Map<String, AlbumSummary> albumSummaries = const {};
   int _summaryGeneration = 0;
-
-  int _page = 0;
-  bool hasMore = false;
-  bool isLoadingMore = false;
 
   /// Jumlah kolom grid foto (pinch 2 jari), diingat di preferensi lokal.
   static const minGridColumns = 3;
@@ -50,13 +93,45 @@ class GalleryController extends ChangeNotifier {
   // agar satu burst notifikasi tidak memicu banyak refresh beruntun.
   Timer? _changeDebounce;
 
-  List<AssetEntity> get visibleRecents {
+  List<AssetEntity> get visibleRecents => applySearch(filteredAssets);
+
+  /// Saring [assets] dengan kata kunci pencarian (nama file).
+  List<AssetEntity> applySearch(List<AssetEntity> assets) {
     final query = searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return recents;
-    return recents.where((asset) {
+    if (query.isEmpty) return assets;
+    return assets.where((asset) {
       final title = asset.title?.toLowerCase() ?? '';
       return title.contains(query);
     }).toList();
+  }
+
+  void setFilter(GalleryFilter next) {
+    if (next == filter) return;
+    filter = next;
+    notifyListeners();
+    if (filterLoading) unawaited(_loadFirstPage(_typeOf(next)));
+  }
+
+  /// Muat (ulang) halaman pertama satu feed. Isi lama tetap tampil sampai
+  /// yang baru siap (tanpa kedip).
+  Future<void> _loadFirstPage(RequestType type, {bool notify = true}) async {
+    final feed = _feeds[type]!;
+    final generation = ++feed.generation;
+    List<AssetEntity> items;
+    try {
+      items = await _repository.loadPage(type, 0);
+    } catch (e) {
+      debugPrint('Muat halaman pertama gagal: $e');
+      items = const [];
+    }
+    if (generation != feed.generation) return;
+    feed
+      ..items = items
+      ..page = 0
+      ..hasMore = items.length >= GalleryRepository.pageSize
+      ..loaded = true
+      ..loadingMore = false;
+    if (notify) notifyListeners();
   }
 
   Future<void> bootstrap() async {
@@ -110,11 +185,13 @@ class GalleryController extends ChangeNotifier {
     }
 
     try {
-      final result = await _repository.loadInitial();
-      recents = result.recents;
-      albums = result.albums;
-      hasMore = result.hasMore;
-      _page = 0;
+      albums = await _repository.loadAlbums();
+      await _loadFirstPage(RequestType.common, notify: false);
+      // Filter aktif (bila Foto/Video) ikut dimuat sebelum tampil.
+      final type = _typeOf(filter);
+      if (type != RequestType.common) {
+        await _loadFirstPage(type, notify: false);
+      }
       status = recents.isEmpty ? GalleryStatus.empty : GalleryStatus.ready;
     } catch (error) {
       status = GalleryStatus.error;
@@ -122,6 +199,16 @@ class GalleryController extends ChangeNotifier {
     }
     notifyListeners();
     unawaited(_loadAlbumSummaries());
+    // Feed filter lain dimuat di background agar ganti chip instan.
+    unawaited(_prefetchOtherFeeds());
+  }
+
+  Future<void> _prefetchOtherFeeds() async {
+    final active = _typeOf(filter);
+    await Future.wait([
+      for (final type in const [RequestType.image, RequestType.video])
+        if (type != active) _loadFirstPage(type),
+    ]);
   }
 
   /// Muat cover + jumlah semua album sekaligus (paralel), lalu satu
@@ -152,18 +239,31 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> loadMore() async {
-    if (!hasMore || isLoadingMore || searchQuery.isNotEmpty) return;
-    isLoadingMore = true;
+    final feed = _current;
+    if (filter == GalleryFilter.favorites ||
+        !feed.loaded ||
+        !feed.hasMore ||
+        feed.loadingMore ||
+        searchQuery.isNotEmpty) {
+      return;
+    }
+    final type = _typeOf(filter);
+    final generation = feed.generation;
+    feed.loadingMore = true;
     notifyListeners();
 
     try {
-      final nextPage = _page + 1;
-      final extra = await _repository.loadPage(nextPage);
-      recents = [...recents, ...extra];
-      hasMore = extra.length >= GalleryRepository.pageSize;
-      _page = nextPage;
+      final nextPage = feed.page + 1;
+      final extra = await _repository.loadPage(type, nextPage);
+      if (generation != feed.generation) return;
+      feed
+        ..items = [...feed.items, ...extra]
+        ..hasMore = extra.length >= GalleryRepository.pageSize
+        ..page = nextPage;
+    } catch (e) {
+      debugPrint('Muat halaman berikutnya gagal: $e');
     } finally {
-      isLoadingMore = false;
+      if (generation == feed.generation) feed.loadingMore = false;
       notifyListeners();
     }
   }
