@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
@@ -233,6 +235,11 @@ class _ImageView extends StatelessWidget {
       builder: (context, snapshot) {
         final file = snapshot.data;
         if (file == null) {
+          // Selesai tapi tanpa file = sudah dihapus (mis. oleh aplikasi lain
+          // selagi Galliera di latar belakang).
+          if (snapshot.connectionState == ConnectionState.done) {
+            return const _MissingFileView();
+          }
           return const Center(child: CircularProgressIndicator());
         }
         return InteractiveViewer(
@@ -241,6 +248,47 @@ class _ImageView extends StatelessWidget {
           child: Center(child: Image.file(file, fit: BoxFit.contain)),
         );
       },
+    );
+  }
+}
+
+/// Status gagal viewer: file sudah tidak ada di perangkat. Satu aksi lanjut
+/// (Kembali). Selalu gelap seperti viewer.
+class _MissingFileView extends StatelessWidget {
+  const _MissingFileView();
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Symbols.broken_image_rounded,
+              size: 48,
+              color: Colors.white70,
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              'File ini sudah tidak ada di perangkat',
+              textAlign: TextAlign.center,
+              style: text.bodyMedium?.copyWith(color: Colors.white),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white54),
+              ),
+              onPressed: () => Navigator.of(context).maybePop(),
+              child: const Text('Kembali'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -272,6 +320,7 @@ class _VideoViewState extends State<_VideoView> {
   late final Player _player = Player();
   late final VideoController _controller = VideoController(_player);
   bool _ready = false;
+  bool _missing = false;
   String? _videoPath;
 
   /// Batas lapisan video saja (tanpa kontrol) untuk thumbnail screenshot
@@ -285,8 +334,16 @@ class _VideoViewState extends State<_VideoView> {
   }
 
   Future<void> _open() async {
-    final file = await widget.asset.file;
-    if (!mounted || file == null) return;
+    File? file;
+    try {
+      file = await widget.asset.file;
+    } catch (_) {}
+    if (!mounted) return;
+    if (file == null || !file.existsSync()) {
+      // Sudah dihapus (mis. oleh aplikasi lain selagi di latar belakang).
+      setState(() => _missing = true);
+      return;
+    }
     _videoPath = file.path;
     // Buka dalam keadaan jeda, lalu play() eksplisit (sama seperti jalur
     // swipe). Dengan open(play: true), event `pause` dari mpv bisa datang
@@ -319,6 +376,7 @@ class _VideoViewState extends State<_VideoView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_missing) return const _MissingFileView();
     if (!_ready) {
       return const Center(child: CircularProgressIndicator());
     }

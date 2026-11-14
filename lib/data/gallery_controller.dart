@@ -93,6 +93,16 @@ class GalleryController extends ChangeNotifier {
     });
   }
 
+  /// Aplikasi kembali ke depan: selama di latar belakang file bisa dihapus
+  /// atau ditambah aplikasi lain. Refresh langsung (silent) tanpa menunggu
+  /// debounce, agar grid tidak sempat menampilkan item yang sudah tidak ada.
+  /// Diabaikan saat bootstrap (dialog izin juga memicu resume).
+  void refreshOnResume() {
+    if (status != GalleryStatus.ready && status != GalleryStatus.empty) return;
+    _changeDebounce?.cancel();
+    unawaited(refresh(silent: true));
+  }
+
   Future<void> refresh({bool silent = false}) async {
     if (!silent) {
       status = GalleryStatus.loading;

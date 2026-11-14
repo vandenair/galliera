@@ -15,7 +15,7 @@ class GallieraApp extends StatefulWidget {
   State<GallieraApp> createState() => _GallieraAppState();
 }
 
-class _GallieraAppState extends State<GallieraApp> {
+class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final GalleryController _controller = GalleryController();
   final LocalDb _db = LocalDb();
   late final FavoritesStore _favorites = FavoritesStore(_db);
@@ -23,6 +23,7 @@ class _GallieraAppState extends State<GallieraApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Favorit dimuat sekali (paralel dengan galeri); cover kartu Favorit
     // dimuat ulang setelah izin galeri pasti ada.
     unawaited(_favorites.load());
@@ -30,7 +31,13 @@ class _GallieraAppState extends State<GallieraApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _controller.refreshOnResume();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _favorites.dispose();
     unawaited(_db.close());
