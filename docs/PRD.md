@@ -15,7 +15,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC/GIF ditunda (ISU-001) |
-| 3 | Halaman Album baru, buat album, grup album | Belum |
+| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album) selesai, lolos uji HP; 3b–3d belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
 
@@ -112,6 +112,14 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - Buat, ganti nama, hapus album (album **virtual**; hapus album tidak menghapus file).
 - Grup album: kartu bertumpuk; satu album hanya di satu grup.
 - Urutan album manual: tahan lalu drag untuk memindah posisi; album "Semua" tetap di posisi pertama (tidak bisa dipindah). Urutan disimpan di database lokal. Interaksi tekan lama diselaraskan dengan mode pilih banyak (Fase 2b).
+- **Keputusan pemilik (14 Nov 2026)**:
+  - Sub-fase: 3a halaman Album (tanpa DB), 3b album virtual (DB v3), 3c grup (v4), 3d urutan drag (v5).
+  - "Terbaru" = album "Semua" sebelumnya; Video = semua video lintas folder. Urutan Album penting tetap; drag (3d) hanya di "Album saya" — "Semua/Terbaru tetap pertama" terpenuhi karena berada di section tetap.
+  - "Album saya" = folder perangkat selain album penting + album virtual dalam satu daftar; semuanya bisa digrup dan diurutkan.
+  - Tambah item ke album virtual: toolbar mode pilih ("Tambah ke album"), ikon di bar bawah viewer, dan pemilih item langsung setelah album baru diberi nama.
+  - "Lihat semua" = grid semua folder perangkat (termasuk yang penting, nama asli, urut abjad) + album otomatis.
+  - Album penting yang kosong / foldernya tidak ada disembunyikan; Favorit tetap tampil walau 0.
+- **3a — selesai** (lolos uji HP): section "Album penting" (Terbaru, Favorit, Kamera, Screenshot, Video, Download; ikon jenis di lingkaran scrim kanan atas cover) + "Lihat semua", lalu "Album saya" (folder lain, jumlah album di kanan). Folder penting dicocokkan dari nama (`Camera`, `Screenshots`/`Screenshot`, `Download`/`Downloads`, tanpa beda huruf); nama sama di beberapa bucket → isi terbanyak jadi album penting, sisanya di "Album saya". Kode: `lib/data/album_sections.dart`, `lib/features/albums/` (`albums_page`, `album_card`, `album_entries`, `album_detail_page`, `all_albums_page`).
 
 ## Fase 4 — Hapus, share, kolase
 

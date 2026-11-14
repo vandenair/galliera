@@ -93,6 +93,9 @@ class GalleryRepository {
     return _paths[type] = paths.firstOrNull;
   }
 
+  /// Path "semua video" lintas folder (album Video di halaman Album).
+  Future<AssetPathEntity?> videoAlbum() => _pathFor(RequestType.video);
+
   /// Satu halaman ([pageSize]) dari path "semua" jenis [type].
   Future<List<AssetEntity>> loadPage(RequestType type, int page) async {
     final path = await _pathFor(type);

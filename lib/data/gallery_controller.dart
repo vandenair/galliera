@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'album_sections.dart';
 import 'gallery_repository.dart';
+
+export 'album_sections.dart' show ImportantFolder;
 
 enum GalleryStatus { unknown, denied, loading, ready, empty, error }
 
@@ -93,6 +96,33 @@ class GalleryController extends ChangeNotifier {
   /// ringkasan lama tetap dipakai sampai yang baru siap, agar tidak berkedip.
   Map<String, AlbumSummary> albumSummaries = const {};
   int _summaryGeneration = 0;
+
+  /// Path "semua video" (album Video) + ringkasannya. Disimpan terpisah dari
+  /// [albumSummaries]: id path "semua" sama untuk tiap jenis media.
+  AssetPathEntity? videoAlbum;
+  AlbumSummary? videoSummary;
+
+  /// Path "semua" foto + video (album Terbaru).
+  AssetPathEntity? get allAlbum => albums.where((a) => a.isAll).firstOrNull;
+
+  /// Folder Kamera/Screenshot/Download untuk "Album penting" (lihat
+  /// [pickImportantFolders]). Dihitung ulang saat album/ringkasan berubah.
+  Map<ImportantFolder, AssetPathEntity> get importantFolders =>
+      _importantFolders ??= pickImportantFolders(
+        albums.where((a) => !a.isAll),
+        nameOf: (a) => a.name,
+        countOf: (a) => albumSummaries[a.id]?.count,
+      );
+  Map<ImportantFolder, AssetPathEntity>? _importantFolders;
+
+  /// Folder perangkat di luar "Album penting" (section "Album saya").
+  List<AssetPathEntity> get otherAlbums {
+    final important = {for (final a in importantFolders.values) a.id};
+    return [
+      for (final a in albums)
+        if (!a.isAll && !important.contains(a.id)) a,
+    ];
+  }
 
   /// Jumlah kolom grid foto (pinch 2 jari), diingat di preferensi lokal.
   static const minGridColumns = 3;
@@ -199,6 +229,7 @@ class GalleryController extends ChangeNotifier {
 
     try {
       albums = await _repository.loadAlbums();
+      _importantFolders = null;
       await _loadFirstPage(RequestType.common, notify: false);
       // Filter aktif (bila Foto/Video) ikut dimuat sebelum tampil.
       final type = _typeOf(filter);
@@ -229,22 +260,30 @@ class GalleryController extends ChangeNotifier {
   Future<void> _loadAlbumSummaries() async {
     final generation = ++_summaryGeneration;
     final list = albums;
+    Future<AlbumSummary> summarize(AssetPathEntity album) async {
+      final results = await Future.wait<Object?>([
+        album.getAssetListRange(start: 0, end: 1),
+        album.assetCountAsync,
+      ]);
+      final covers = results[0] as List<AssetEntity>;
+      return AlbumSummary(cover: covers.firstOrNull, count: results[1] as int);
+    }
+
     try {
-      final entries = await Future.wait(
-        list.map((album) async {
-          final results = await Future.wait<Object?>([
-            album.getAssetListRange(start: 0, end: 1),
-            album.assetCountAsync,
-          ]);
-          final covers = results[0] as List<AssetEntity>;
-          return MapEntry(
-            album.id,
-            AlbumSummary(cover: covers.firstOrNull, count: results[1] as int),
-          );
-        }),
-      );
+      final video = await _repository.videoAlbum();
+      final results = await Future.wait([
+        Future.wait(
+          list.map((album) async => MapEntry(album.id, await summarize(album))),
+        ),
+        if (video != null) summarize(video),
+      ]);
       if (generation != _summaryGeneration) return;
-      albumSummaries = Map.fromEntries(entries);
+      albumSummaries = Map.fromEntries(
+        results[0] as List<MapEntry<String, AlbumSummary>>,
+      );
+      _importantFolders = null;
+      videoAlbum = video;
+      videoSummary = video == null ? null : results[1] as AlbumSummary;
       notifyListeners();
     } catch (e) {
       debugPrint('Muat ringkasan album gagal: $e');
