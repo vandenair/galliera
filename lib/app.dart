@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/theme/app_theme.dart';
 import 'data/favorites_store.dart';
@@ -59,6 +60,10 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: ThemeMode.system,
+        // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+        locale: const Locale('id'),
+        supportedLocales: const [Locale('id')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: GalleryShell(controller: _controller, favorites: _favorites),
       ),
     );

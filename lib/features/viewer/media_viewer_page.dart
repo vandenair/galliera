@@ -13,6 +13,7 @@ import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
+import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/favorite_button.dart';
@@ -242,6 +243,19 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     }
   }
 
+  /// ⓘ: panel Info. Bila nama/tanggal diubah, item di viewer diganti
+  /// entitas terbaru agar judul langsung berubah (grid menyusul lewat
+  /// change listener).
+  Future<void> _openInfo() async {
+    final asset = _current;
+    final updated = await showInfoSheet(context, asset: asset);
+    if (updated == null || !mounted) return;
+    final index = _assets.indexWhere((a) => a.id == asset.id);
+    if (index < 0) return;
+    // Salin: daftar ini bisa milik grid asal.
+    setState(() => _assets = List.of(_assets)..[index] = updated);
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -364,6 +378,11 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           key: ValueKey('tag_${_current.id}'),
                           assetId: _current.id,
                         ),
+                        IconButton(
+                          tooltip: 'Info',
+                          icon: const Icon(Symbols.info_rounded),
+                          onPressed: _openInfo,
+                        ),
                       ],
                     ),
                   ],
@@ -384,7 +403,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   }
 }
 
-/// Bar bawah mode preview: ikon aksi berjejer (Favorit, Tag; Info, Edit,
+/// Bar bawah mode preview: ikon aksi berjejer (Favorit, Tag, Info; Edit,
 /// Bagikan, Hapus menyusul sesuai fasenya).
 class _PreviewBottomBar extends StatelessWidget {
   const _PreviewBottomBar({required this.children});

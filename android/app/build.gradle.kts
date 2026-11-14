@@ -42,3 +42,8 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Menulis DateTimeOriginal saat tanggal foto diubah (panel Info).
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
+}

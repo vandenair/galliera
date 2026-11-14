@@ -1,6 +1,7 @@
 package com.example.galliera
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -43,6 +44,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        val mediaEdit = MediaEditHandler(this)
+        mediaEditHandler = mediaEdit
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_edit")
+            .setMethodCallHandler(mediaEdit)
+    }
+
+    private var mediaEditHandler: MediaEditHandler? = null
+
+    @Deprecated("Diteruskan ke FlutterActivity; dipakai untuk dialog izin MediaStore.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (mediaEditHandler?.onActivityResult(requestCode, resultCode) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     // dispatchKeyEvent dipanggil paling awal (sebelum Flutter memproses

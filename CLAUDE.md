@@ -8,6 +8,7 @@ Bahasa UI: **Indonesia**. Bahasa komentar kode: Indonesia boleh.
 
 - `docs/PRD.md` — fitur, kriteria selesai, fase, asumsi.
 - `docs/DESIGN.md` — design system (MD3 skeleton + skin minimalis), token warna, tipe, spasi, bentuk, ikon, dan pemetaan ke Flutter.
+- `docs/ISU.md` — isu yang ditunda (performa, fungsi belum jalan, alur yang perlu ditingkatkan). Masalah yang ditemukan di tengah fase dicatat di sini, lalu diselesaikan setelah fase selesai. Fitur baru tetap masuk backlog PRD.
 
 Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu sebelum mengubah arah.
 

@@ -14,7 +14,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
-| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag) selesai, lolos uji HP; 2f panel info belum |
+| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC/GIF ditunda (ISU-001) |
 | 3 | Halaman Album baru, buat album, grup album | Belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
@@ -97,6 +97,14 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
     - Perbaikan setelah uji: listener "muat berikutnya" grid Gambar hanya bereaksi pada scroll vertikal (geser horizontal baris chip sebelumnya memicu `loadMore` + rebuild grid di Semua/Foto/Video).
 - **Cari**: search bar menerima nama file dan `#tag`; mengetik `#` menampilkan daftar tag + jumlah. — selesai (2e): `#tag` yang cocok persis menyaring grid, selain itu daftar tag cocok awalan; hint "Cari di Galeri atau #tag".
 - **Panel info** (2f, ikon ⓘ di bar bawah viewer): nama, tanggal, ukuran, resolusi, durasi, folder. Ganti nama (ekstensi tetap) dan tanggal (date + time picker). Android 11+ memunculkan dialog izin sistem — tangani alurnya.
+  - **2f — selesai** (lolos uji HP):
+    - Ikon ⓘ setelah 🏷 di bar bawah viewer (foto & video) → sheet Info (`lib/features/info/info_sheet.dart`): Nama, Tanggal, Ukuran, Resolusi (+ MP foto), Durasi (video), Folder. Sheet punya `ScaffoldMessenger` sendiri agar snackbar error tampil di atas sheet.
+    - Channel Kotlin `galliera/media_edit` (`MediaEditHandler.kt`, servis Dart `lib/data/media_edit.dart`): `photo_manager` tidak punya rename, dan `updateCreationDate`-nya tidak meminta izin. Operasi dicoba langsung; bila `SecurityException` → `createWriteRequest` (API 30+) / `RecoverableSecurityException` (API 29) → ulangi sekali. Ditolak = diam; gagal = snackbar; sukses = nilai baris langsung berubah (tanpa popup).
+    - Ganti nama: dialog, ekstensi tampil sebagai suffix tetap; validasi (kosong, titik awal, `\ / : * ? " < > |`, maks 255 byte) dan "Nama sudah dipakai di folder ini" tampil di bawah kolom. API 30+ lewat `DISPLAY_NAME`; API 24–29 `File.renameTo` + update `DATA`.
+    - Ganti tanggal: Android 11+ mengabaikan update `DATE_TAKEN` dari aplikasi → foto JPEG/PNG/WebP ditulis ke EXIF (`DateTimeOriginal` + offset), file dipindai ulang, lalu `DATE_TAKEN` dibaca balik untuk memastikan. Video/HEIC/GIF di Android 11+: snackbar "Tanggal file ini belum bisa diubah" (ISU-001). API 24–29: `DATE_TAKEN` ditulis langsung (belum diuji di perangkat).
+    - Urutan galeri kini `COALESCE(NULLIF(datetaken,0), date_added*1000) DESC` (sama dengan tanggal yang ditampilkan/dikelompokkan; sebelumnya `DATE_ADDED`), dengan fallback ke urutan bawaan bila MediaProvider menolaknya. Item yang tanggalnya diubah ikut pindah posisi.
+    - ID MediaStore tidak berubah → favorit & tag tetap melekat. Viewer mengganti entitas item saat itu agar judul langsung berubah; grid lewat change listener (debounce, silent).
+    - Lokal aplikasi `id` (`flutter_localizations`): date/time picker dan tooltip bawaan berbahasa Indonesia.
 
 ## Fase 3 — Album
 

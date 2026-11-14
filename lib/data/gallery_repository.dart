@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -8,10 +9,38 @@ class GalleryRepository {
   /// Dikosongkan setiap [loadAlbums] agar mengikuti isi galeri terbaru.
   final Map<RequestType, AssetPathEntity?> _paths = {};
 
-  static FilterOptionGroup get _filter => FilterOptionGroup(
-    imageOption: const FilterOption(needTitle: true),
-    videoOption: const FilterOption(needTitle: true),
-    orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+  /// Urutan = tanggal yang ditampilkan (DATE_TAKEN, fallback DATE_ADDED),
+  /// sama seperti `AssetEntity.createDateTime` di Android 10+. Dengan begitu
+  /// urutan grid cocok dengan pengelompokan tanggal, dan item yang tanggalnya
+  /// diubah lewat panel Info ikut pindah posisi. `OrderOptionType.createDate`
+  /// bawaan mengurutkan DATE_ADDED (tanggal file masuk perangkat).
+  static const _takenOrder =
+      'COALESCE(NULLIF(datetaken, 0), date_added * 1000)';
+
+  /// false bila MediaProvider menolak ekspresi urutan di atas → kembali ke
+  /// urutan DATE_ADDED bawaan. Diuji sekali di [loadAlbums].
+  static bool _useTakenOrder = true;
+  static bool _orderChecked = false;
+
+  static PMFilter get _filter {
+    if (_useTakenOrder) {
+      return CustomFilter.sql(
+        where: '',
+        orderBy: const [OrderByItem.desc(_takenOrder), OrderByItem.desc('_id')],
+      )..needTitle = true;
+    }
+    return FilterOptionGroup(
+      imageOption: const FilterOption(needTitle: true),
+      videoOption: const FilterOption(needTitle: true),
+      orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+    );
+  }
+
+  Future<List<AssetPathEntity>> _queryAlbums() => PhotoManager.getAssetPathList(
+    type: RequestType.common,
+    hasAll: true,
+    onlyAll: false,
+    filterOption: _filter,
   );
 
   void Function(MethodCall call)? _changeCallback;
@@ -33,12 +62,18 @@ class GalleryRepository {
 
   /// Daftar album (folder) + path "semua" foto & video.
   Future<List<AssetPathEntity>> loadAlbums() async {
-    final albums = await PhotoManager.getAssetPathList(
-      type: RequestType.common,
-      hasAll: true,
-      onlyAll: false,
-      filterOption: _filter,
-    );
+    var albums = await _queryAlbums();
+    if (!_orderChecked) {
+      _orderChecked = true;
+      try {
+        // Kueri uji 1 item: urutan ekspresi baru dipakai saat ambil item.
+        await albums.firstOrNull?.getAssetListRange(start: 0, end: 1);
+      } catch (e) {
+        debugPrint('[Gallery] urutan DATE_TAKEN ditolak, pakai bawaan: $e');
+        _useTakenOrder = false;
+        albums = await _queryAlbums();
+      }
+    }
     _paths
       ..clear()
       ..[RequestType.common] =
