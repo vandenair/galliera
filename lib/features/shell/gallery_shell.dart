@@ -9,6 +9,7 @@ import '../pictures/pictures_page.dart';
 import '../selection/selection_bars.dart';
 import '../selection/selection_controller.dart';
 import '../stories/stories_page.dart';
+import '../virtual_albums/virtual_album_scope.dart';
 
 class GalleryShell extends StatefulWidget {
   const GalleryShell({
@@ -68,7 +69,10 @@ class _GalleryShellState extends State<GalleryShell> {
                     setState(() => _index = value);
                     // Cover kartu Favorit dimuat saat tab Album dilihat
                     // (lihat FavoritesStore.refreshCoverIfStale).
-                    if (value == 1) widget.favorites.refreshCoverIfStale();
+                    if (value == 1) {
+                      widget.favorites.refreshCoverIfStale();
+                      VirtualAlbumScope.of(context).refreshCoversIfStale();
+                    }
                   },
                 ),
         ),

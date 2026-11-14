@@ -15,7 +15,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC/GIF ditunda (ISU-001) |
-| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album) selesai, lolos uji HP; 3b–3d belum |
+| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual) selesai, lolos uji HP; 3c–3d belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
 
@@ -120,6 +120,14 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - "Lihat semua" = grid semua folder perangkat (termasuk yang penting, nama asli, urut abjad) + album otomatis.
   - Album penting yang kosong / foldernya tidak ada disembunyikan; Favorit tetap tampil walau 0.
 - **3a — selesai** (lolos uji HP): section "Album penting" (Terbaru, Favorit, Kamera, Screenshot, Video, Download; ikon jenis di lingkaran scrim kanan atas cover) + "Lihat semua", lalu "Album saya" (folder lain, jumlah album di kanan). Folder penting dicocokkan dari nama (`Camera`, `Screenshots`/`Screenshot`, `Download`/`Downloads`, tanpa beda huruf); nama sama di beberapa bucket → isi terbanyak jadi album penting, sisanya di "Album saya". Kode: `lib/data/album_sections.dart`, `lib/features/albums/` (`albums_page`, `album_card`, `album_entries`, `album_detail_page`, `all_albums_page`).
+
+- **3b — selesai** (lolos uji HP): album virtual.
+  - DB migrasi v3 (`IF NOT EXISTS`): `valbums(id, name, created_at)` (id = ms epoch dibuat aplikasi) + `valbum_items(album_id, asset_id, added_at, PK)`, indeks `asset_id`. `VirtualAlbumStore` (`lib/data/virtual_album_store.dart`) pola Favorit/Tag; disediakan lewat `VirtualAlbumScope`. Item yang file-nya sudah dihapus dibersihkan saat isi album dimuat.
+  - Buat: tombol + di bilah atas Album → dialog nama (wajib diisi, maks 50 karakter, tidak boleh kembar antar album virtual tanpa beda huruf) → isi album terbuka dengan pemilih item (grid Terbaru, mode pilih, "Tambah (N)") di atasnya; Batal = album kosong tetap ada.
+  - Isi album memakai `AlbumDetailPage`: + Tambah item (item yang sudah ada tampil tercentang), menu ⋮ Ganti nama / Hapus album (konfirmasi → snackbar "Urungkan"; file tidak dihapus). Isi urut tanggal dibuat; cover = item terbaru (otomatis).
+  - Tambah ke album: aksi "Ke album" di toolbar mode pilih (Gambar & isi album) → sheet daftar album + "Album baru" → snackbar "N item ditambahkan · Urungkan"; ikon `library_add` di bar bawah viewer setelah Info (terisi bila item ada di album virtual, tanpa snackbar). Aksi "Keluarkan" di mode pilih isi album virtual (+ Urungkan).
+  - "Album saya": album virtual (terbaru dibuat dulu, ikon penanda `collections_bookmark`) di depan folder perangkat sampai urutan drag (3d). Tidak tampil di "Lihat semua". Album virtual kosong tetap tampil.
+  - Catatan: album virtual hanya ada di Galliera (tidak terlihat aplikasi lain, hilang bila data aplikasi dihapus).
 
 ## Fase 4 — Hapus, share, kolase
 

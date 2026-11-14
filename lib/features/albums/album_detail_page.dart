@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/gallery_repository.dart';
+import '../../data/virtual_album_store.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
@@ -12,6 +14,9 @@ import '../selection/drag_select_region.dart';
 import '../selection/selection_bars.dart';
 import '../selection/selection_controller.dart';
 import '../viewer/media_viewer_page.dart';
+import '../virtual_albums/album_name_dialog.dart';
+import '../virtual_albums/item_picker_page.dart';
+import '../virtual_albums/virtual_album_scope.dart';
 
 /// Isi satu album dalam grid. Generik: album folder perangkat maupun album
 /// otomatis (Favorit) lewat [loadAssets].
@@ -25,6 +30,7 @@ class AlbumDetailPage extends StatefulWidget {
     this.emptyMessage = 'Album kosong',
     this.reloadOn,
     this.loadPage,
+    this.virtualAlbumId,
   });
 
   final String title;
@@ -43,6 +49,11 @@ class AlbumDetailPage extends StatefulWidget {
   /// Bila diberikan, isi dipaging: [loadAssets] = halaman pertama, halaman
   /// berikutnya dimuat saat scroll (atau swipe di viewer) mendekati ujung.
   final Future<List<AssetEntity>> Function(int page)? loadPage;
+
+  /// Bila diberikan, halaman ini isi album virtual: judul mengikuti nama
+  /// album, ada tombol tambah item, menu Ganti nama / Hapus album, dan aksi
+  /// Keluarkan di mode pilih.
+  final int? virtualAlbumId;
 
   @override
   State<AlbumDetailPage> createState() => _AlbumDetailPageState();
@@ -121,6 +132,150 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Album virtual
+  // ---------------------------------------------------------------------------
+
+  VirtualAlbumStore? _virtualStore;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.virtualAlbumId != null) {
+      _virtualStore ??= VirtualAlbumScope.of(context);
+    }
+  }
+
+  VirtualAlbum? get _virtualAlbum {
+    final id = widget.virtualAlbumId;
+    return id == null ? null : _virtualStore?.byId(id);
+  }
+
+  /// Buka pemilih item untuk menambah isi album virtual.
+  void _addItems() {
+    final album = _virtualAlbum;
+    final store = _virtualStore;
+    if (album == null || store == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ItemPickerPage(
+          controller: widget.controller,
+          albumName: album.name,
+          alreadyIn: {for (final a in _assets ?? const <AssetEntity>[]) a.id},
+          onSubmit: (ids) => store.addMany(album.id, ids),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _rename() async {
+    final album = _virtualAlbum;
+    final store = _virtualStore;
+    if (album == null || store == null) return;
+    final name = await showAlbumNameDialog(context, store: store, album: album);
+    if (name != null) store.rename(album.id, name);
+  }
+
+  /// Hapus album virtual: konfirmasi → tutup halaman → snackbar "Urungkan".
+  /// File tidak ikut dihapus.
+  Future<void> _delete() async {
+    final album = _virtualAlbum;
+    final store = _virtualStore;
+    if (album == null || store == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Hapus album "${album.name}"?'),
+        content: const Text(
+          'Hanya albumnya yang dihapus. Foto dan video di dalamnya tetap ada '
+          'di galeri.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    final deleted = store.delete(album.id);
+    if (deleted == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Album "${album.name}" dihapus'),
+          duration: const Duration(seconds: 5),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Urungkan',
+            onPressed: () => store.restoreAlbum(deleted),
+          ),
+        ),
+      );
+  }
+
+  List<Widget> _virtualActions() => [
+    IconButton(
+      tooltip: 'Tambah item',
+      icon: const Icon(Symbols.add_rounded),
+      onPressed: _addItems,
+    ),
+  ];
+
+  Widget _virtualMenu() => PopupMenuButton<String>(
+    tooltip: 'Lainnya',
+    icon: const Icon(Symbols.more_vert_rounded),
+    onSelected: (value) => switch (value) {
+      'rename' => _rename(),
+      'delete' => _delete(),
+      _ => null,
+    },
+    itemBuilder: (_) => const [
+      PopupMenuItem(value: 'rename', child: Text('Ganti nama')),
+      PopupMenuItem(value: 'delete', child: Text('Hapus album')),
+    ],
+  );
+
+  Widget _emptyView() {
+    if (widget.virtualAlbumId == null) {
+      return EmptyGalleryView(message: widget.emptyMessage);
+    }
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Album kosong',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton.tonalIcon(
+              onPressed: _addItems,
+              icon: const Icon(Symbols.add_rounded),
+              label: const Text('Tambah item'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
@@ -143,7 +298,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(kToolbarHeight),
           child: ListenableBuilder(
-            listenable: selection,
+            listenable: Listenable.merge([selection, ?_virtualStore]),
             builder: (context, _) => selection.active
                 ? AppBar(
                     leading: SelectionCloseButton(selection: selection),
@@ -151,10 +306,12 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                     actions: [SelectAllButton(selection: selection)],
                   )
                 : AppBar(
-                    title: Text(widget.title),
+                    title: Text(_virtualAlbum?.name ?? widget.title),
                     actions: [
+                      if (widget.virtualAlbumId != null) ..._virtualActions(),
                       if (assets != null && assets.isNotEmpty)
                         StartSelectionButton(selection: selection),
+                      if (widget.virtualAlbumId != null) _virtualMenu(),
                     ],
                   ),
           ),
@@ -162,13 +319,17 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         bottomNavigationBar: ListenableBuilder(
           listenable: selection,
           builder: (context, _) => selection.active
-              ? SelectionToolbar(selection: selection, favorites: favorites)
+              ? SelectionToolbar(
+                  selection: selection,
+                  favorites: favorites,
+                  virtualAlbumId: widget.virtualAlbumId,
+                )
               : const SizedBox.shrink(),
         ),
         body: assets == null
             ? const Center(child: CircularProgressIndicator())
             : assets.isEmpty
-            ? EmptyGalleryView(message: widget.emptyMessage)
+            ? _emptyView()
             // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
             // Ikon hati di tile mendengarkan store sendiri.
             : ListenableBuilder(

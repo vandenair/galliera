@@ -1,16 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../widgets/permission_view.dart';
+import '../virtual_albums/album_name_dialog.dart';
+import '../virtual_albums/item_picker_page.dart';
+import '../virtual_albums/virtual_album_scope.dart';
 import 'album_card.dart';
 import 'album_entries.dart';
 import 'all_albums_page.dart';
 
 /// Tab Album: section "Album penting" (Terbaru, Favorit, Kamera, Screenshot,
 /// Video, Download) + "Lihat semua", lalu "Album saya" (folder perangkat
-/// lain; album virtual dan grup menyusul di 3b/3c).
+/// lain + album virtual; grup menyusul di 3c).
 class AlbumsPage extends StatelessWidget {
   const AlbumsPage({
     super.key,
@@ -45,14 +51,46 @@ class AlbumsPage extends StatelessWidget {
     ];
   }
 
+  /// Tombol +: dialog nama → buat album → buka isinya, dengan pemilih item
+  /// langsung di atasnya (Batal = album kosong tetap ada).
+  Future<void> _createAlbum(BuildContext context, AlbumEntries make) async {
+    final store = make.virtualAlbums!;
+    final name = await showAlbumNameDialog(context, store: store);
+    if (name == null || !context.mounted) return;
+    final album = store.create(name);
+    final navigator = Navigator.of(context);
+    unawaited(
+      navigator
+          .push(
+            MaterialPageRoute(
+              builder: (_) => make.virtualAlbumPage(store, album),
+            ),
+          )
+          .then((_) => make.refreshCovers()),
+    );
+    unawaited(
+      navigator.push(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => ItemPickerPage(
+            controller: controller,
+            albumName: album.name,
+            onSubmit: (ids) => store.addMany(album.id, ids),
+          ),
+        ),
+      ),
+    );
+  }
+
   static AlbumEntry? _keepIf(AlbumEntry? e, bool Function(AlbumEntry?) test) =>
       test(e) ? e : null;
 
   @override
   Widget build(BuildContext context) {
-    final make = AlbumEntries(controller, favorites);
+    final virtualAlbums = VirtualAlbumScope.of(context);
+    final make = AlbumEntries(controller, favorites, virtualAlbums);
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, favorites]),
+      listenable: Listenable.merge([controller, favorites, virtualAlbums]),
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(onRequest: controller.bootstrap);
@@ -64,14 +102,30 @@ class AlbumsPage extends StatelessWidget {
 
         final theme = Theme.of(context);
         final important = _important(make);
-        final mine = [for (final a in controller.otherAlbums) make.folder(a)];
+        // Album virtual (terbaru dibuat dulu) di depan folder perangkat,
+        // sampai urutan drag (3d) ada.
+        final mine = [
+          for (final a in virtualAlbums.albums)
+            make.virtualAlbum(virtualAlbums, a),
+          for (final a in controller.otherAlbums) make.folder(a),
+        ];
 
         return CustomScrollView(
           // Bangun kartu ±1 layar di luar viewport agar cover sudah termuat
           // sebelum terlihat (album jumlahnya sedikit, murah).
           cacheExtent: 1000,
           slivers: [
-            const SliverAppBar(pinned: true, title: Text('Album')),
+            SliverAppBar(
+              pinned: true,
+              title: const Text('Album'),
+              actions: [
+                IconButton(
+                  tooltip: 'Buat album',
+                  icon: const Icon(Symbols.add_rounded),
+                  onPressed: () => _createAlbum(context, make),
+                ),
+              ],
+            ),
             _SectionHeader(
               title: 'Album penting',
               trailing: TextButton(

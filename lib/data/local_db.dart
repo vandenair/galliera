@@ -7,7 +7,7 @@ import 'package:sqflite/sqflite.dart';
 /// tambah entri baru + naikkan [version], jangan mengubah migrasi lama.
 class LocalDb {
   static const fileName = 'galliera.db';
-  static const version = 2;
+  static const version = 3;
 
   /// Migrasi ke versi N (kunci = versi tujuan).
   static final Map<int, Future<void> Function(Database db)> _migrations = {
@@ -37,6 +37,29 @@ class LocalDb {
       ''');
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag_id)',
+      );
+    },
+    // Album virtual (3b). id dibuat aplikasi (ms epoch) agar UI tidak
+    // menunggu DB saat album dibuat.
+    3: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS valbums(
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS valbum_items(
+          album_id INTEGER NOT NULL,
+          asset_id TEXT NOT NULL,
+          added_at INTEGER NOT NULL,
+          PRIMARY KEY(album_id, asset_id)
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_valbum_items_asset '
+        'ON valbum_items(asset_id)',
       );
     },
   };

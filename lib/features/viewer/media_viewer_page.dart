@@ -15,6 +15,7 @@ import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
+import '../virtual_albums/add_to_album_sheet.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/favorite_button.dart';
 
@@ -383,6 +384,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           icon: const Icon(Symbols.info_rounded),
                           onPressed: _openInfo,
                         ),
+                        AddToAlbumButton(
+                          key: ValueKey('album_${_current.id}'),
+                          assetId: _current.id,
+                        ),
                       ],
                     ),
                   ],
@@ -403,7 +408,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   }
 }
 
-/// Bar bawah mode preview: ikon aksi berjejer (Favorit, Tag, Info; Edit,
+/// Bar bawah mode preview: ikon aksi berjejer (Favorit, Tag, Info, Tambah
+/// ke album; Edit,
 /// Bagikan, Hapus menyusul sesuai fasenya).
 class _PreviewBottomBar extends StatelessWidget {
   const _PreviewBottomBar({required this.children});

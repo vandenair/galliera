@@ -4,15 +4,17 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
+import '../../data/virtual_album_store.dart';
 import 'album_card.dart';
 import 'album_detail_page.dart';
 
 /// Pembuat kartu album (dipakai halaman Album dan "Lihat semua").
 class AlbumEntries {
-  const AlbumEntries(this.controller, this.favorites);
+  const AlbumEntries(this.controller, this.favorites, [this.virtualAlbums]);
 
   final GalleryController controller;
   final FavoritesStore favorites;
+  final VirtualAlbumStore? virtualAlbums;
 
   static const favoritesEmptyMessage =
       'Belum ada favorit. Ketuk ♡ saat melihat foto atau video.';
@@ -110,11 +112,39 @@ class AlbumEntries {
     ),
   );
 
-  /// Buka isi album. Cover Favorit dimuat ulang setelah kembali, bukan
-  /// selagi viewer/video terbuka.
+  /// Album virtual (isi dimuat dari [VirtualAlbumStore]).
+  AlbumEntry virtualAlbum(VirtualAlbumStore store, VirtualAlbum album) =>
+      AlbumEntry(
+        key: ValueKey('__valbum_${album.id}__'),
+        name: album.name,
+        summary: store.summaryOf(album.id),
+        // Penanda album virtual (folder perangkat di "Album saya" tanpa ikon).
+        icon: Symbols.collections_bookmark_rounded,
+        open: (_) => virtualAlbumPage(store, album),
+      );
+
+  Widget virtualAlbumPage(VirtualAlbumStore store, VirtualAlbum album) =>
+      AlbumDetailPage(
+        title: album.name,
+        controller: controller,
+        favorites: favorites,
+        virtualAlbumId: album.id,
+        // Muat ulang saat isi album berubah (tambah / keluarkan / Urungkan);
+        // entitas yang sudah tampil dipakai lagi.
+        reloadOn: store,
+        loadAssets: (known) => store.loadAssets(album.id, known: known),
+      );
+
+  /// Buka isi album. Cover Favorit & album virtual dimuat ulang setelah
+  /// kembali, bukan selagi viewer/video terbuka.
   void open(BuildContext context, AlbumEntry entry) {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: entry.open))
-        .then((_) => favorites.refreshCoverIfStale());
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: entry.open)).then((_) => refreshCovers());
+  }
+
+  void refreshCovers() {
+    favorites.refreshCoverIfStale();
+    virtualAlbums?.refreshCoversIfStale();
   }
 }

@@ -5,6 +5,8 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../tags/tag_sheet.dart';
+import '../virtual_albums/add_to_album_sheet.dart';
+import '../virtual_albums/virtual_album_scope.dart';
 import 'selection_controller.dart';
 
 // -----------------------------------------------------------------------------
@@ -115,16 +117,21 @@ class SelectionBackGuard extends StatelessWidget {
 /// Toolbar aksi mode pilih; bentuk sama dengan nav bar mengambang
 /// (DESIGN.md → Navigasi) dan menggantikannya selama mode pilih.
 ///
-/// Favorit dan Tag massal. Bagikan, Hapus menyusul di fasenya.
+/// Favorit, Tag, dan Tambah ke album massal; Keluarkan di isi album
+/// virtual. Bagikan, Hapus menyusul di fasenya.
 class SelectionToolbar extends StatelessWidget {
   const SelectionToolbar({
     super.key,
     required this.selection,
     required this.favorites,
+    this.virtualAlbumId,
   });
 
   final SelectionController selection;
   final FavoritesStore favorites;
+
+  /// Isi album virtual yang sedang dibuka: aksi Keluarkan tampil.
+  final int? virtualAlbumId;
 
   static const _radius = BorderRadius.all(Radius.circular(AppRadius.xl));
 
@@ -185,9 +192,66 @@ class SelectionToolbar extends StatelessWidget {
       );
   }
 
+  static void _showUndo(
+    ScaffoldMessengerState messenger,
+    String message,
+    VoidCallback? undo,
+  ) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 5),
+          persist: false,
+          action: undo == null
+              ? null
+              : SnackBarAction(label: 'Urungkan', onPressed: undo),
+        ),
+      );
+  }
+
+  Future<void> _addToAlbum(BuildContext context) async {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final store = VirtualAlbumScope.of(context);
+    final result = await addToVirtualAlbum(context, assetIds: ids);
+    // Dibatalkan: tetap di mode pilih.
+    if (result == null) return;
+    selection.exit();
+    final album = result.album;
+    if (result.added == 0) {
+      _showUndo(messenger, 'Semua item sudah ada di "${album.name}"', null);
+      return;
+    }
+    _showUndo(
+      messenger,
+      '${result.added} item ditambahkan ke "${album.name}"',
+      () => store.restoreItems(album.id, result.previous),
+    );
+  }
+
+  void _removeFromAlbum(BuildContext context, int albumId) {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    HapticFeedback.lightImpact();
+    final messenger = ScaffoldMessenger.of(context);
+    final store = VirtualAlbumScope.of(context);
+    final previous = store.removeMany(albumId, ids);
+    selection.exit();
+    if (previous.isEmpty) return;
+    _showUndo(
+      messenger,
+      '${previous.length} item dikeluarkan dari album',
+      () => store.restoreItems(albumId, previous),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final albumId = virtualAlbumId;
     return SafeArea(
       top: false,
       child: Padding(
@@ -212,7 +276,6 @@ class SelectionToolbar extends StatelessWidget {
                 final enabled = ids.isNotEmpty;
                 final allFavorite = enabled && ids.every(favorites.isFavorite);
                 return Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     _ToolbarAction(
                       icon: Symbols.favorite_rounded,
@@ -231,6 +294,21 @@ class SelectionToolbar extends StatelessWidget {
                       tooltip: 'Tag item terpilih',
                       onPressed: enabled ? () => _openTags(context) : null,
                     ),
+                    _ToolbarAction(
+                      icon: Symbols.library_add_rounded,
+                      label: 'Ke album',
+                      tooltip: 'Tambah ke album',
+                      onPressed: enabled ? () => _addToAlbum(context) : null,
+                    ),
+                    if (albumId != null)
+                      _ToolbarAction(
+                        icon: Symbols.remove_circle_rounded,
+                        label: 'Keluarkan',
+                        tooltip: 'Keluarkan dari album',
+                        onPressed: enabled
+                            ? () => _removeFromAlbum(context, albumId)
+                            : null,
+                      ),
                   ],
                 );
               },
@@ -267,26 +345,31 @@ class _ToolbarAction extends StatelessWidget {
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurface;
 
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 72, minHeight: 56),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, fill: filled ? 1 : 0, color: color),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  label,
-                  style: theme.textTheme.labelMedium?.copyWith(color: color),
-                ),
-              ],
+    // Expanded: 4 aksi tetap muat di toolbar selebar layar − 80 dp.
+    return Expanded(
+      child: Tooltip(
+        message: tooltip,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, fill: filled ? 1 : 0, color: color),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(color: color),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

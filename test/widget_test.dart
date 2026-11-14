@@ -5,8 +5,10 @@ import 'package:galliera/data/favorites_store.dart';
 import 'package:galliera/data/gallery_controller.dart';
 import 'package:galliera/data/local_db.dart';
 import 'package:galliera/data/tag_store.dart';
+import 'package:galliera/data/virtual_album_store.dart';
 import 'package:galliera/features/shell/gallery_shell.dart';
 import 'package:galliera/features/tags/tag_sheet.dart';
+import 'package:galliera/features/virtual_albums/virtual_album_scope.dart';
 
 void main() {
   testWidgets('shell menampilkan tab One UI Gallery', (tester) async {
@@ -19,8 +21,11 @@ void main() {
     await tester.pumpWidget(
       TagScope(
         store: tags,
-        child: MaterialApp(
-          home: GalleryShell(controller: controller, favorites: favorites),
+        child: VirtualAlbumScope(
+          store: VirtualAlbumStore(db),
+          child: MaterialApp(
+            home: GalleryShell(controller: controller, favorites: favorites),
+          ),
         ),
       ),
     );
