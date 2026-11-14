@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
+import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
@@ -554,6 +555,10 @@ class _VideoPageState extends State<_VideoPage> {
   /// Gambar diam seukuran layar (aturan performa #4: tidak decode resolusi
   /// penuh), rasio asli dipertahankan.
   Future<Uint8List?> _loadPoster() async {
+    // Thumbnail pintar (sampul / frame terang) bila video ini memakainya.
+    final smart = await VideoThumbs.instance.cachedLarge(widget.asset);
+    if (smart != null) return smart;
+    if (!mounted) return null;
     final media = MediaQuery.of(context);
     final longest = (media.size.longestSide * media.devicePixelRatio)
         .clamp(480.0, 1600.0)

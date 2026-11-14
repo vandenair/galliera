@@ -80,6 +80,11 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - Tampilan: saat bar tampil, latar (termasuk sisa rasio) dan bar atas/bawah solid warna tema (putih di tema terang), nama file `titleMedium`; tap = bar hilang + latar hitam + imersif. Pemutar selalu hitam.
   - Isi album folder kini dipaging per 120 (sebelumnya terpotong di 200 item); viewer dari album ikut memuat lanjutan.
   - Dicatat (keputusan ditunda): perilaku swipe saat video berputar yang sekarang disukai pemilik — saat swipe ditahan pelan, halaman yang dominan (lebih dari setengah) yang berputar, yang lain diam. Di 2d: swipe dari pemutar membawa ke item tujuan dalam mode preview; perilaku "dominan berputar" ditinjau ulang setelah preview jadi.
+- **Thumbnail pintar video — selesai** (lolos uji HP): seperti galeri One UI, video yang diawali layar hitam tidak lagi ber-thumbnail hitam.
+  - Urutan: sampul tertanam (ffprobe `attached_pic`, mis. unduhan YouTube) → thumbnail sistem bila tidak gelap (rata-rata luma ≥ 0,10) → bila gelap, FFmpeg mencoba frame detik 1, 3, 10%, 25%, 50% durasi dan memilih yang terang & berisi (luma ≥ 0,12, sebaran ≥ 0,05; bila tidak ada, skor terbaik).
+  - Diperiksa sekali per video, di background, satu pekerjaan sekaligus, tile yang baru terlihat didahulukan; tile berganti saat hasil siap. Preview viewer memakai versi besar yang sama.
+  - Cache `getApplicationCacheDirectory()/video_thumbs`, kunci `<id>_<modified>`: `_s.jpg` (grid ±400 px), `_l.jpg` (preview ±1080 px), `.none` (pakai sistem). Log debug `[Thumb] nama: alasan (ms)`. Kode: `lib/data/video_thumbs.dart`.
+  - Uji HP: 136 video diperiksa ±1 menit, 15 diganti. Backlog: pilih thumbnail video manual.
 - **Tag #** (2e): banyak tag per item; saran saat mengetik; tag massal dari mode pilih; chip tag sering dipakai.
   - Aturan nama: huruf kecil, spasi → `_`, hanya huruf/angka/`_`, **maks 25 karakter** (mis. "Liburan Bali" → `#liburan_bali`).
   - DB migrasi v2: `tags(id, name UNIQUE, created_at)` + `asset_tags(asset_id, tag_id, PK(asset_id, tag_id))`, indeks `tag_id`. `TagStore` dengan pola sama seperti favorit.

@@ -6,6 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../core/theme/app_theme.dart';
 import '../data/favorites_store.dart';
+import '../data/video_thumbs.dart';
 import '../features/selection/drag_select_region.dart';
 import '../features/selection/selection_controller.dart';
 
@@ -98,10 +99,32 @@ class _AssetTileState extends State<AssetTile> {
       return;
     }
 
+    final isVideo = asset.type == AssetType.video;
+
+    // Video yang sudah punya thumbnail pintar (sampul / frame terang).
+    if (isVideo) {
+      final smart = await VideoThumbs.instance.cachedSmall(asset);
+      if (smart != null) {
+        _show(key, smart);
+        return;
+      }
+    }
+
     final data = await asset.thumbnailDataWithSize(
       const ThumbnailSize.square(400),
       quality: 82,
     );
+    _show(key, data);
+
+    // Periksa sekali di background; tile berganti bila ada thumbnail yang
+    // lebih baik (thumbnail sistem gelap / ada sampul tertanam).
+    if (isVideo) {
+      final smart = await VideoThumbs.instance.resolve(asset, data);
+      if (smart != null) _show(key, smart);
+    }
+  }
+
+  void _show(String key, Uint8List? data) {
     if (data != null) ThumbnailCache.put(key, data);
     // Abaikan hasil bila tile sudah dipakai untuk asset lain.
     if (mounted && ThumbnailCache.keyOf(widget.asset) == key) {
