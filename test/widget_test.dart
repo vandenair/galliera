@@ -4,17 +4,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galliera/data/favorites_store.dart';
 import 'package:galliera/data/gallery_controller.dart';
 import 'package:galliera/data/local_db.dart';
+import 'package:galliera/data/tag_store.dart';
 import 'package:galliera/features/shell/gallery_shell.dart';
+import 'package:galliera/features/tags/tag_sheet.dart';
 
 void main() {
   testWidgets('shell menampilkan tab One UI Gallery', (tester) async {
     final controller = GalleryController()..status = GalleryStatus.denied;
     // DB dibuka lazy; tidak tersentuh selama load() tidak dipanggil.
-    final favorites = FavoritesStore(LocalDb());
+    final db = LocalDb();
+    final favorites = FavoritesStore(db);
+    final tags = TagStore(db);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: GalleryShell(controller: controller, favorites: favorites),
+      TagScope(
+        store: tags,
+        child: MaterialApp(
+          home: GalleryShell(controller: controller, favorites: favorites),
+        ),
       ),
     );
 

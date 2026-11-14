@@ -6,7 +6,9 @@ import 'core/theme/app_theme.dart';
 import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
 import 'data/local_db.dart';
+import 'data/tag_store.dart';
 import 'features/shell/gallery_shell.dart';
+import 'features/tags/tag_sheet.dart';
 
 class GallieraApp extends StatefulWidget {
   const GallieraApp({super.key});
@@ -19,6 +21,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final GalleryController _controller = GalleryController();
   final LocalDb _db = LocalDb();
   late final FavoritesStore _favorites = FavoritesStore(_db);
+  late final TagStore _tags = TagStore(_db);
 
   @override
   void initState() {
@@ -27,6 +30,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     // Favorit dimuat sekali (paralel dengan galeri); cover kartu Favorit
     // dimuat ulang setelah izin galeri pasti ada.
     unawaited(_favorites.load());
+    unawaited(_tags.load());
     unawaited(_controller.bootstrap().then((_) => _favorites.refreshCover()));
   }
 
@@ -40,19 +44,23 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _favorites.dispose();
+    _tags.dispose();
     unawaited(_db.close());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Galliera',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.system,
-      home: GalleryShell(controller: _controller, favorites: _favorites),
+    return TagScope(
+      store: _tags,
+      child: MaterialApp(
+        title: 'Galliera',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: ThemeMode.system,
+        home: GalleryShell(controller: _controller, favorites: _favorites),
+      ),
     );
   }
 }

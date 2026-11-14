@@ -9,7 +9,7 @@ import 'gallery_repository.dart';
 enum GalleryStatus { unknown, denied, loading, ready, empty, error }
 
 /// Filter chip di halaman Gambar.
-enum GalleryFilter { all, photo, video, favorites }
+enum GalleryFilter { all, photo, video, favorites, tag }
 
 /// Satu sumber grid yang dipaging: Semua, Foto, atau Video.
 class _Feed {
@@ -46,8 +46,11 @@ class GalleryController extends ChangeNotifier {
   /// Filter grid Gambar. Semua/Foto/Video masing-masing punya feed paging
   /// sendiri yang dimuat lebih dulu di background, jadi ganti chip instan
   /// dan posisi paging tiap filter diingat. Favorit diurus halaman Gambar
-  /// (daftar dari FavoritesStore).
+  /// (daftar dari FavoritesStore), begitu juga Tag (daftar dari TagStore).
   GalleryFilter filter = GalleryFilter.all;
+
+  /// Nama tag saat [filter] = [GalleryFilter.tag].
+  String? tagFilter;
 
   final Map<RequestType, _Feed> _feeds = {
     RequestType.common: _Feed(),
@@ -58,7 +61,9 @@ class GalleryController extends ChangeNotifier {
   static RequestType _typeOf(GalleryFilter filter) => switch (filter) {
     GalleryFilter.photo => RequestType.image,
     GalleryFilter.video => RequestType.video,
-    GalleryFilter.all || GalleryFilter.favorites => RequestType.common,
+    GalleryFilter.all ||
+    GalleryFilter.favorites ||
+    GalleryFilter.tag => RequestType.common,
   };
 
   _Feed get _current => _feeds[_typeOf(filter)]!;
@@ -73,8 +78,14 @@ class GalleryController extends ChangeNotifier {
   bool get isLoadingMore => _current.loadingMore;
 
   /// Feed filter aktif belum pernah termuat (jarang: prefetch belum selesai).
-  bool get filterLoading =>
-      filter != GalleryFilter.favorites && !_current.loaded;
+  bool get filterLoading => !usesOwnList && !_current.loaded;
+
+  /// Filter yang isinya diurus halaman Gambar (bukan feed paging).
+  bool get usesOwnList =>
+      filter == GalleryFilter.favorites || filter == GalleryFilter.tag;
+
+  /// Pencarian tag (`#...`): disaring halaman Gambar, bukan nama file.
+  bool get isTagSearch => searchQuery.trim().startsWith('#');
 
   List<AssetPathEntity> albums = const [];
 
@@ -98,16 +109,18 @@ class GalleryController extends ChangeNotifier {
   /// Saring [assets] dengan kata kunci pencarian (nama file).
   List<AssetEntity> applySearch(List<AssetEntity> assets) {
     final query = searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return assets;
+    if (query.isEmpty || isTagSearch) return assets;
     return assets.where((asset) {
       final title = asset.title?.toLowerCase() ?? '';
       return title.contains(query);
     }).toList();
   }
 
-  void setFilter(GalleryFilter next) {
-    if (next == filter) return;
+  void setFilter(GalleryFilter next, {String? tag}) {
+    final nextTag = next == GalleryFilter.tag ? tag : null;
+    if (next == filter && nextTag == tagFilter) return;
     filter = next;
+    tagFilter = nextTag;
     notifyListeners();
     if (filterLoading) unawaited(_loadFirstPage(_typeOf(next)));
   }
@@ -240,7 +253,7 @@ class GalleryController extends ChangeNotifier {
 
   Future<void> loadMore() async {
     final feed = _current;
-    if (filter == GalleryFilter.favorites ||
+    if (usesOwnList ||
         !feed.loaded ||
         !feed.hasMore ||
         feed.loadingMore ||

@@ -14,7 +14,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
-| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview) selesai, lolos uji HP; 2e tag dan 2f panel info belum |
+| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag) selesai, lolos uji HP; 2f panel info belum |
 | 3 | Halaman Album baru, buat album, grup album | Belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
@@ -71,7 +71,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - **Favorit**: tombol hati (toggle) di viewer dan mode pilih; ikon hati kecil di thumbnail; album Favorit otomatis.
   - **2a — selesai** (lolos uji HP): `sqflite`, satu file `galliera.db` dengan migrasi per versi (v1 = tabel `favorites(asset_id, added_at)`; tabel lain ditambah lewat migrasi saat fiturnya dikerjakan). Tombol hati di AppBar foto dan bilah atas kontrol video (haptic, tanpa snackbar); ikon hati putih kiri bawah thumbnail; album "Favorit" otomatis di posisi kedua setelah "Semua", urut terakhir ditambahkan; favorit yang file-nya sudah dihapus dibersihkan saat album Favorit dibuka.
   - 2b: favorit massal dari mode pilih banyak — selesai.
-  - **2c — selesai** (lolos uji HP): chip Semua · Foto · Video · Favorit di Gambar. Semua/Foto/Video punya feed paging sendiri (MediaStore per jenis), dimuat di background setelah galeri tampil → ganti chip instan + fade 180 ms, posisi paging diingat per filter. Favorit = semua favorit (bukan hanya yang termuat), urut tanggal dibuat, dimuat di background setelah izin galeri pasti ada. Cerita selalu memakai feed Semua. Chip disembunyikan selama mode pilih; chip tag menyusul di fase Tag.
+  - **2c — selesai** (lolos uji HP): chip Semua · Foto · Video · Favorit di Gambar. Semua/Foto/Video punya feed paging sendiri (MediaStore per jenis), dimuat di background setelah galeri tampil → ganti chip instan + fade 180 ms, posisi paging diingat per filter. Favorit = semua favorit (bukan hanya yang termuat), urut tanggal dibuat, dimuat di background setelah izin galeri pasti ada. Cerita selalu memakai feed Semua. Chip disembunyikan selama mode pilih; chip tag ditambahkan di 2e.
 - **Viewer preview + bar bawah (2d) — selesai** (lolos uji HP) — mengikuti pola galeri umum:
   - Foto dan video dibuka dalam mode preview. Video = gambar diam + tombol ▶ besar di tengah; pemutar mpv baru dibuat saat ▶ diketuk (lebih ringan daripada membuka pemutar untuk tiap video yang di-swipe).
   - Bar atas: kembali + judul. Bar bawah: ikon aksi berjejer — ♡ Favorit (pindah dari AppBar foto), 🏷 Tag (2e), ⓘ Info (2f), lalu Edit/Bagikan/Hapus saat fasenya selesai. Tap gambar = sembunyikan/tampilkan bar (imersif).
@@ -89,7 +89,13 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - Aturan nama: huruf kecil, spasi → `_`, hanya huruf/angka/`_`, **maks 25 karakter** (mis. "Liburan Bali" → `#liburan_bali`).
   - DB migrasi v2: `tags(id, name UNIQUE, created_at)` + `asset_tags(asset_id, tag_id, PK(asset_id, tag_id))`, indeks `tag_id`. `TagStore` dengan pola sama seperti favorit.
   - Sheet Tag dari ikon 🏷 di bar bawah viewer (foto dan video) dan tombol Tag di toolbar mode pilih (massal + "Urungkan").
-- **Cari**: search bar menerima nama file dan `#tag`; mengetik `#` menampilkan daftar tag + jumlah.
+  - **2e — selesai** (lolos uji HP):
+    - `TagStore` (`lib/data/tag_store.dart`): dimuat sekali ke memori, UI langsung berubah, tulis DB di background berurutan; tag tanpa item dihapus dari DB; item yang file-nya sudah dihapus dibersihkan saat daftar tag dimuat (setelah izin galeri ada). Disediakan lewat `TagScope` (InheritedWidget di atas `MaterialApp`), bukan dioper lewat konstruktor.
+    - Sheet Tag (`lib/features/tags/tag_sheet.dart`): chip tag item (✕ hapus), kolom ketik + petunjuk "Disimpan sebagai #…", saran cocok awalan (paling sering dipakai dulu) + "Buat #…", baris "Sering dipakai". Massal: tag yang baru dipakai sebagian item tampil `#tag · 2/5`, ketuk = pasang ke semua. Ikon 🏷 di viewer terisi bila item punya tag. Tutup sheet massal dengan perubahan → keluar mode pilih + snackbar "Tag N item diperbarui · Urungkan"; tanpa perubahan mode pilih tetap aktif.
+    - Chip Gambar: **3** tag paling sering dipakai setelah Favorit (tag aktif tetap tampil walau di luar 3 teratas); tag lain lewat cari `#`. Daftar item per tag lengkap (bukan paging), urut tanggal dibuat; swipe viewer terbatas pada tag itu.
+    - Migrasi v2 memakai `IF NOT EXISTS`: hot restart/crash saat migrasi pernah meninggalkan tabel tanpa versi naik → DB gagal dibuka dan favorit tampak hilang.
+    - Perbaikan setelah uji: listener "muat berikutnya" grid Gambar hanya bereaksi pada scroll vertikal (geser horizontal baris chip sebelumnya memicu `loadMore` + rebuild grid di Semua/Foto/Video).
+- **Cari**: search bar menerima nama file dan `#tag`; mengetik `#` menampilkan daftar tag + jumlah. — selesai (2e): `#tag` yang cocok persis menyaring grid, selain itu daftar tag cocok awalan; hint "Cari di Galeri atau #tag".
 - **Panel info** (2f, ikon ⓘ di bar bawah viewer): nama, tanggal, ukuran, resolusi, durasi, folder. Ganti nama (ekstensi tetap) dan tanggal (date + time picker). Android 11+ memunculkan dialog izin sistem — tangani alurnya.
 
 ## Fase 3 — Album

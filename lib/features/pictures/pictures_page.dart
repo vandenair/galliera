@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
+import '../../data/tag_store.dart';
 import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
@@ -12,6 +14,7 @@ import '../albums/albums_page.dart';
 import '../selection/drag_select_region.dart';
 import '../selection/selection_bars.dart';
 import '../selection/selection_controller.dart';
+import '../tags/tag_sheet.dart';
 import '../viewer/media_viewer_page.dart';
 
 class PicturesPage extends StatefulWidget {
@@ -45,6 +48,13 @@ class _PicturesPageState extends State<PicturesPage>
   int _favoritesGeneration = 0;
   bool _favoritesRequested = false;
 
+  /// Isi per tag (chip tag / cari `#tag`), urut tanggal dibuat. Dimuat saat
+  /// tag itu pertama ditampilkan (galeri sudah siap = izin pasti ada).
+  final Map<String, List<AssetEntity>> _tagAssets = {};
+  final Map<String, int> _tagRequests = {};
+  int _tagGeneration = 0;
+  TagStore? _tagStore;
+
   /// Fade singkat isi grid saat ganti chip.
   late final AnimationController _fade;
   late final Animation<double> _fadeCurve;
@@ -64,7 +74,17 @@ class _PicturesPageState extends State<PicturesPage>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Kurung: listener hanya dipasang sekali (saat store pertama diambil).
+    _tagStore ??= (TagScope.of(context)..addListener(_onTagsChanged));
+  }
+
+  TagStore get _tags => _tagStore!;
+
+  @override
   void dispose() {
+    _tagStore?.removeListener(_onTagsChanged);
     widget.favorites.removeListener(_onFavoritesChanged);
     _fade.dispose();
     _search.dispose();
@@ -112,6 +132,78 @@ class _PicturesPageState extends State<PicturesPage>
     }
   }
 
+  /// Tag yang isinya sedang ditampilkan grid: pencarian `#tag` yang cocok
+  /// persis, atau chip tag aktif.
+  String? get _shownTag {
+    final controller = widget.controller;
+    if (controller.isTagSearch) {
+      final name = TagStore.normalize(controller.searchQuery);
+      return _tags.exists(name) ? name : null;
+    }
+    if (controller.filter == GalleryFilter.tag) return controller.tagFilter;
+    return null;
+  }
+
+  /// Tag berubah: daftar tag lain dibuang (dimuat ulang saat dibuka lagi),
+  /// tag yang sedang tampil dimuat ulang. Grid hanya dibangun ulang bila
+  /// memang sedang menampilkan tag.
+  void _onTagsChanged() {
+    final shown = _shownTag;
+    _tagAssets.removeWhere((tag, _) => tag != shown);
+    _tagRequests.removeWhere((tag, _) => tag != shown);
+    if (shown != null) _loadTag(shown);
+    if (widget.controller.isTagSearch) setState(() {});
+  }
+
+  /// Minta daftar [tag] bila belum pernah diminta (dipanggil dari build).
+  void _ensureTag(String tag) {
+    if (_tagRequests.containsKey(tag)) return;
+    _tagRequests[tag] = -1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadTag(tag);
+    });
+  }
+
+  Future<void> _loadTag(String tag) async {
+    if (widget.controller.status != GalleryStatus.ready) {
+      // Diminta lagi di build berikutnya (setelah galeri siap).
+      _tagRequests.remove(tag);
+      return;
+    }
+    final generation = _tagRequests[tag] = ++_tagGeneration;
+    final known = {
+      for (final a in _tagAssets[tag] ?? const <AssetEntity>[]) a.id: a,
+    };
+    final assets = await _tags.loadAssets(tag, known: known);
+    if (!mounted || _tagRequests[tag] != generation) return;
+    if (_shownTag == tag) {
+      setState(() => _tagAssets[tag] = assets);
+    } else {
+      _tagAssets[tag] = assets;
+    }
+  }
+
+  void _setTagFilter(String tag) {
+    final controller = widget.controller;
+    if (controller.filter == GalleryFilter.tag && controller.tagFilter == tag) {
+      return;
+    }
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    controller.setFilter(GalleryFilter.tag, tag: tag);
+    _fade.forward(from: 0);
+  }
+
+  /// Pilih tag dari daftar hasil `#`: kolom cari menjadi `#tag`.
+  void _searchTag(String tag) {
+    final text = '#$tag';
+    _search.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    widget.controller.setSearch(text);
+    _fade.forward(from: 0);
+  }
+
   void _setFilter(GalleryFilter next) {
     final controller = widget.controller;
     if (next == controller.filter) return;
@@ -127,11 +219,15 @@ class _PicturesPageState extends State<PicturesPage>
     if (controller.searchQuery.trim().isNotEmpty) {
       return 'Tidak ada hasil pencarian';
     }
+    if (controller.filter == GalleryFilter.tag) {
+      return 'Belum ada item dengan #${controller.tagFilter}';
+    }
     return switch (controller.filter) {
       GalleryFilter.all => 'Belum ada foto atau video',
       GalleryFilter.photo => 'Belum ada foto',
       GalleryFilter.video => 'Belum ada video',
       GalleryFilter.favorites => AlbumsPage.favoritesEmptyMessage,
+      GalleryFilter.tag => '',
     };
   }
 
@@ -161,8 +257,9 @@ class _PicturesPageState extends State<PicturesPage>
           initialIndex: index,
           favorites: widget.favorites,
           // Swipe mencakup seluruh filter aktif: viewer memuat halaman
-          // berikutnya saat mendekati ujung (Favorit sudah lengkap).
-          onLoadMore: widget.controller.filter == GalleryFilter.favorites
+          // berikutnya saat mendekati ujung (Favorit/Tag sudah lengkap).
+          onLoadMore:
+              widget.controller.usesOwnList || widget.controller.isTagSearch
               ? null
               : () async {
                   await widget.controller.loadMore();
@@ -202,12 +299,26 @@ class _PicturesPageState extends State<PicturesPage>
 
         _ensureFavorites();
         final favoritesFilter = controller.filter == GalleryFilter.favorites;
-        final assets = favoritesFilter
-            ? controller.applySearch(_favoriteAssets ?? const [])
-            : controller.visibleRecents;
-        final switching =
-            controller.filterLoading ||
-            (favoritesFilter && _favoriteAssets == null);
+        final shownTag = _shownTag;
+        if (shownTag != null) _ensureTag(shownTag);
+        // Mengetik `#` tanpa tag yang cocok persis -> daftar tag + jumlah.
+        final tagList = controller.isTagSearch && shownTag == null;
+        final List<AssetEntity> assets;
+        final bool switching;
+        if (tagList) {
+          assets = const [];
+          switching = false;
+        } else if (shownTag != null) {
+          final list = _tagAssets[shownTag];
+          assets = controller.applySearch(list ?? const []);
+          switching = list == null;
+        } else if (favoritesFilter) {
+          assets = controller.applySearch(_favoriteAssets ?? const []);
+          switching = _favoriteAssets == null;
+        } else {
+          assets = controller.visibleRecents;
+          switching = controller.filterLoading;
+        }
         final sections = GalleryGrouping.byDay(assets);
         final limited = controller.permission?.isLimited ?? false;
 
@@ -226,8 +337,12 @@ class _PicturesPageState extends State<PicturesPage>
           onChanged: _setColumns,
           builder: (context, physics) => NotificationListener<ScrollNotification>(
             onNotification: (notification) {
-              if (notification.metrics.pixels >
-                  notification.metrics.maxScrollExtent - 800) {
+              // Hanya scroll grid (vertikal). Scroll horizontal baris chip
+              // juga naik ke sini; tanpa cek ini setiap geser chip memanggil
+              // loadMore dan membangun ulang seluruh grid.
+              if (notification.metrics.axis == Axis.vertical &&
+                  notification.metrics.pixels >
+                      notification.metrics.maxScrollExtent - 800) {
                 controller.loadMore();
               }
               return false;
@@ -254,7 +369,7 @@ class _PicturesPageState extends State<PicturesPage>
                             title: _searching
                                 ? SearchBar(
                                     controller: _search,
-                                    hintText: 'Cari di Galeri',
+                                    hintText: 'Cari di Galeri atau #tag',
                                     onChanged: controller.setSearch,
                                     autoFocus: true,
                                     leading: const Icon(Icons.search),
@@ -289,7 +404,10 @@ class _PicturesPageState extends State<PicturesPage>
                           ? const SizedBox.shrink()
                           : _FilterChips(
                               filter: controller.filter,
+                              tagFilter: controller.tagFilter,
+                              tags: _tags,
                               onSelected: _setFilter,
+                              onTagSelected: _setTagFilter,
                             ),
                     ),
                   ),
@@ -316,7 +434,13 @@ class _PicturesPageState extends State<PicturesPage>
                     opacity: _fadeCurve,
                     sliver: SliverMainAxisGroup(
                       slivers: [
-                        if (switching)
+                        if (tagList)
+                          _TagSearchResults(
+                            tags: _tags,
+                            query: controller.searchQuery,
+                            onSelected: _searchTag,
+                          )
+                        else if (switching)
                           const SliverFillRemaining(
                             child: Center(child: CircularProgressIndicator()),
                           )
@@ -413,13 +537,25 @@ class _PicturesPageState extends State<PicturesPage>
   }
 }
 
-/// Chip filter Gambar (DESIGN.md → Gambar): Semua, Foto, Video, Favorit.
-/// Chip tag menyusul di fase Tag.
+/// Chip filter Gambar (DESIGN.md → Gambar): Semua, Foto, Video, Favorit,
+/// lalu tag yang paling sering dipakai. Hanya baris chip yang mendengarkan
+/// [tags] (bukan grid).
 class _FilterChips extends StatelessWidget {
-  const _FilterChips({required this.filter, required this.onSelected});
+  const _FilterChips({
+    required this.filter,
+    required this.tagFilter,
+    required this.tags,
+    required this.onSelected,
+    required this.onTagSelected,
+  });
 
   final GalleryFilter filter;
+  final String? tagFilter;
+  final TagStore tags;
   final ValueChanged<GalleryFilter> onSelected;
+  final ValueChanged<String> onTagSelected;
+
+  static const _maxTagChips = 3;
 
   static const _labels = {
     GalleryFilter.all: 'Semua',
@@ -438,20 +574,88 @@ class _FilterChips extends StatelessWidget {
         AppSpacing.lg,
         AppSpacing.xs,
       ),
-      child: Row(
-        children: [
-          for (final entry in _labels.entries) ...[
-            if (entry.key != GalleryFilter.all)
-              const SizedBox(width: AppSpacing.sm),
-            ChoiceChip(
-              label: Text(entry.value),
-              selected: filter == entry.key,
-              showCheckmark: false,
-              onSelected: (_) => onSelected(entry.key),
-            ),
-          ],
-        ],
+      child: ListenableBuilder(
+        listenable: tags,
+        builder: (context, _) {
+          final activeTag = filter == GalleryFilter.tag ? tagFilter : null;
+          final tagChips = tags.byUsage.take(_maxTagChips).toList();
+          // Tag aktif tetap tampil walau keluar dari 3 teratas / sudah
+          // tidak dipakai.
+          if (activeTag != null && !tagChips.contains(activeTag)) {
+            tagChips.add(activeTag);
+          }
+          return Row(
+            children: [
+              for (final entry in _labels.entries) ...[
+                if (entry.key != GalleryFilter.all)
+                  const SizedBox(width: AppSpacing.sm),
+                ChoiceChip(
+                  label: Text(entry.value),
+                  selected: filter == entry.key,
+                  showCheckmark: false,
+                  onSelected: (_) => onSelected(entry.key),
+                ),
+              ],
+              for (final tag in tagChips) ...[
+                const SizedBox(width: AppSpacing.sm),
+                ChoiceChip(
+                  label: Text('#$tag'),
+                  selected: activeTag == tag,
+                  showCheckmark: false,
+                  onSelected: (_) => onTagSelected(tag),
+                ),
+              ],
+            ],
+          );
+        },
       ),
+    );
+  }
+}
+
+/// Hasil saat mengetik `#`: daftar tag (cocok awalan, paling sering dulu)
+/// beserta jumlah item. Ketuk = cari `#tag`.
+class _TagSearchResults extends StatelessWidget {
+  const _TagSearchResults({
+    required this.tags,
+    required this.query,
+    required this.onSelected,
+  });
+
+  final TagStore tags;
+  final String query;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = tags.suggest(query, limit: 1000);
+    if (matches.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: EmptyGalleryView(
+          message: tags.byUsage.isEmpty
+              ? 'Belum ada tag'
+              : 'Tidak ada tag yang cocok',
+        ),
+      );
+    }
+    final theme = Theme.of(context);
+    return SliverList.builder(
+      itemCount: matches.length,
+      itemBuilder: (context, index) {
+        final tag = matches[index];
+        return ListTile(
+          leading: const Icon(Symbols.sell_rounded),
+          title: Text('#$tag'),
+          trailing: Text(
+            '${tags.countOf(tag)}',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          onTap: () => onSelected(tag),
+        );
+      },
     );
   }
 }

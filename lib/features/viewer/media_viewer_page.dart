@@ -13,6 +13,7 @@ import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
+import '../tags/tag_sheet.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/favorite_button.dart';
 
@@ -359,6 +360,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           favorites: widget.favorites,
                           assetId: _current.id,
                         ),
+                        TagButton(
+                          key: ValueKey('tag_${_current.id}'),
+                          assetId: _current.id,
+                        ),
                       ],
                     ),
                   ],
@@ -379,7 +384,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   }
 }
 
-/// Bar bawah mode preview: ikon aksi berjejer (Favorit; Tag, Info, Edit,
+/// Bar bawah mode preview: ikon aksi berjejer (Favorit, Tag; Info, Edit,
 /// Bagikan, Hapus menyusul sesuai fasenya).
 class _PreviewBottomBar extends StatelessWidget {
   const _PreviewBottomBar({required this.children});

@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
+import '../tags/tag_sheet.dart';
 import 'selection_controller.dart';
 
 // -----------------------------------------------------------------------------
@@ -114,7 +115,7 @@ class SelectionBackGuard extends StatelessWidget {
 /// Toolbar aksi mode pilih; bentuk sama dengan nav bar mengambang
 /// (DESIGN.md → Navigasi) dan menggantikannya selama mode pilih.
 ///
-/// 2b: hanya Favorit massal. Tag, Bagikan, Hapus menyusul di fasenya.
+/// Favorit dan Tag massal. Bagikan, Hapus menyusul di fasenya.
 class SelectionToolbar extends StatelessWidget {
   const SelectionToolbar({
     super.key,
@@ -160,6 +161,30 @@ class SelectionToolbar extends StatelessWidget {
       );
   }
 
+  Future<void> _openTags(BuildContext context) async {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final tags = TagScope.of(context);
+    final previous = await showTagSheet(context, assetIds: ids);
+    // Tanpa perubahan: tetap di mode pilih (mis. sheet dibuka tak sengaja).
+    if (previous.isEmpty) return;
+    selection.exit();
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Tag ${previous.length} item diperbarui'),
+          duration: const Duration(seconds: 5),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Urungkan',
+            onPressed: () => tags.restore(previous),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -199,6 +224,12 @@ class SelectionToolbar extends StatelessWidget {
                       onPressed: enabled
                           ? () => _applyFavorite(context, allFavorite)
                           : null,
+                    ),
+                    _ToolbarAction(
+                      icon: Symbols.sell_rounded,
+                      label: 'Tag',
+                      tooltip: 'Tag item terpilih',
+                      onPressed: enabled ? () => _openTags(context) : null,
                     ),
                   ],
                 );

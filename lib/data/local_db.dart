@@ -7,7 +7,7 @@ import 'package:sqflite/sqflite.dart';
 /// tambah entri baru + naikkan [version], jangan mengubah migrasi lama.
 class LocalDb {
   static const fileName = 'galliera.db';
-  static const version = 1;
+  static const version = 2;
 
   /// Migrasi ke versi N (kunci = versi tujuan).
   static final Map<int, Future<void> Function(Database db)> _migrations = {
@@ -17,6 +17,28 @@ class LocalDb {
         added_at INTEGER NOT NULL
       )
     '''),
+    // IF NOT EXISTS: migrasi yang terputus (mis. hot restart / crash saat
+    // DB dibuka) bisa meninggalkan tabel tanpa versi naik; tanpa ini DB
+    // gagal dibuka dan favorit tampak hilang.
+    2: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS tags(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL UNIQUE,
+          created_at INTEGER NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS asset_tags(
+          asset_id TEXT NOT NULL,
+          tag_id INTEGER NOT NULL,
+          PRIMARY KEY(asset_id, tag_id)
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag_id)',
+      );
+    },
   };
 
   Future<Database>? _opening;
