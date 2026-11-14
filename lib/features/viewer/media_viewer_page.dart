@@ -86,6 +86,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     final orientation = MediaQuery.orientationOf(context);
     if (orientation != _paddingOrientation) {
       _paddingOrientation = orientation;
+      // Status bar pemutar bergantung orientasi (lihat _syncSystemUi).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncSystemUi();
+      });
       // Orientasi berubah: mulai dari nilai sekarang (bisa 0 bila imersif)
       // dan bertambah begitu bar muncul.
       _stablePadding = current;
@@ -154,11 +158,14 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   AssetEntity get _current => _assets[_index];
   bool get _isVideo => _current.type == AssetType.video;
 
-  /// Imersif = pemutar dengan kontrol tersembunyi, atau preview dengan bar
-  /// tersembunyi.
+  bool get _landscape => _paddingOrientation == Orientation.landscape;
+
+  /// Imersif = pemutar dengan kontrol tersembunyi (di landscape selalu,
+  /// seperti pemutar video umumnya: status bar memakan ruang vertikal yang
+  /// sempit), atau preview dengan bar tersembunyi.
   void _syncSystemUi() {
     final immersive = _playerMode
-        ? !_controlsVisible.value
+        ? !_controlsVisible.value || _landscape
         : !_barsVisible.value;
     if (immersive == _immersive) return;
     _immersive = immersive;
@@ -296,7 +303,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     required Color background,
     required Color foreground,
   }) {
-    final safePadding = _resolveStablePadding(context);
+    final stable = _resolveStablePadding(context);
+    // Pemutar landscape tanpa status bar → bilah atas menempel di tepi atas.
+    final safePadding = _landscape ? stable.copyWith(top: 0) : stable;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Scaffold(

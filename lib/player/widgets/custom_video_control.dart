@@ -621,16 +621,19 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 ignoring: !_visible,
                 child: Container(
                   color: Colors.black.withValues(alpha: 0.4),
-                  child: Padding(
-                    padding: safe,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _buildTopBar(context),
-                        _buildCenterControls(),
-                        _buildSeekBar(),
-                      ],
-                    ),
+                  child: Stack(
+                    children: [
+                      // Tengah layar penuh (= tengah video), bukan tengah
+                      // ruang di antara bilah atas dan seek bar.
+                      Center(child: _buildCenterControls()),
+                      Padding(
+                        padding: safe,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [_buildTopBar(context), _buildSeekBar()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
