@@ -49,8 +49,9 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
 
 - Tidak ada popup/snackbar sukses. Konfirmasi simpan = thumbnail berborder putih di kiri bawah (pola screenshot yang sudah ada).
 - Snackbar hanya untuk error atau aksi yang bisa diurungkan ("Urungkan").
-- Kontrol video tersembunyi saat video baru dibuka; muncul saat di-tap.
-- Ganti video dengan swipe (tidak ada tombol prev/next).
+- Viewer = mode preview untuk foto dan video: video tampil sebagai gambar diam + tombol ▶ di tengah; bar atas (kembali, judul) dan bar bawah (ikon aksi: Favorit, Tag, Info, lalu Edit/Bagikan/Hapus sesuai fasenya). Tap gambar = sembunyikan/tampilkan bar.
+- Setelah ▶ diketuk: pemutar layar penuh, kontrol tersembunyi; muncul saat di-tap. Kembali dari pemutar = kembali ke preview item yang sama (frame posisi terakhir), bukan keluar viewer.
+- Ganti item dengan swipe (tidak ada tombol prev/next). Cakupan swipe = daftar asal (Gambar + filter aktif, atau satu album), tidak meluber ke konten lain.
 - Aksi destruktif: konfirmasi + bisa diurungkan.
 - Target sentuh minimal 48dp; ikon tombol wajib punya `tooltip`/semantics.
 

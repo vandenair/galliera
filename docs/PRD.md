@@ -72,9 +72,18 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - **2a — selesai** (lolos uji HP): `sqflite`, satu file `galliera.db` dengan migrasi per versi (v1 = tabel `favorites(asset_id, added_at)`; tabel lain ditambah lewat migrasi saat fiturnya dikerjakan). Tombol hati di AppBar foto dan bilah atas kontrol video (haptic, tanpa snackbar); ikon hati putih kiri bawah thumbnail; album "Favorit" otomatis di posisi kedua setelah "Semua", urut terakhir ditambahkan; favorit yang file-nya sudah dihapus dibersihkan saat album Favorit dibuka.
   - 2b: favorit massal dari mode pilih banyak — selesai.
   - **2c — selesai** (lolos uji HP): chip Semua · Foto · Video · Favorit di Gambar. Semua/Foto/Video punya feed paging sendiri (MediaStore per jenis), dimuat di background setelah galeri tampil → ganti chip instan + fade 180 ms, posisi paging diingat per filter. Favorit = semua favorit (bukan hanya yang termuat), urut tanggal dibuat, dimuat di background setelah izin galeri pasti ada. Cerita selalu memakai feed Semua. Chip disembunyikan selama mode pilih; chip tag menyusul di fase Tag.
-- **Tag #**: banyak tag per item; saran saat mengetik; tag massal dari mode pilih; chip tag sering dipakai.
+- **Viewer preview + bar bawah (2d, dikerjakan sebelum Tag)** — mengikuti pola galeri umum:
+  - Foto dan video dibuka dalam mode preview. Video = gambar diam + tombol ▶ besar di tengah; pemutar mpv baru dibuat saat ▶ diketuk (lebih ringan daripada membuka pemutar untuk tiap video yang di-swipe).
+  - Bar atas: kembali + judul. Bar bawah: ikon aksi berjejer — ♡ Favorit (pindah dari AppBar foto), 🏷 Tag (2e), ⓘ Info (2f), lalu Edit/Bagikan/Hapus saat fasenya selesai. Tap gambar = sembunyikan/tampilkan bar (imersif).
+  - ▶ → pemutar yang sekarang (layar penuh, kontrol tersembunyi dulu, gestur, ambient, screenshot, GIF). Kembali dari pemutar → preview item yang sama dengan frame posisi terakhir.
+  - Cakupan swipe = daftar asal: dari Gambar = semua item filter aktif (viewer ikut memuat halaman berikutnya saat mendekati ujung), dari album = hanya isi album itu.
+  - Dicatat (keputusan ditunda): perilaku swipe saat video berputar yang sekarang disukai pemilik — saat swipe ditahan pelan, halaman yang dominan (lebih dari setengah) yang berputar, yang lain diam. Di 2d: swipe dari pemutar membawa ke item tujuan dalam mode preview; perilaku "dominan berputar" ditinjau ulang setelah preview jadi.
+- **Tag #** (2e): banyak tag per item; saran saat mengetik; tag massal dari mode pilih; chip tag sering dipakai.
+  - Aturan nama: huruf kecil, spasi → `_`, hanya huruf/angka/`_`, **maks 25 karakter** (mis. "Liburan Bali" → `#liburan_bali`).
+  - DB migrasi v2: `tags(id, name UNIQUE, created_at)` + `asset_tags(asset_id, tag_id, PK(asset_id, tag_id))`, indeks `tag_id`. `TagStore` dengan pola sama seperti favorit.
+  - Sheet Tag dari ikon 🏷 di bar bawah viewer (foto dan video) dan tombol Tag di toolbar mode pilih (massal + "Urungkan").
 - **Cari**: search bar menerima nama file dan `#tag`; mengetik `#` menampilkan daftar tag + jumlah.
-- **Panel info**: nama, tanggal, ukuran, resolusi, durasi, folder. Ganti nama (ekstensi tetap) dan tanggal (date + time picker). Android 11+ memunculkan dialog izin sistem — tangani alurnya.
+- **Panel info** (2f, ikon ⓘ di bar bawah viewer): nama, tanggal, ukuran, resolusi, durasi, folder. Ganti nama (ekstensi tetap) dan tanggal (date + time picker). Android 11+ memunculkan dialog izin sistem — tangani alurnya.
 
 ## Fase 3 — Album
 
