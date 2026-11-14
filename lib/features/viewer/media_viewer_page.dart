@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
+import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../../player/widgets/video_gesture_layer.dart';
@@ -42,6 +43,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Ukuran tampilan video (Pas / Isi layar / Regangkan), berlaku selama
   /// viewer terbuka.
   final ValueNotifier<BoxFit> _videoFit = ValueNotifier(BoxFit.contain);
+
+  /// Mode ambient (hanya berlaku di ukuran "Pas"); diingat antar sesi.
+  final ValueNotifier<bool> _ambient = ValueNotifier(false);
 
   bool? _immersive;
 
@@ -90,6 +94,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.addListener(_syncSystemUi);
     _syncSystemUi();
     _adjust.init();
+    AmbientPrefs.load().then((value) {
+      if (mounted) _ambient.value = value;
+    });
     _maybeShowCoach();
   }
 
@@ -110,6 +117,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.removeListener(_syncSystemUi);
     _controlsVisible.dispose();
     _videoFit.dispose();
+    _ambient.dispose();
     _adjust.dispose();
     _pages.dispose();
     // Kembalikan system bar & orientasi seperti semula.
@@ -201,6 +209,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                   active: index == _index,
                   controlsVisible: _controlsVisible,
                   fit: _videoFit,
+                  ambient: _ambient,
                   safePadding: safePadding,
                   adjust: _adjust,
                   favorites: widget.favorites,
@@ -299,6 +308,7 @@ class _VideoView extends StatefulWidget {
     required this.active,
     required this.controlsVisible,
     required this.fit,
+    required this.ambient,
     required this.safePadding,
     required this.adjust,
     required this.favorites,
@@ -308,6 +318,7 @@ class _VideoView extends StatefulWidget {
   final bool active;
   final ValueNotifier<bool> controlsVisible;
   final ValueNotifier<BoxFit> fit;
+  final ValueNotifier<bool> ambient;
   final EdgeInsets safePadding;
   final VideoAdjustController adjust;
   final FavoritesStore favorites;
@@ -383,6 +394,15 @@ class _VideoViewState extends State<_VideoView> {
     return Stack(
       fit: StackFit.expand,
       children: [
+        // Cahaya ambient di belakang video (terlihat di area bar hitam).
+        AmbientBackdrop(
+          player: _player,
+          frameKey: _frameKey,
+          videoRect: _controller.rect,
+          fit: widget.fit,
+          ambient: widget.ambient,
+          active: widget.active,
+        ),
         RepaintBoundary(
           key: _frameKey,
           child: ValueListenableBuilder<BoxFit>(
@@ -391,6 +411,9 @@ class _VideoViewState extends State<_VideoView> {
               controller: _controller,
               controls: NoVideoControls,
               fit: fit,
+              // Bar letterbox transparan: latar viewer tetap hitam, dan
+              // ambient terlihat di baliknya bila aktif.
+              fill: Colors.transparent,
             ),
           ),
         ),
@@ -400,6 +423,7 @@ class _VideoViewState extends State<_VideoView> {
           title: widget.asset.title ?? 'Video',
           visible: widget.controlsVisible,
           fit: widget.fit,
+          ambient: widget.ambient,
           safePadding: widget.safePadding,
           adjust: widget.adjust,
           frameKey: _frameKey,

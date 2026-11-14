@@ -14,6 +14,7 @@ import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
 import '../../features/gif/gif_editor_page.dart';
 import '../../widgets/favorite_button.dart';
+import 'ambient_backdrop.dart';
 import 'video_gesture_layer.dart';
 
 /// Kontrol video layar penuh.
@@ -26,6 +27,9 @@ class CustomVideoControls extends StatefulWidget {
   final String title;
   final ValueNotifier<bool> visible;
   final ValueNotifier<BoxFit> fit;
+
+  /// Mode ambient; bagian dari siklus ukuran tampilan (Pas + Ambient).
+  final ValueNotifier<bool> ambient;
 
   /// Jarak aman yang stabil dari viewer (tidak menyusut saat imersif),
   /// dipakai sebagai ganti SafeArea agar kontrol tidak melompat.
@@ -53,6 +57,7 @@ class CustomVideoControls extends StatefulWidget {
     required this.title,
     required this.visible,
     required this.fit,
+    required this.ambient,
     required this.safePadding,
     required this.adjust,
     required this.frameKey,
@@ -66,21 +71,31 @@ class CustomVideoControls extends StatefulWidget {
 }
 
 /// Mode ukuran tampilan: urutan siklus tombol, ikon, dan nama.
+/// "Pas + Ambient" = ukuran Pas dengan cahaya ambient di bar hitam.
 class _FitMode {
-  const _FitMode(this.fit, this.icon, this.label);
+  const _FitMode(this.fit, this.icon, this.label, {this.ambient = false});
 
   final BoxFit fit;
   final IconData icon;
   final String label;
+  final bool ambient;
 
   static const all = [
     _FitMode(BoxFit.contain, Symbols.fit_screen_rounded, 'Pas'),
+    _FitMode(
+      BoxFit.contain,
+      Symbols.blur_on_rounded,
+      'Pas + Ambient',
+      ambient: true,
+    ),
     _FitMode(BoxFit.cover, Symbols.zoom_out_map_rounded, 'Isi layar'),
     _FitMode(BoxFit.fill, Symbols.settings_overscan_rounded, 'Regangkan'),
   ];
 
-  static _FitMode of(BoxFit fit) =>
-      all.firstWhere((m) => m.fit == fit, orElse: () => all.first);
+  static _FitMode of(BoxFit fit, bool ambient) => all.firstWhere(
+    (m) => m.fit == fit && (fit != BoxFit.contain || m.ambient == ambient),
+    orElse: () => all.first,
+  );
 
   _FitMode get next => all[(all.indexOf(this) + 1) % all.length];
 }
@@ -96,6 +111,14 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   // Label singkat di tengah saat ukuran tampilan diganti.
   _FitMode? _fitToast;
   Timer? _fitToastTimer;
+
+  // Penanda lompat double-tap: -1 = mundur (kiri), 1 = maju (kanan).
+  // Arah disimpan terpisah dari status tampil: selama memudar keluar,
+  // penanda harus tetap di sisi & arah yang sama.
+  int _seekFlashDirection = 1;
+  bool _seekFlashVisible = false;
+  int _seekFlashId = 0;
+  Timer? _seekFlashTimer;
 
   // Thumbnail konfirmasi simpan (screenshot / GIF), kiri bawah
   Uint8List? _savedPreview;
@@ -149,6 +172,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _warmUpTimer?.cancel();
     _hideTimer?.cancel();
     _fitToastTimer?.cancel();
+    _seekFlashTimer?.cancel();
     _savedPreviewTimer?.cancel();
     _previewAnimController?.dispose();
     super.dispose();
@@ -191,8 +215,16 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   // Aksi
   // ---------------------------------------------------------------------------
 
+  /// Maju/mundur relatif, dibatasi 0..durasi. Wajib di-clamp: mpv
+  /// mengartikan waktu negatif sebagai "dihitung dari akhir video", jadi
+  /// mundur 10 detik di detik awal malah lompat ke akhir.
   void _seekRelative(Duration offset) {
-    final newPosition = widget.player.state.position + offset;
+    final state = widget.player.state;
+    var newPosition = state.position + offset;
+    if (newPosition < Duration.zero) newPosition = Duration.zero;
+    if (state.duration > Duration.zero && newPosition > state.duration) {
+      newPosition = state.duration;
+    }
     widget.player.seek(newPosition);
   }
 
@@ -291,9 +323,31 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     if (mounted) setState(() => _scrubbing = false);
   }
 
+  /// Double-tap kiri/kanan = ±10 detik. Kontrol yang sedang tampil langsung
+  /// disembunyikan agar penanda lompat dan videonya terlihat jelas.
+  void _doubleTapSeek(int direction) {
+    _seekRelative(Duration(seconds: 10 * direction));
+    HapticFeedback.lightImpact();
+    _seekFlashTimer?.cancel();
+    setState(() {
+      _seekFlashDirection = direction;
+      _seekFlashVisible = true;
+      _seekFlashId++;
+    });
+    _seekFlashTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _seekFlashVisible = false);
+    });
+    _setVisible(false);
+  }
+
   void _cycleFit() {
-    final next = _FitMode.of(widget.fit.value).next;
+    final next = _FitMode.of(widget.fit.value, widget.ambient.value).next;
     widget.fit.value = next.fit;
+    // Pilihan ambient hanya berubah di dua mode "Pas"; diingat antar sesi.
+    if (next.fit == BoxFit.contain && widget.ambient.value != next.ambient) {
+      widget.ambient.value = next.ambient;
+      AmbientPrefs.save(next.ambient);
+    }
     _fitToastTimer?.cancel();
     setState(() => _fitToast = next);
     _fitToastTimer = Timer(const Duration(milliseconds: 1200), () {
@@ -552,14 +606,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     return VideoGestureLayer(
       adjust: widget.adjust,
       onTap: _toggleControls,
-      onDoubleTapLeft: () {
-        _seekRelative(const Duration(seconds: -10));
-        _setVisible(true);
-      },
-      onDoubleTapRight: () {
-        _seekRelative(const Duration(seconds: 10));
-        _setVisible(true);
-      },
+      // Double-tap tidak memunculkan kontrol (yang tampil malah disembunyikan);
+      // umpan baliknya penanda "10 detik" di sisi yang diketuk.
+      onDoubleTapLeft: () => _doubleTapSeek(-1),
+      onDoubleTapRight: () => _doubleTapSeek(1),
       onScrubStart: _onScrubStart,
       onScrubUpdate: _onScrubUpdate,
       onScrubEnd: _onScrubEnd,
@@ -600,6 +650,21 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                   ),
                 ),
               ),
+
+            // Penanda lompat double-tap (kiri/kanan)
+            Align(
+              alignment: Alignment(_seekFlashDirection < 0 ? -0.65 : 0.65, 0),
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _seekFlashVisible ? 1 : 0,
+                  duration: const Duration(milliseconds: 150),
+                  child: _SeekFlash(
+                    key: ValueKey(_seekFlashId),
+                    forward: _seekFlashDirection > 0,
+                  ),
+                ),
+              ),
+            ),
 
             // Label ukuran tampilan (sebentar, di tengah)
             Center(
@@ -694,10 +759,13 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               assetId: widget.assetId,
               onPressed: _scheduleAutoHide,
             ),
-            ValueListenableBuilder<BoxFit>(
-              valueListenable: widget.fit,
-              builder: (context, fit, _) {
-                final mode = _FitMode.of(fit);
+            ListenableBuilder(
+              listenable: Listenable.merge([widget.fit, widget.ambient]),
+              builder: (context, _) {
+                final mode = _FitMode.of(
+                  widget.fit.value,
+                  widget.ambient.value,
+                );
                 return IconButton(
                   icon: Icon(mode.icon),
                   tooltip: 'Ukuran tampilan: ${mode.label}',
@@ -897,6 +965,50 @@ class _ScrubOverlay extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Penanda double-tap: "‹‹ 10 detik" / "10 detik ››", sedikit membesar
+/// saat muncul.
+class _SeekFlash extends StatelessWidget {
+  const _SeekFlash({super.key, required this.forward});
+
+  final bool forward;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = Icon(
+      forward ? Symbols.fast_forward_rounded : Symbols.fast_rewind_rounded,
+      fill: 1,
+      color: Colors.white,
+      size: 28,
+    );
+    final label = Text(
+      '10 detik',
+      style: Theme.of(
+        context,
+      ).textTheme.labelLarge?.copyWith(color: Colors.white),
+    );
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.85, end: 1),
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: forward
+              ? [label, const SizedBox(width: 6), icon]
+              : [icon, const SizedBox(width: 6), label],
         ),
       ),
     );

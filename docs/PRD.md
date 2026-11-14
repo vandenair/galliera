@@ -48,6 +48,19 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - Tahan lalu geser horizontal = scrub halus per frame/milidetik (bukan per detik). Harus tidak bentrok dengan swipe antar video: aktif hanya setelah long-press. — selesai: 6 dp per frame (fps dari track, cadangan 30), overlay mm:ss.mmm + selisih frame, jeda selama scrub lalu kembali ke keadaan sebelumnya; sensitivitas disesuaikan setelah uji.
 - Haptic ringan per langkah frame dan saat menyentuh batas. — selesai.
 - Coach mark sekali saat pertama membuka video (bisa dilewati, disimpan di preferensi lokal). — selesai (`shared_preferences`, kunci `coach_video_gestures_v1`).
+- Double-tap kiri/kanan = ±10 detik (dibatasi 0..durasi; mpv mengartikan waktu negatif sebagai "dari akhir"). Penanda "‹‹ 10 detik" / "10 detik ››" di sisi yang diketuk; double-tap tidak memunculkan kontrol, dan kontrol yang sedang tampil disembunyikan. — selesai (lolos uji HP)
+
+**Mode ambient** — selesai (lolos uji HP)
+- Bagian dari siklus tombol ukuran tampilan: Pas → **Pas + Ambient** → Isi layar → Regangkan. Pilihan ambient diingat (`shared_preferences`, kunci `video_ambient_v1`).
+- Warna video "meluber" ke bar hitam, seperti ambient bioskop/YouTube. Hanya aktif di ukuran Pas dan bila memang ada bar (rasio video ≠ layar); paling terasa untuk video landscape di layar portrait (dan sebaliknya, bar kiri/kanan).
+- Implementasi ringan: tiap ±0,5 detik frame kecil dari lapisan video diringkas ke grid warna 6×4 (saturasi diperkuat 1,5×), warna bergerak halus menuju sampel baru (±0,7 detik), digambar sebagai gradasi per-titik (`drawVertices`) tanpa blur per frame; opacity 55%. Pengambilan berhenti saat dijeda / halaman tidak aktif.
+
+**Mode kunci video (backlog, belum dikerjakan)** — "mode tangkap": menonton bersih tanpa sentuhan tak sengaja, tapi alat tangkap tetap siap.
+- Masuk: tombol kunci di baris bawah kontrol (bilah atas sudah penuh); kontrol langsung disembunyikan.
+- Tetap aktif saat terkunci: tombol **Screenshot**, **GIF**, dan **Play/Pause** kecil semi-transparan yang selalu tampil di tepi layar (target sentuh tetap 48dp; hanya di mode kunci agar menonton biasa tetap bersih), dan **scrub** tahan-lalu-geser.
+- Dikunci: tap tampil kontrol, double-tap ±10 detik, swipe ganti video, geser kecerahan/volume, ukuran tampilan, putar layar (orientasi dikunci seperti saat itu), tombol kembali Android (agar geser-kembali tidak menutup viewer).
+- Buka kunci dua langkah: tap layar → tombol buka kunci muncul ±3 detik → ketuk tombol itu.
+- Diputuskan pemilik: setelah scrub di mode kunci video **tetap dijeda** di frame itu (agar screenshot/GIF tepat); tombol **Play/Pause** kecil ikut tampil di samping Screenshot/GIF (satu-satunya cara memutar lagi tanpa buka kunci).
 
 ## Fase 2 — Data lokal dan organisasi
 
