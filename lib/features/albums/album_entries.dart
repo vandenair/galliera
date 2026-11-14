@@ -147,14 +147,28 @@ class AlbumEntries {
     ];
   }
 
-  /// Album yang tampil di grup [groupId], urutan sama dengan [all].
+  /// Album yang tampil di grup [groupId], urutan manual (yang belum pernah
+  /// diurutkan di depan, urutan sama dengan [all]).
   List<AlbumEntry> membersOf(int groupId, List<AlbumEntry> all) {
     final store = groups;
     if (store == null) return const [];
-    return [
+    return sorted([
       for (final e in all)
         if (e.groupKey != null && store.groupOf(e.groupKey!) == groupId) e,
-    ];
+    ]);
+  }
+
+  /// Urutkan menurut urutan manual (3d).
+  List<AlbumEntry> sorted(List<AlbumEntry> entries) =>
+      groups?.sortByPosition(entries, (e) => e.orderKey) ?? entries;
+
+  /// Simpan hasil drag di [entries] (daftar yang sedang tampil).
+  void reorder(List<AlbumEntry> entries, int from, int to) {
+    final store = groups;
+    if (store == null) return;
+    final keys = [for (final e in entries) e.orderKey];
+    keys.insert(to, keys.removeAt(from));
+    store.reorder(keys.nonNulls.toList());
   }
 
   /// Album yang tidak masuk grup mana pun.
@@ -177,6 +191,7 @@ class AlbumEntries {
       count: members.length,
     ),
     isGroup: true,
+    orderKey: AlbumGroupStore.groupKey(group.id),
     open: (_) => AlbumGroupPage(
       groupId: group.id,
       controller: controller,

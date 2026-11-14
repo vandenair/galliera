@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:reorderable_grid/reorderable_grid.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/gallery_controller.dart';
@@ -17,7 +19,8 @@ class AlbumEntry {
     this.icon,
     this.groupKey,
     this.isGroup = false,
-  });
+    String? orderKey,
+  }) : _orderKey = orderKey;
 
   final Key key;
   final String name;
@@ -36,6 +39,12 @@ class AlbumEntry {
 
   /// Kartu grup: cover bertumpuk, teks jumlah "N album".
   final bool isGroup;
+
+  final String? _orderKey;
+
+  /// Kunci urutan manual (3d): `group:<id>` untuk grup, selain itu
+  /// [groupKey]. null = tidak bisa diurutkan.
+  String? get orderKey => _orderKey ?? groupKey;
 }
 
 /// Grid album 3 kolom (sliver): cover radius 12, nama + jumlah di bawah.
@@ -45,6 +54,7 @@ class AlbumGrid extends StatelessWidget {
     required this.entries,
     required this.onOpen,
     this.isSelected,
+    this.onReorder,
   });
 
   static const columns = 3;
@@ -54,6 +64,10 @@ class AlbumGrid extends StatelessWidget {
 
   /// Bila diberikan, kartu menampilkan tanda centang (pemilih album).
   final bool Function(AlbumEntry entry)? isSelected;
+
+  /// Bila diberikan, tekan lama mengangkat kartu untuk dipindah (drag);
+  /// dipanggil dengan index asal dan index akhir.
+  final void Function(int from, int to)? onReorder;
 
   @override
   Widget build(BuildContext context) {
@@ -68,25 +82,79 @@ class AlbumGrid extends StatelessWidget {
         final textHeight =
             AppSpacing.sm + scaler.scale(20) + scaler.scale(16) + 2;
 
-        return SliverGrid(
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: AppSpacing.lg,
-            crossAxisSpacing: gap,
-            mainAxisExtent: cell + textHeight,
+        final gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisSpacing: AppSpacing.lg,
+          crossAxisSpacing: gap,
+          mainAxisExtent: cell + textHeight,
+        );
+
+        Widget card(BuildContext context, int index, {Key? key}) {
+          final entry = entries[index];
+          return AlbumCard(
+            key: key,
+            name: entry.name,
+            summary: entry.summary,
+            icon: entry.icon,
+            isGroup: entry.isGroup,
+            selected: isSelected?.call(entry),
+            onOpen: () => onOpen(context, entry),
+          );
+        }
+
+        final reorder = onReorder;
+        if (reorder == null) {
+          return SliverGrid(
+            gridDelegate: gridDelegate,
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => card(context, index, key: entries[index].key),
+              childCount: entries.length,
+            ),
+          );
+        }
+        // Tekan lama = angkat kartu (tap tetap membuka album). Grid
+        // menggeser kartu lain + auto-scroll di tepi layar.
+        return SliverReorderableGrid(
+          gridDelegate: gridDelegate,
+          itemCount: entries.length,
+          onReorderStart: (_) => HapticFeedback.mediumImpact(),
+          onReorder: reorder,
+          proxyDecorator: _liftedCard,
+          itemBuilder: (context, index) =>
+              ReorderableGridDelayedDragStartListener(
+                key: entries[index].key,
+                index: index,
+                child: card(context, index),
+              ),
+        );
+      },
+    );
+  }
+
+  /// Kartu yang sedang di-drag: sedikit membesar dan berbayang.
+  static Widget _liftedCard(
+    Widget child,
+    int index,
+    Animation<double> animation,
+  ) {
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        final t = Curves.easeOut.transform(animation.value);
+        return Transform.scale(
+          scale: 1 + 0.06 * t,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              boxShadow: [
+                for (final s in AppShadows.elevation3)
+                  s.copyWith(color: s.color.withValues(alpha: s.color.a * t)),
+              ],
+            ),
+            child: Material(type: MaterialType.transparency, child: child),
           ),
-          delegate: SliverChildBuilderDelegate((context, index) {
-            final entry = entries[index];
-            return AlbumCard(
-              key: entry.key,
-              name: entry.name,
-              summary: entry.summary,
-              icon: entry.icon,
-              isGroup: entry.isGroup,
-              selected: isSelected?.call(entry),
-              onOpen: () => onOpen(context, entry),
-            );
-          }, childCount: entries.length),
         );
       },
     );

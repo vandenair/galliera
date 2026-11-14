@@ -62,13 +62,13 @@ class _GroupMemberPickerPageState extends State<GroupMemberPickerPage> {
   Set<String>? _selected;
 
   /// Album yang boleh dipilih: tidak di grup mana pun, atau di grup ini.
-  List<AlbumEntry> _candidates() => [
+  List<AlbumEntry> _candidates() => _make.sorted([
     for (final e in _make.myAlbums())
       if (e.groupKey != null &&
           (_groups.groupOf(e.groupKey!) == null ||
               _groups.groupOf(e.groupKey!) == widget.groupId))
         e,
-  ];
+  ]);
 
   void _toggle(AlbumEntry entry) {
     final key = entry.groupKey!;

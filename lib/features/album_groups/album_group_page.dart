@@ -142,7 +142,12 @@ class AlbumGroupPage extends StatelessWidget {
                         AppSpacing.lg,
                         AppSpacing.xl,
                       ),
-                      sliver: AlbumGrid(entries: members, onOpen: make.open),
+                      sliver: AlbumGrid(
+                        entries: members,
+                        onOpen: make.open,
+                        onReorder: (from, to) =>
+                            make.reorder(members, from, to),
+                      ),
                     ),
                   ],
                 ),

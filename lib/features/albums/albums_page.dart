@@ -141,16 +141,17 @@ class AlbumsPage extends StatelessWidget {
 
         final theme = Theme.of(context);
         final important = _important(make);
-        // Grup (terbaru dulu), lalu album virtual (terbaru dibuat dulu),
-        // lalu folder perangkat, sampai urutan drag (3d) ada. Album yang
-        // masuk grup hanya tampil di dalam grupnya.
+        // Urutan manual (drag). Item yang belum pernah diurutkan di depan
+        // dengan urutan bawaan: grup (terbaru dulu), album virtual (terbaru
+        // dibuat dulu), folder perangkat. Album yang masuk grup hanya tampil
+        // di dalam grupnya.
         final all = make.myAlbums();
         final groupCards = [
           for (final g in groups.groups)
             make.group(g, make.membersOf(g.id, all)),
         ];
         final loose = make.ungrouped(all);
-        final mine = [...groupCards, ...loose];
+        final mine = make.sorted([...groupCards, ...loose]);
 
         return CustomScrollView(
           // Bangun kartu ±1 layar di luar viewport agar cover sudah termuat
@@ -204,7 +205,13 @@ class AlbumsPage extends StatelessWidget {
                   ),
                 ),
               ),
-              _padded(AlbumGrid(entries: mine, onOpen: make.open)),
+              _padded(
+                AlbumGrid(
+                  entries: mine,
+                  onOpen: make.open,
+                  onReorder: (from, to) => make.reorder(mine, from, to),
+                ),
+              ),
             ],
             const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xl)),
           ],

@@ -15,7 +15,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC/GIF ditunda (ISU-001) |
-| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album) selesai, lolos uji HP; 3d belum |
+| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
 
@@ -136,6 +136,13 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - Kartu grup: cover album pertama + dua lapisan kartu di belakang, ikon `folder` di scrim, teks "N album". Grup kosong tetap tampil. Halaman grup: grid album, ⋮ Atur album / Ganti nama / Hapus grup (konfirmasi → album kembali ke "Album saya", tidak ada file/album yang dihapus → snackbar "Urungkan").
   - "Album saya": grup (terbaru dulu) → album virtual → folder sampai drag (3d); label "X grup · Y album". Tidak bersarang; album penting tidak bisa digrup (folder yang menjadi album penting tampil di sana, keanggotaannya tetap tersimpan). Folder yang hilang tetap tercatat, tidak ditampilkan/dihitung. Album virtual yang dihapus keluar dari grupnya; "Urungkan" mengembalikannya. "Lihat semua" tidak berubah.
   - Catatan: bucket id berubah bila folder diganti nama/dipindah → folder keluar dari grup.
+
+- **3d — selesai** (lolos uji HP): urutan album manual (drag).
+  - DB migrasi v5 (`IF NOT EXISTS`): `album_order(item_key PK, position)`; item_key = member key album atau `group:<id>`. Satu tabel untuk semua daftar ("Album saya" dan isi tiap grup), karena satu album hanya ada di satu daftar. Setelah drag, posisi item yang tampil di daftar itu ditulis ulang 0…n-1. Logika di `AlbumGroupStore` (`sortByPosition`, `reorder`).
+  - Paket `reorderable_grid` (`SliverReorderableGrid`): tekan lama = angkat kartu (getar, membesar + bayangan elevation-3), kartu lain bergeser, auto-scroll di tepi; ketuk tetap membuka. Berlaku di "Album saya" (grup dan album bebas bercampur) dan di dalam grup; Album penting & "Lihat semua" tidak bisa diurutkan.
+  - Item tanpa posisi (baru dibuat, baru masuk/keluar grup, belum pernah di-drag) tampil paling depan dengan urutan bawaan (grup → album virtual → folder). Hapus grup → anggotanya kembali ke "Album saya" di depan; "Urungkan" mengembalikan posisi grup dan urutan isinya. Posisi folder yang hilang / album virtual yang dihapus dibiarkan (agar "Urungkan" kembali ke tempatnya).
+  - Tanpa snackbar/Urungkan (mengubah urutan tidak destruktif).
+- **Backlog Fase 3**: drop album ke kartu grup untuk memasukkannya; menu urutkan otomatis (Nama / Terbaru / kembalikan urutan bawaan).
 
 ## Fase 4 — Hapus, share, kolase
 

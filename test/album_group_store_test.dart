@@ -79,6 +79,55 @@ void main() {
     expect(store.groupOf(folderB), other.id);
   });
 
+  group('urutan manual', () {
+    String id(String s) => s;
+
+    test('belum diurutkan → urutan bawaan; item baru di depan', () {
+      final store = make();
+      expect(store.sortByPosition(['a', 'b', 'c'], id), ['a', 'b', 'c']);
+      store.reorder(['c', 'a', 'b']);
+      expect(store.sortByPosition(['a', 'b', 'c'], id), ['c', 'a', 'b']);
+      // 'x' baru (tanpa posisi) → paling depan.
+      expect(store.sortByPosition(['x', 'a', 'b', 'c'], id), [
+        'x',
+        'c',
+        'a',
+        'b',
+      ]);
+    });
+
+    test('pindah grup → posisi dihapus (tampil di depan daftar baru)', () {
+      final store = make();
+      final g = store.create('G');
+      store.reorder([folderB, folderA, AlbumGroupStore.groupKey(g.id)]);
+      store.setMembers(g.id, visibleKeys: {folderA}, selected: {folderA});
+      expect(store.positionOf(folderA), isNull);
+      expect(store.positionOf(folderB), 0);
+    });
+
+    test('hapus grup + Urungkan mengembalikan posisi grup & anggota', () {
+      final store = make();
+      final g = store.create('G');
+      final gk = AlbumGroupStore.groupKey(g.id);
+      store.setMembers(
+        g.id,
+        visibleKeys: {folderA, folderB},
+        selected: {folderA, folderB},
+      );
+      store.reorder([folderB, folderA]); // isi grup
+      store.reorder([valbum, gk]); // "Album saya"
+      final deleted = store.delete(g.id)!;
+      expect(store.positionOf(gk), isNull);
+      expect(store.positionOf(folderA), isNull);
+      expect(store.positionOf(valbum), 0);
+
+      store.restoreGroup(deleted);
+      expect(store.positionOf(gk), 1);
+      expect(store.positionOf(folderB), 0);
+      expect(store.positionOf(folderA), 1);
+    });
+  });
+
   test('album virtual dihapus lalu diurungkan kembali ke grupnya', () {
     final store = make();
     final g = store.create('G');

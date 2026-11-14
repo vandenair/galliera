@@ -33,12 +33,19 @@ class GroupMembership {
 
 /// Salinan grup yang dihapus, untuk "Urungkan".
 class DeletedAlbumGroup {
-  const DeletedAlbumGroup(this.group, this.members);
+  const DeletedAlbumGroup(
+    this.group,
+    this.members, [
+    this.positions = const {},
+  ]);
 
   final AlbumGroup group;
 
   /// member key → waktu ditambahkan.
   final Map<String, int> members;
+
+  /// Posisi kartu grup + posisi anggota di dalam grup (urutan manual).
+  final Map<String, int> positions;
 }
 
 /// Grup album, pola sama seperti `VirtualAlbumStore`: dimuat sekali ke
@@ -57,15 +64,23 @@ class AlbumGroupStore extends ChangeNotifier {
   static String folderKey(String bucketId) => 'folder:$bucketId';
   static String virtualAlbumKey(int albumId) => 'valbum:$albumId';
 
+  /// Kunci urutan kartu grup di "Album saya".
+  static String groupKey(int groupId) => 'group:$groupId';
+
   final Map<int, AlbumGroup> _groups = {};
 
   /// member key → keanggotaan.
   final Map<String, GroupMembership> _members = {};
 
-  /// Grup yang dihapus / anggota yang diubah sebelum [load] selesai; nilai
-  /// memori dipertahankan.
+  /// Urutan manual (3d): item key → posisi di daftarnya ("Album saya" atau
+  /// isi satu grup). Item tanpa posisi tampil paling depan.
+  final Map<String, int> _positions = {};
+
+  /// Grup yang dihapus / anggota / posisi yang diubah sebelum [load]
+  /// selesai; nilai memori dipertahankan.
   final Set<int> _deletedBeforeLoad = {};
   final Set<String> _touchedBeforeLoad = {};
+  final Set<String> _orderTouchedBeforeLoad = {};
   bool _loaded = false;
   bool _disposed = false;
 
@@ -106,6 +121,30 @@ class AlbumGroupStore extends ChangeNotifier {
     return taken ? 'Nama grup sudah dipakai' : null;
   }
 
+  int? positionOf(String key) => _positions[key];
+
+  /// Urutkan [items] menurut urutan manual. Item tanpa posisi (baru dibuat /
+  /// baru pindah daftar / belum pernah di-drag) di depan dengan urutan
+  /// bawaannya; sisanya menurut posisi. Stabil.
+  List<T> sortByPosition<T>(List<T> items, String? Function(T item) keyOf) {
+    final fresh = <T>[];
+    final placed = <(int, int, T)>[];
+    for (var i = 0; i < items.length; i++) {
+      final key = keyOf(items[i]);
+      final position = key == null ? null : _positions[key];
+      if (position == null) {
+        fresh.add(items[i]);
+      } else {
+        placed.add((position, i, items[i]));
+      }
+    }
+    placed.sort((a, b) {
+      final byPosition = a.$1.compareTo(b.$1);
+      return byPosition != 0 ? byPosition : a.$2.compareTo(b.$2);
+    });
+    return [...fresh, for (final p in placed) p.$3];
+  }
+
   // ---------------------------------------------------------------------------
   // Muat
   // ---------------------------------------------------------------------------
@@ -115,6 +154,7 @@ class AlbumGroupStore extends ChangeNotifier {
       final db = await _db.database;
       final groups = await db.query('album_groups');
       final members = await db.query('album_group_members');
+      final order = await db.query('album_order');
       for (final row in groups) {
         final id = row['id'] as int;
         if (_deletedBeforeLoad.contains(id) || _groups.containsKey(id)) {
@@ -137,12 +177,21 @@ class AlbumGroupStore extends ChangeNotifier {
           row['added_at'] as int,
         );
       }
+      for (final row in order) {
+        final key = row['item_key'] as String;
+        if (_orderTouchedBeforeLoad.contains(key) ||
+            _positions.containsKey(key)) {
+          continue;
+        }
+        _positions[key] = row['position'] as int;
+      }
     } catch (e) {
       debugPrint('Muat grup album gagal: $e');
     }
     _loaded = true;
     _deletedBeforeLoad.clear();
     _touchedBeforeLoad.clear();
+    _orderTouchedBeforeLoad.clear();
     _changed();
   }
 
@@ -197,6 +246,13 @@ class AlbumGroupStore extends ChangeNotifier {
       return true;
     });
     if (!_loaded) _deletedBeforeLoad.add(id);
+    // Posisi kartu grup + urutan anggota di dalam grup disimpan untuk
+    // "Urungkan"; anggota kembali ke "Album saya" tanpa posisi (di depan).
+    final positions = <String, int>{
+      for (final key in [groupKey(id), ...members.keys])
+        if (_positions[key] != null) key: _positions[key]!,
+    };
+    _setPositions({for (final key in positions.keys) key: null});
     _write((db) async {
       final batch = db.batch()
         ..delete('album_group_members', where: 'group_id = ?', whereArgs: [id])
@@ -204,7 +260,7 @@ class AlbumGroupStore extends ChangeNotifier {
       await batch.commit(noResult: true);
     });
     _changed();
-    return DeletedAlbumGroup(group, members);
+    return DeletedAlbumGroup(group, members, positions);
   }
 
   /// Kembalikan grup yang dihapus. Album yang sementara itu sudah masuk grup
@@ -219,6 +275,10 @@ class AlbumGroupStore extends ChangeNotifier {
     };
     restored.forEach((key, addedAt) {
       _members[key] = GroupMembership(group.id, addedAt);
+    });
+    _setPositions({
+      groupKey(group.id): ?deleted.positions[groupKey(group.id)],
+      for (final key in restored.keys) key: ?deleted.positions[key],
     });
     _write((db) async {
       final batch = db.batch()
@@ -263,7 +323,51 @@ class AlbumGroupStore extends ChangeNotifier {
       if (selected.contains(key)) continue;
       if (_members[key]?.groupId == groupId) changes[key] = null;
     }
+    // Album yang pindah daftar tampil paling depan di daftar barunya.
+    _setPositions({for (final key in changes.keys) key: null});
     _apply(changes);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Urutan manual (3d)
+  // ---------------------------------------------------------------------------
+
+  /// Simpan urutan satu daftar setelah drag: [keys] = semua item yang tampil
+  /// di daftar itu, urutan baru. Posisi ditulis ulang 0…n-1.
+  void reorder(List<String> keys) {
+    _setPositions({for (var i = 0; i < keys.length; i++) keys[i]: i});
+    _changed();
+  }
+
+  /// Ubah posisi di memori + tulis DB (null = hapus posisi). Tidak memberi
+  /// tahu listener; pemanggil yang melakukannya.
+  void _setPositions(Map<String, int?> changes) {
+    final effective = <String, int?>{};
+    changes.forEach((key, position) {
+      if (_positions[key] == position) return;
+      if (!_loaded) _orderTouchedBeforeLoad.add(key);
+      if (position == null) {
+        _positions.remove(key);
+      } else {
+        _positions[key] = position;
+      }
+      effective[key] = position;
+    });
+    if (effective.isEmpty) return;
+    _write((db) async {
+      final batch = db.batch();
+      effective.forEach((key, position) {
+        if (position == null) {
+          batch.delete('album_order', where: 'item_key = ?', whereArgs: [key]);
+        } else {
+          batch.insert('album_order', {
+            'item_key': key,
+            'position': position,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+      });
+      await batch.commit(noResult: true);
+    });
   }
 
   /// Keluarkan album [key] dari grupnya (mis. album virtual dihapus).

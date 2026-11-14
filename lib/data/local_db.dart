@@ -7,7 +7,7 @@ import 'package:sqflite/sqflite.dart';
 /// tambah entri baru + naikkan [version], jangan mengubah migrasi lama.
 class LocalDb {
   static const fileName = 'galliera.db';
-  static const version = 4;
+  static const version = 5;
 
   /// Migrasi ke versi N (kunci = versi tujuan).
   static final Map<int, Future<void> Function(Database db)> _migrations = {
@@ -84,6 +84,14 @@ class LocalDb {
         'ON album_group_members(group_id)',
       );
     },
+    // Urutan manual "Album saya" & isi grup (3d). item_key = member key
+    // album atau 'group:<id>'; tiap daftar diurutkan menurut position.
+    5: (db) => db.execute('''
+      CREATE TABLE IF NOT EXISTS album_order(
+        item_key TEXT PRIMARY KEY,
+        position INTEGER NOT NULL
+      )
+    '''),
   };
 
   Future<Database>? _opening;
