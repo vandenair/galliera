@@ -22,10 +22,29 @@ class GalleryRepository {
   static bool _useTakenOrder = true;
   static bool _orderChecked = false;
 
-  static PMFilter get _filter {
+  /// Syarat SQL per jenis media.
+  ///
+  /// `CustomFilter.sql` hanya menambahkan syarat jenis media (foto/video)
+  /// sendiri bila `where` kosong; begitu `where` diisi, syarat itu hilang dan
+  /// file audio (mp3, nada dering) ikut terambil. Karena itu jenis media
+  /// ditulis di sini (`media_type` 1 = foto, 3 = video).
+  ///
+  /// File 0 byte disembunyikan: sisa unduhan gagal (mis. Huawei Browser)
+  /// meninggalkan baris MediaStore tanpa isi — video "0:00" yang tidak bisa
+  /// diputar, bahkan muncul sebagai folder sendiri. File yang masih ditulis
+  /// berstatus `is_pending` dan memang sudah tidak ikut kueri.
+  static String _where(RequestType type) {
+    final types = [
+      if (type.containsImage()) 'media_type = 1',
+      if (type.containsVideo()) 'media_type = 3',
+    ].join(' OR ');
+    return '( $types ) AND _size > 0';
+  }
+
+  static PMFilter _filter(RequestType type) {
     if (_useTakenOrder) {
       return CustomFilter.sql(
-        where: '',
+        where: _where(type),
         orderBy: const [OrderByItem.desc(_takenOrder), OrderByItem.desc('_id')],
       )..needTitle = true;
     }
@@ -40,7 +59,7 @@ class GalleryRepository {
     type: RequestType.common,
     hasAll: true,
     onlyAll: false,
-    filterOption: _filter,
+    filterOption: _filter(RequestType.common),
   );
 
   void Function(MethodCall call)? _changeCallback;
@@ -88,7 +107,7 @@ class GalleryRepository {
       type: type,
       hasAll: true,
       onlyAll: true,
-      filterOption: _filter,
+      filterOption: _filter(type),
     );
     return _paths[type] = paths.firstOrNull;
   }
