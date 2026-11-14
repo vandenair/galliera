@@ -6,6 +6,8 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../core/theme/app_theme.dart';
 import '../data/favorites_store.dart';
+import '../features/selection/drag_select_region.dart';
+import '../features/selection/selection_controller.dart';
 
 class AssetTile extends StatefulWidget {
   const AssetTile({
@@ -15,6 +17,7 @@ class AssetTile extends StatefulWidget {
     this.radius = AppRadius.xs,
     this.showDuration = true,
     this.favorites,
+    this.selection,
   });
 
   final AssetEntity asset;
@@ -27,6 +30,10 @@ class AssetTile extends StatefulWidget {
   /// tidak membangun ulang seluruh grid (bisa terjadi selagi video berputar
   /// di viewer di atasnya).
   final FavoritesStore? favorites;
+
+  /// Bila diberikan, tile ikut mode pilih banyak: tanda centang di kiri atas
+  /// dan bisa dipilih lewat tekan lama + geser ([DragSelectRegion]).
+  final SelectionController? selection;
 
   @override
   State<AssetTile> createState() => _AssetTileState();
@@ -105,8 +112,9 @@ class _AssetTileState extends State<AssetTile> {
   @override
   Widget build(BuildContext context) {
     final isVideo = widget.asset.type == AssetType.video;
+    final selection = widget.selection;
 
-    return Material(
+    final tile = Material(
       // Placeholder polos (tanpa spinner per tile) sesuai DESIGN.md.
       color: Theme.of(context).colorScheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(widget.radius),
@@ -133,8 +141,80 @@ class _AssetTileState extends State<AssetTile> {
                   assetId: widget.asset.id,
                 ),
               ),
+            if (selection != null)
+              Positioned.fill(
+                child: _SelectionMark(
+                  selection: selection,
+                  assetId: widget.asset.id,
+                ),
+              ),
           ],
         ),
+      ),
+    );
+
+    if (selection == null) return tile;
+    // Penanda untuk DragSelectRegion (item mana yang ada di bawah jari).
+    return MetaData(metaData: SelectableItemId(widget.asset.id), child: tile);
+  }
+}
+
+/// Lingkaran centang di kiri atas selama mode pilih; item terpilih diberi
+/// lapisan gelap tipis. Hanya widget ini yang mendengarkan seleksi.
+class _SelectionMark extends StatelessWidget {
+  const _SelectionMark({required this.selection, required this.assetId});
+
+  final SelectionController selection;
+  final String assetId;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ListenableBuilder(
+        listenable: selection,
+        builder: (context, _) {
+          if (!selection.active) return const SizedBox.shrink();
+          final selected = selection.isSelected(assetId);
+          final media = GallieraColors.of(context);
+          final primary = Theme.of(context).colorScheme.primary;
+          return Semantics(
+            selected: selected,
+            label: selected ? 'Dipilih' : 'Belum dipilih',
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (selected) const ColoredBox(color: Color(0x33000000)),
+                Align(
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.xs),
+                    child: selected
+                        ? DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: media.onMedia,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Symbols.check_circle_rounded,
+                              fill: 1,
+                              size: 22,
+                              color: primary,
+                            ),
+                          )
+                        : Icon(
+                            Symbols.circle_rounded,
+                            size: 22,
+                            color: media.onMedia,
+                            shadows: const [
+                              Shadow(color: Color(0x66000000), blurRadius: 3),
+                            ],
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

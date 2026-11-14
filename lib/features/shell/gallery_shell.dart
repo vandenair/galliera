@@ -6,6 +6,8 @@ import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../albums/albums_page.dart';
 import '../pictures/pictures_page.dart';
+import '../selection/selection_bars.dart';
+import '../selection/selection_controller.dart';
 import '../stories/stories_page.dart';
 
 class GalleryShell extends StatefulWidget {
@@ -25,24 +27,51 @@ class GalleryShell extends StatefulWidget {
 class _GalleryShellState extends State<GalleryShell> {
   int _index = 0;
 
+  /// Mode pilih banyak tab Gambar. Milik shell karena toolbar aksi
+  /// menggantikan nav bar selama mode pilih.
+  final SelectionController _selection = SelectionController();
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
-      PicturesPage(controller: widget.controller, favorites: widget.favorites),
+      PicturesPage(
+        controller: widget.controller,
+        favorites: widget.favorites,
+        selection: _selection,
+      ),
       AlbumsPage(controller: widget.controller, favorites: widget.favorites),
       StoriesPage(controller: widget.controller, favorites: widget.favorites),
     ];
 
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),
-      bottomNavigationBar: _FloatingNavBar(
-        currentIndex: _index,
-        onTap: (value) {
-          setState(() => _index = value);
-          // Cover kartu Favorit dimuat saat tab Album dilihat (lihat
-          // FavoritesStore.refreshCoverIfStale).
-          if (value == 1) widget.favorites.refreshCoverIfStale();
-        },
+      // Hanya bagian bawah yang mendengarkan seleksi; halaman tidak
+      // dibangun ulang saat masuk/keluar mode pilih.
+      bottomNavigationBar: SelectionBackGuard(
+        selection: _selection,
+        child: ListenableBuilder(
+          listenable: _selection,
+          builder: (context, _) => _selection.active
+              ? SelectionToolbar(
+                  selection: _selection,
+                  favorites: widget.favorites,
+                )
+              : _FloatingNavBar(
+                  currentIndex: _index,
+                  onTap: (value) {
+                    setState(() => _index = value);
+                    // Cover kartu Favorit dimuat saat tab Album dilihat
+                    // (lihat FavoritesStore.refreshCoverIfStale).
+                    if (value == 1) widget.favorites.refreshCoverIfStale();
+                  },
+                ),
+        ),
       ),
     );
   }

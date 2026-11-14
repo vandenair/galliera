@@ -7,6 +7,9 @@ import '../../data/gallery_controller.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
+import '../selection/drag_select_region.dart';
+import '../selection/selection_bars.dart';
+import '../selection/selection_controller.dart';
 import '../viewer/media_viewer_page.dart';
 
 /// Satu kartu di grid Album: album folder perangkat atau album otomatis
@@ -266,6 +269,8 @@ class AlbumDetailPage extends StatefulWidget {
 class _AlbumDetailPageState extends State<AlbumDetailPage> {
   List<AssetEntity>? _assets;
   int _generation = 0;
+  final SelectionController _selection = SelectionController();
+  final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
@@ -277,6 +282,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   @override
   void dispose() {
     widget.reloadOn?.removeListener(_load);
+    _selection.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -301,64 +308,106 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     final controller = widget.controller;
     final favorites = widget.favorites;
     final assets = _assets;
+    final selection = _selection;
+    selection.universe = [
+      for (final a in assets ?? const <AssetEntity>[]) a.id,
+    ];
 
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
-      body: assets == null
-          ? const Center(child: CircularProgressIndicator())
-          : assets.isEmpty
-          ? EmptyGalleryView(message: widget.emptyMessage)
-          // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
-          // Ikon hati di tile mendengarkan store sendiri.
-          : ListenableBuilder(
-              listenable: controller,
-              builder: (context, _) => PinchGridColumns(
-                columns: controller.gridColumns,
-                min: GalleryController.minGridColumns,
-                max: GalleryController.maxGridColumns,
-                onChanged: controller.setGridColumns,
-                builder: (context, physics) => GridView.builder(
-                  physics: physics,
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    AppSpacing.xl,
+    return SelectionBackGuard(
+      selection: selection,
+      child: Scaffold(
+        // Hanya bilah atas & toolbar yang mendengarkan seleksi (bukan grid).
+        appBar: PreferredSize(
+          preferredSize: const Size.fromHeight(kToolbarHeight),
+          child: ListenableBuilder(
+            listenable: selection,
+            builder: (context, _) => selection.active
+                ? AppBar(
+                    leading: SelectionCloseButton(selection: selection),
+                    title: SelectionTitle(selection: selection),
+                    actions: [SelectAllButton(selection: selection)],
+                  )
+                : AppBar(
+                    title: Text(widget.title),
+                    actions: [
+                      if (assets != null && assets.isNotEmpty)
+                        StartSelectionButton(selection: selection),
+                    ],
                   ),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: controller.gridColumns,
-                    mainAxisSpacing: AppSpacing.grid,
-                    crossAxisSpacing: AppSpacing.grid,
-                  ),
-                  itemCount: assets.length,
-                  // Aturan performa #1: key + findChildIndexCallback.
-                  findChildIndexCallback: (key) {
-                    final id = (key as ValueKey<String>).value;
-                    final i = assets.indexWhere((a) => a.id == id);
-                    return i >= 0 ? i : null;
-                  },
-                  itemBuilder: (context, index) {
-                    final asset = assets[index];
-                    return AssetTile(
-                      key: ValueKey(asset.id),
-                      asset: asset,
-                      favorites: favorites,
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => MediaViewerPage(
-                              assets: assets,
-                              initialIndex: index,
-                              favorites: favorites,
-                            ),
-                          ),
+          ),
+        ),
+        bottomNavigationBar: ListenableBuilder(
+          listenable: selection,
+          builder: (context, _) => selection.active
+              ? SelectionToolbar(selection: selection, favorites: favorites)
+              : const SizedBox.shrink(),
+        ),
+        body: assets == null
+            ? const Center(child: CircularProgressIndicator())
+            : assets.isEmpty
+            ? EmptyGalleryView(message: widget.emptyMessage)
+            // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
+            // Ikon hati di tile mendengarkan store sendiri.
+            : ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) => PinchGridColumns(
+                  columns: controller.gridColumns,
+                  min: GalleryController.minGridColumns,
+                  max: GalleryController.maxGridColumns,
+                  onChanged: controller.setGridColumns,
+                  builder: (context, physics) => DragSelectRegion(
+                    selection: selection,
+                    scroll: _scroll,
+                    child: GridView.builder(
+                      controller: _scroll,
+                      physics: physics,
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.sm,
+                        AppSpacing.lg,
+                        AppSpacing.xl,
+                      ),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: controller.gridColumns,
+                        mainAxisSpacing: AppSpacing.grid,
+                        crossAxisSpacing: AppSpacing.grid,
+                      ),
+                      itemCount: assets.length,
+                      // Aturan performa #1: key + findChildIndexCallback.
+                      findChildIndexCallback: (key) {
+                        final id = (key as ValueKey<String>).value;
+                        final i = assets.indexWhere((a) => a.id == id);
+                        return i >= 0 ? i : null;
+                      },
+                      itemBuilder: (context, index) {
+                        final asset = assets[index];
+                        return AssetTile(
+                          key: ValueKey(asset.id),
+                          asset: asset,
+                          favorites: favorites,
+                          selection: selection,
+                          onTap: () {
+                            if (selection.active) {
+                              selection.toggle(asset.id);
+                              return;
+                            }
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => MediaViewerPage(
+                                  assets: assets,
+                                  initialIndex: index,
+                                  favorites: favorites,
+                                ),
+                              ),
+                            );
+                          },
                         );
                       },
-                    );
-                  },
+                    ),
+                  ),
                 ),
               ),
-            ),
+      ),
     );
   }
 }

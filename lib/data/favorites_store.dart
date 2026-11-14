@@ -62,24 +62,58 @@ class FavoritesStore extends ChangeNotifier {
 
   void toggle(String id) => setFavorite(id, !isFavorite(id));
 
-  void setFavorite(String id, bool favorite) {
-    if (favorite == isFavorite(id)) return;
-    if (!_loaded) _touchedBeforeLoad.add(id);
-    if (favorite) {
-      final now = DateTime.now().millisecondsSinceEpoch;
-      _addedAt[id] = now;
-      _write(
-        (db) => db.insert('favorites', {
-          'asset_id': id,
-          'added_at': now,
-        }, conflictAlgorithm: ConflictAlgorithm.replace),
-      );
-    } else {
-      _addedAt.remove(id);
-      _write(
-        (db) => db.delete('favorites', where: 'asset_id = ?', whereArgs: [id]),
-      );
+  void setFavorite(String id, bool favorite) => setMany([id], favorite);
+
+  /// Set favorit banyak item sekaligus (satu batch DB, satu notify).
+  /// [ids] berurutan seperti di grid: item pertama dianggap paling baru
+  /// ditambahkan, jadi album Favorit menampilkannya dengan urutan yang sama.
+  ///
+  /// Mengembalikan keadaan sebelumnya (hanya item yang berubah) untuk
+  /// [restore] / "Urungkan".
+  Map<String, int?> setMany(List<String> ids, bool favorite) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final previous = <String, int?>{};
+    final changes = <String, int?>{};
+    for (var i = 0; i < ids.length; i++) {
+      final id = ids[i];
+      if (favorite == isFavorite(id) || changes.containsKey(id)) continue;
+      previous[id] = _addedAt[id];
+      changes[id] = favorite ? now - i : null;
     }
+    _apply(changes);
+    return previous;
+  }
+
+  /// Kembalikan keadaan dari [setMany] (null = bukan favorit).
+  void restore(Map<String, int?> previous) => _apply(previous);
+
+  /// Terapkan perubahan (id → waktu ditambahkan, null = hapus) ke memori,
+  /// lalu tulis ke DB di background.
+  void _apply(Map<String, int?> changes) {
+    if (changes.isEmpty) return;
+    changes.forEach((id, addedAt) {
+      if (!_loaded) _touchedBeforeLoad.add(id);
+      if (addedAt == null) {
+        _addedAt.remove(id);
+      } else {
+        _addedAt[id] = addedAt;
+      }
+    });
+    final snapshot = Map.of(changes);
+    _write((db) async {
+      final batch = db.batch();
+      snapshot.forEach((id, addedAt) {
+        if (addedAt == null) {
+          batch.delete('favorites', where: 'asset_id = ?', whereArgs: [id]);
+        } else {
+          batch.insert('favorites', {
+            'asset_id': id,
+            'added_at': addedAt,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+      });
+      await batch.commit(noResult: true);
+    });
     _changed();
   }
 
