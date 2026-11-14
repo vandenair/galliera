@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/theme/app_theme.dart';
+import 'data/album_group_store.dart';
 import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
 import 'data/local_db.dart';
 import 'data/tag_store.dart';
 import 'data/virtual_album_store.dart';
+import 'features/album_groups/album_group_scope.dart';
 import 'features/shell/gallery_shell.dart';
 import 'features/tags/tag_sheet.dart';
 import 'features/virtual_albums/virtual_album_scope.dart';
@@ -26,6 +28,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final FavoritesStore _favorites = FavoritesStore(_db);
   late final TagStore _tags = TagStore(_db);
   late final VirtualAlbumStore _virtualAlbums = VirtualAlbumStore(_db);
+  late final AlbumGroupStore _groups = AlbumGroupStore(_db);
 
   @override
   void initState() {
@@ -35,6 +38,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     // dimuat ulang setelah izin galeri pasti ada.
     unawaited(_favorites.load());
     unawaited(_tags.load());
+    unawaited(_groups.load());
     final virtualAlbumsLoaded = _virtualAlbums.load();
     unawaited(
       _controller.bootstrap().then((_) async {
@@ -61,6 +65,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _favorites.dispose();
     _tags.dispose();
     _virtualAlbums.dispose();
+    _groups.dispose();
     unawaited(_db.close());
     super.dispose();
   }
@@ -71,17 +76,20 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
       store: _tags,
       child: VirtualAlbumScope(
         store: _virtualAlbums,
-        child: MaterialApp(
-          title: 'Galliera',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: ThemeMode.system,
-          // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-          locale: const Locale('id'),
-          supportedLocales: const [Locale('id')],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: GalleryShell(controller: _controller, favorites: _favorites),
+        child: AlbumGroupScope(
+          store: _groups,
+          child: MaterialApp(
+            title: 'Galliera',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
+            themeMode: ThemeMode.system,
+            // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+            locale: const Locale('id'),
+            supportedLocales: const [Locale('id')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: GalleryShell(controller: _controller, favorites: _favorites),
+          ),
         ),
       ),
     );

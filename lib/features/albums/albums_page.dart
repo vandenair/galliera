@@ -7,6 +7,8 @@ import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../widgets/permission_view.dart';
+import '../album_groups/album_group_scope.dart';
+import '../album_groups/group_member_picker_page.dart';
 import '../virtual_albums/album_name_dialog.dart';
 import '../virtual_albums/item_picker_page.dart';
 import '../virtual_albums/virtual_album_scope.dart';
@@ -82,15 +84,52 @@ class AlbumsPage extends StatelessWidget {
     );
   }
 
+  /// Grup baru: dialog nama → buat grup → buka isinya, dengan pemilih album
+  /// langsung di atasnya (Batal = grup kosong tetap ada).
+  Future<void> _createGroup(BuildContext context, AlbumEntries make) async {
+    final store = make.groups!;
+    final name = await showGroupNameDialog(context, store: store);
+    if (name == null || !context.mounted) return;
+    final group = store.create(name);
+    final entry = make.group(group, const []);
+    final navigator = Navigator.of(context);
+    unawaited(
+      navigator
+          .push(MaterialPageRoute(builder: entry.open))
+          .then((_) => make.refreshCovers()),
+    );
+    unawaited(
+      openGroupMemberPicker(
+        navigator,
+        groupId: group.id,
+        controller: controller,
+        favorites: favorites,
+      ),
+    );
+  }
+
+  /// Label jumlah di kanan "Album saya": "X grup · Y album" (bagian yang 0
+  /// tidak ditampilkan).
+  static String _mineLabel(int groups, int albums) => [
+    if (groups > 0) '${formatCount(groups)} grup',
+    if (albums > 0) '${formatCount(albums)} album',
+  ].join(' · ');
+
   static AlbumEntry? _keepIf(AlbumEntry? e, bool Function(AlbumEntry?) test) =>
       test(e) ? e : null;
 
   @override
   Widget build(BuildContext context) {
     final virtualAlbums = VirtualAlbumScope.of(context);
-    final make = AlbumEntries(controller, favorites, virtualAlbums);
+    final groups = AlbumGroupScope.of(context);
+    final make = AlbumEntries(controller, favorites, virtualAlbums, groups);
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, favorites, virtualAlbums]),
+      listenable: Listenable.merge([
+        controller,
+        favorites,
+        virtualAlbums,
+        groups,
+      ]),
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(onRequest: controller.bootstrap);
@@ -102,13 +141,16 @@ class AlbumsPage extends StatelessWidget {
 
         final theme = Theme.of(context);
         final important = _important(make);
-        // Album virtual (terbaru dibuat dulu) di depan folder perangkat,
-        // sampai urutan drag (3d) ada.
-        final mine = [
-          for (final a in virtualAlbums.albums)
-            make.virtualAlbum(virtualAlbums, a),
-          for (final a in controller.otherAlbums) make.folder(a),
+        // Grup (terbaru dulu), lalu album virtual (terbaru dibuat dulu),
+        // lalu folder perangkat, sampai urutan drag (3d) ada. Album yang
+        // masuk grup hanya tampil di dalam grupnya.
+        final all = make.myAlbums();
+        final groupCards = [
+          for (final g in groups.groups)
+            make.group(g, make.membersOf(g.id, all)),
         ];
+        final loose = make.ungrouped(all);
+        final mine = [...groupCards, ...loose];
 
         return CustomScrollView(
           // Bangun kartu ±1 layar di luar viewport agar cover sudah termuat
@@ -119,10 +161,18 @@ class AlbumsPage extends StatelessWidget {
               pinned: true,
               title: const Text('Album'),
               actions: [
-                IconButton(
-                  tooltip: 'Buat album',
+                PopupMenuButton<String>(
+                  tooltip: 'Buat',
                   icon: const Icon(Symbols.add_rounded),
-                  onPressed: () => _createAlbum(context, make),
+                  onSelected: (value) => switch (value) {
+                    'album' => _createAlbum(context, make),
+                    'group' => _createGroup(context, make),
+                    _ => null,
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'album', child: Text('Album baru')),
+                    PopupMenuItem(value: 'group', child: Text('Grup baru')),
+                  ],
                 ),
               ],
             ),
@@ -147,7 +197,7 @@ class AlbumsPage extends StatelessWidget {
                 trailing: Padding(
                   padding: const EdgeInsets.only(right: AppSpacing.xs),
                   child: Text(
-                    '${formatCount(mine.length)} album',
+                    _mineLabel(groupCards.length, loose.length),
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

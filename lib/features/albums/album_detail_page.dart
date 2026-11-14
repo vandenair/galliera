@@ -3,6 +3,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/album_group_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/gallery_repository.dart';
@@ -10,6 +11,7 @@ import '../../data/virtual_album_store.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
+import '../album_groups/album_group_scope.dart';
 import '../selection/drag_select_region.dart';
 import '../selection/selection_bars.dart';
 import '../selection/selection_controller.dart';
@@ -207,9 +209,13 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     );
     if (confirmed != true || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    final groups = AlbumGroupScope.of(context);
     Navigator.of(context).pop();
     final deleted = store.delete(album.id);
     if (deleted == null) return;
+    // Keluar dari grupnya; "Urungkan" mengembalikannya ke grup yang sama.
+    final groupKey = AlbumGroupStore.virtualAlbumKey(album.id);
+    final membership = groups.takeMember(groupKey);
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -219,7 +225,12 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           persist: false,
           action: SnackBarAction(
             label: 'Urungkan',
-            onPressed: () => store.restoreAlbum(deleted),
+            onPressed: () {
+              store.restoreAlbum(deleted);
+              if (membership != null) {
+                groups.restoreMember(groupKey, membership);
+              }
+            },
           ),
         ),
       );

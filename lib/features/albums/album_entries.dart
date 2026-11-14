@@ -2,19 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../data/album_group_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/virtual_album_store.dart';
+import '../album_groups/album_group_page.dart';
 import 'album_card.dart';
 import 'album_detail_page.dart';
 
 /// Pembuat kartu album (dipakai halaman Album dan "Lihat semua").
 class AlbumEntries {
-  const AlbumEntries(this.controller, this.favorites, [this.virtualAlbums]);
+  const AlbumEntries(
+    this.controller,
+    this.favorites, [
+    this.virtualAlbums,
+    this.groups,
+  ]);
 
   final GalleryController controller;
   final FavoritesStore favorites;
   final VirtualAlbumStore? virtualAlbums;
+  final AlbumGroupStore? groups;
 
   static const favoritesEmptyMessage =
       'Belum ada favorit. Ketuk ♡ saat melihat foto atau video.';
@@ -40,12 +48,14 @@ class AlbumEntries {
     required AlbumSummary? summary,
     Key? key,
     IconData? icon,
+    String? groupKey,
   }) {
     return AlbumEntry(
       key: key ?? ValueKey(album.id),
       name: name,
       summary: summary,
       icon: icon,
+      groupKey: groupKey,
       open: (_) => AlbumDetailPage(
         title: name,
         controller: controller,
@@ -56,11 +66,13 @@ class AlbumEntries {
     );
   }
 
-  /// Folder perangkat dengan nama aslinya.
+  /// Folder perangkat dengan nama aslinya. Kunci grup = bucket id
+  /// (`AssetPathEntity.id`), tetap selama path folder tidak berubah.
   AlbumEntry folder(AssetPathEntity album) => path(
     album,
     name: album.name,
     summary: controller.albumSummaries[album.id],
+    groupKey: AlbumGroupStore.folderKey(album.id),
   );
 
   /// Album penting Kamera/Screenshot/Download (nama tampilan + ikon).
@@ -120,8 +132,57 @@ class AlbumEntries {
         summary: store.summaryOf(album.id),
         // Penanda album virtual (folder perangkat di "Album saya" tanpa ikon).
         icon: Symbols.collections_bookmark_rounded,
+        groupKey: AlbumGroupStore.virtualAlbumKey(album.id),
         open: (_) => virtualAlbumPage(store, album),
       );
+
+  /// Semua album "Album saya" (sebelum dikelompokkan): album virtual
+  /// (terbaru dibuat dulu) lalu folder perangkat selain album penting.
+  List<AlbumEntry> myAlbums() {
+    final store = virtualAlbums;
+    return [
+      if (store != null)
+        for (final a in store.albums) virtualAlbum(store, a),
+      for (final a in controller.otherAlbums) folder(a),
+    ];
+  }
+
+  /// Album yang tampil di grup [groupId], urutan sama dengan [all].
+  List<AlbumEntry> membersOf(int groupId, List<AlbumEntry> all) {
+    final store = groups;
+    if (store == null) return const [];
+    return [
+      for (final e in all)
+        if (e.groupKey != null && store.groupOf(e.groupKey!) == groupId) e,
+    ];
+  }
+
+  /// Album yang tidak masuk grup mana pun.
+  List<AlbumEntry> ungrouped(List<AlbumEntry> all) {
+    final store = groups;
+    if (store == null) return all;
+    return [
+      for (final e in all)
+        if (e.groupKey == null || store.groupOf(e.groupKey!) == null) e,
+    ];
+  }
+
+  /// Kartu grup bertumpuk. Cover = cover album pertama di grup yang punya
+  /// cover; jumlah = album yang tampil.
+  AlbumEntry group(AlbumGroup group, List<AlbumEntry> members) => AlbumEntry(
+    key: ValueKey('__group_${group.id}__'),
+    name: group.name,
+    summary: AlbumSummary(
+      cover: members.map((m) => m.summary?.cover).nonNulls.firstOrNull,
+      count: members.length,
+    ),
+    isGroup: true,
+    open: (_) => AlbumGroupPage(
+      groupId: group.id,
+      controller: controller,
+      favorites: favorites,
+    ),
+  );
 
   Widget virtualAlbumPage(VirtualAlbumStore store, VirtualAlbum album) =>
       AlbumDetailPage(

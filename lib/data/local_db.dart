@@ -7,7 +7,7 @@ import 'package:sqflite/sqflite.dart';
 /// tambah entri baru + naikkan [version], jangan mengubah migrasi lama.
 class LocalDb {
   static const fileName = 'galliera.db';
-  static const version = 3;
+  static const version = 4;
 
   /// Migrasi ke versi N (kunci = versi tujuan).
   static final Map<int, Future<void> Function(Database db)> _migrations = {
@@ -60,6 +60,28 @@ class LocalDb {
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_valbum_items_asset '
         'ON valbum_items(asset_id)',
+      );
+    },
+    // Grup album (3c). member_key = 'folder:<bucket id>' atau
+    // 'valbum:<id>'; PRIMARY KEY menjamin satu album hanya di satu grup.
+    4: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS album_groups(
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS album_group_members(
+          member_key TEXT PRIMARY KEY,
+          group_id INTEGER NOT NULL,
+          added_at INTEGER NOT NULL
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_group_members_group '
+        'ON album_group_members(group_id)',
       );
     },
   };

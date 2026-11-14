@@ -15,7 +15,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark; uji ukuran GIF) |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC/GIF ditunda (ISU-001) |
-| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual) selesai, lolos uji HP; 3c–3d belum |
+| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album) selesai, lolos uji HP; 3d belum |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
 
@@ -128,6 +128,14 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - Tambah ke album: aksi "Ke album" di toolbar mode pilih (Gambar & isi album) → sheet daftar album + "Album baru" → snackbar "N item ditambahkan · Urungkan"; ikon `library_add` di bar bawah viewer setelah Info (terisi bila item ada di album virtual, tanpa snackbar). Aksi "Keluarkan" di mode pilih isi album virtual (+ Urungkan).
   - "Album saya": album virtual (terbaru dibuat dulu, ikon penanda `collections_bookmark`) di depan folder perangkat sampai urutan drag (3d). Tidak tampil di "Lihat semua". Album virtual kosong tetap tampil.
   - Catatan: album virtual hanya ada di Galliera (tidak terlihat aplikasi lain, hilang bila data aplikasi dihapus).
+
+- **3c — selesai** (lolos uji HP): grup album.
+  - DB migrasi v4 (`IF NOT EXISTS`): `album_groups(id, name, created_at)` (id = ms epoch) + `album_group_members(member_key PK, group_id, added_at)`, indeks `group_id`. `member_key` = `folder:<bucket id>` (`AssetPathEntity.id`) atau `valbum:<id>`; PK menjamin satu album hanya di satu grup. `AlbumGroupStore` (`lib/data/album_group_store.dart`) + `AlbumGroupScope`; UI di `lib/features/album_groups/`.
+  - Tombol + di Album → menu "Album baru / Grup baru". Grup baru: dialog nama (wajib, maks 50, tidak kembar antar grup tanpa beda huruf; boleh sama dengan nama album) → halaman grup + pemilih album di atasnya; Batal = grup kosong tetap ada.
+  - Pemilih album: grid album "Album saya" yang tidak di grup lain, centang di kiri atas; anggota tampil tercentang, hapus centang = keluarkan. Tanpa tekan lama (dicadangkan untuk drag 3d).
+  - Kartu grup: cover album pertama + dua lapisan kartu di belakang, ikon `folder` di scrim, teks "N album". Grup kosong tetap tampil. Halaman grup: grid album, ⋮ Atur album / Ganti nama / Hapus grup (konfirmasi → album kembali ke "Album saya", tidak ada file/album yang dihapus → snackbar "Urungkan").
+  - "Album saya": grup (terbaru dulu) → album virtual → folder sampai drag (3d); label "X grup · Y album". Tidak bersarang; album penting tidak bisa digrup (folder yang menjadi album penting tampil di sana, keanggotaannya tetap tersimpan). Folder yang hilang tetap tercatat, tidak ditampilkan/dihitung. Album virtual yang dihapus keluar dari grupnya; "Urungkan" mengembalikannya. "Lihat semua" tidak berubah.
+  - Catatan: bucket id berubah bila folder diganti nama/dipindah → folder keluar dari grup.
 
 ## Fase 4 — Hapus, share, kolase
 
