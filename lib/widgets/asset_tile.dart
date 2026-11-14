@@ -93,13 +93,16 @@ class _AssetTileState extends State<AssetTile> {
     final key = ThumbnailCache.keyOf(asset);
 
     // Cache hit: tampil di frame pertama, tanpa placeholder.
+    final isVideo = asset.type == AssetType.video;
     final cached = ThumbnailCache.get(key);
     if (cached != null) {
       _bytes = cached;
+      // Bisa jadi belum sempat diperiksa (antrean dibuang saat scroll cepat).
+      if (isVideo && VideoThumbs.instance.needsCheck(asset)) {
+        _checkVideo(key, asset, cached);
+      }
       return;
     }
-
-    final isVideo = asset.type == AssetType.video;
 
     // Video yang sudah punya thumbnail pintar (sampul / frame terang).
     if (isVideo) {
@@ -116,12 +119,21 @@ class _AssetTileState extends State<AssetTile> {
     );
     _show(key, data);
 
-    // Periksa sekali di background; tile berganti bila ada thumbnail yang
-    // lebih baik (thumbnail sistem gelap / ada sampul tertanam).
-    if (isVideo) {
-      final smart = await VideoThumbs.instance.resolve(asset, data);
-      if (smart != null) _show(key, smart);
-    }
+    if (isVideo) _checkVideo(key, asset, data);
+  }
+
+  /// Periksa sekali di background; tile berganti bila ada thumbnail yang
+  /// lebih baik (thumbnail sistem gelap). Ditunda sebentar: saat scroll
+  /// cepat tile sudah lewat / dipakai item lain dan tidak perlu diperiksa.
+  Future<void> _checkVideo(
+    String key,
+    AssetEntity asset,
+    Uint8List? systemThumb,
+  ) async {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    if (!mounted || ThumbnailCache.keyOf(widget.asset) != key) return;
+    final smart = await VideoThumbs.instance.resolve(asset, systemThumb);
+    if (smart != null) _show(key, smart);
   }
 
   void _show(String key, Uint8List? data) {

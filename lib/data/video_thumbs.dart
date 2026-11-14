@@ -17,13 +17,16 @@ typedef _Luma = ({double mean, double std});
 /// Thumbnail pintar video (seperti galeri One UI).
 ///
 /// Urutan:
-/// 1. Sampul tertanam di file (mis. unduhan YouTube dengan thumbnail).
-/// 2. Thumbnail sistem (MediaStore), bila tidak gelap.
-/// 3. Bila gelap (video diawali transisi hitam): cari frame yang terang dan
-///    berisi di beberapa titik waktu.
+/// 1. Thumbnail sistem (MediaStore), bila tidak gelap. Diukur dari gambar
+///    yang sudah dimuat tile (murah, tanpa FFmpeg). Android 10+ sudah
+///    memakai sampul tertanam untuk thumbnail sistem bila ada.
+/// 2. Bila gelap: sampul tertanam di file (mis. unduhan YouTube).
+/// 3. Bila tidak ada sampul (video diawali transisi hitam): cari frame yang
+///    terang dan berisi di beberapa titik waktu.
 ///
 /// Setiap video diperiksa sekali, di background (FFmpeg/FFprobe di thread
-/// native, satu pekerjaan sekaligus, hanya untuk tile yang diminta). Hasil
+/// native, satu pekerjaan sekaligus, hanya untuk tile yang masih terlihat;
+/// antrean dibatasi [_maxQueue] agar scroll cepat tidak menumpuk kerja). Hasil
 /// disimpan di cache aplikasi dengan kunci id + waktu ubah:
 /// `<kunci>_s.jpg` (grid, ±400 px), `<kunci>_l.jpg` (preview, ±1080 px),
 /// `<kunci>.none` (pakai thumbnail sistem).
@@ -37,6 +40,10 @@ class VideoThumbs {
   /// Frame kandidat dianggap "berisi" bila cukup terang dan tidak polos.
   static const _goodMean = 0.12;
   static const _goodStd = 0.05;
+
+  /// Pekerjaan tertunda maksimum; yang lebih lama (tile sudah lewat saat
+  /// scroll) dibuang dan diperiksa lagi saat terlihat kembali.
+  static const _maxQueue = 12;
 
   Directory? _dir;
   Future<void>? _init;
@@ -87,6 +94,13 @@ class VideoThumbs {
     }
   }
 
+  /// Belum pernah diperiksa (sinkron; false selama cache belum siap).
+  bool needsCheck(AssetEntity asset) {
+    if (_dir == null) return false;
+    final key = keyOf(asset);
+    return !_files.contains('${key}_s.jpg') && !_files.contains('$key.none');
+  }
+
   /// Sudah diperiksa sebelumnya (hasil apa pun).
   Future<bool> _decided(String key) async {
     await _ensureInit();
@@ -104,6 +118,9 @@ class VideoThumbs {
         if (await _decided(key)) return cachedSmall(asset);
         final completer = Completer<Uint8List?>();
         _queue.add(_Job(asset, key, systemThumb, completer));
+        while (_queue.length > _maxQueue) {
+          _queue.removeFirst().completer.complete(null);
+        }
         _pump();
         return await completer.future;
       } finally {
@@ -145,20 +162,8 @@ class VideoThumbs {
   Future<(Uint8List?, String)> _decide(_Job job) async {
     final dir = _dir;
     if (dir == null) return (null, 'cache tidak tersedia');
-    final file = await job.asset.file;
-    if (file == null) return (null, 'file tidak ada');
-    final input = file.path;
-    final small = '${dir.path}/${job.key}_s.jpg';
-    final large = '${dir.path}/${job.key}_l.jpg';
 
-    // 1. Sampul tertanam.
-    final coverIndex = await _attachedPicIndex(input);
-    if (coverIndex != null &&
-        await _extract(input, small, large, map: '0:$coverIndex')) {
-      return (await _commit(job.key, small), 'sampul tertanam');
-    }
-
-    // 2. Thumbnail sistem tidak gelap → tetap dipakai.
+    // 1. Thumbnail sistem tidak gelap → tetap dipakai (tanpa FFmpeg).
     final systemLuma = job.systemThumb == null
         ? null
         : await _measure(job.systemThumb!);
@@ -168,6 +173,19 @@ class VideoThumbs {
         null,
         'thumbnail sistem ok (terang ${systemLuma.mean.toStringAsFixed(2)})',
       );
+    }
+
+    final file = await job.asset.file;
+    if (file == null) return (null, 'file tidak ada');
+    final input = file.path;
+    final small = '${dir.path}/${job.key}_s.jpg';
+    final large = '${dir.path}/${job.key}_l.jpg';
+
+    // 2. Sampul tertanam.
+    final coverIndex = await _attachedPicIndex(input);
+    if (coverIndex != null &&
+        await _extract(input, small, large, map: '0:$coverIndex')) {
+      return (await _commit(job.key, small), 'sampul tertanam');
     }
 
     // 3. Cari frame yang terang & berisi.
