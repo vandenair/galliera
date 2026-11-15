@@ -166,6 +166,12 @@ class _AssetTileState extends State<AssetTile> {
                 right: AppSpacing.xs,
                 bottom: AppSpacing.xs,
                 child: _DurationBadge(seconds: widget.asset.duration),
+              )
+            else if (widget.showDuration && _isGif(widget.asset))
+              const Positioned(
+                right: AppSpacing.xs,
+                bottom: AppSpacing.xs,
+                child: _GifBadge(),
               ),
             if (widget.favorites case final favorites?)
               Positioned(
@@ -277,6 +283,41 @@ class _FavoriteBadge extends StatelessWidget {
           shadows: const [Shadow(color: Color(0x66000000), blurRadius: 3)],
         );
       },
+    );
+  }
+}
+
+/// GIF dikenali dari MIME (bila tersedia) atau ekstensi nama file.
+bool _isGif(AssetEntity asset) {
+  if (asset.type != AssetType.image) return false;
+  final mime = asset.mimeType?.toLowerCase();
+  if (mime != null && mime.isNotEmpty) return mime == 'image/gif';
+  return asset.title?.toLowerCase().endsWith('.gif') ?? false;
+}
+
+/// Badge "GIF" di kanan bawah tile, gaya sama dengan badge durasi video,
+/// agar GIF bisa dibedakan dari foto biasa.
+class _GifBadge extends StatelessWidget {
+  const _GifBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final media = GallieraColors.of(context);
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: media.onMedia,
+      fontWeight: FontWeight.w600,
+    );
+    return Semantics(
+      label: 'GIF',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: media.mediaScrim,
+          borderRadius: BorderRadius.circular(AppRadius.xs),
+        ),
+        child: Text('GIF', style: style),
+      ),
     );
   }
 }
