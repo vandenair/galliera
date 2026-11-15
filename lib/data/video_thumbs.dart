@@ -41,6 +41,16 @@ class VideoThumbs {
   static const _goodMean = 0.12;
   static const _goodStd = 0.05;
 
+  static bool _isGood(_Luma luma) =>
+      luma.mean >= _goodMean && luma.std >= _goodStd;
+
+  /// Jarak maju setelah frame pertama yang lolos (lewati sisa fade-in).
+  static const _settle = 0.5;
+
+  /// Naikkan bila aturan pemilihan frame berubah: hasil lama dibuang dan
+  /// video diperiksa ulang.
+  static const _cacheVersion = 2;
+
   /// Pekerjaan tertunda maksimum; yang lebih lama (tile sudah lewat saat
   /// scroll) dibuang dan diperiksa lagi saat terlihat kembali.
   static const _maxQueue = 12;
@@ -61,7 +71,14 @@ class VideoThumbs {
   Future<void> _ensureInit() => _init ??= () async {
     try {
       final base = await getApplicationCacheDirectory();
-      final dir = Directory('${base.path}/video_thumbs');
+      // Cache versi lama (aturan pemilihan frame sebelumnya) dihapus.
+      for (var v = 1; v < _cacheVersion; v++) {
+        final old = Directory(
+          '${base.path}/video_thumbs${v == 1 ? '' : '_v$v'}',
+        );
+        if (await old.exists()) await old.delete(recursive: true);
+      }
+      final dir = Directory('${base.path}/video_thumbs_v$_cacheVersion');
       await dir.create(recursive: true);
       _dir = dir;
       await for (final entity in dir.list()) {
@@ -209,8 +226,18 @@ class VideoThumbs {
       if (!await _extractSmallAt(input, probe, t)) continue;
       final luma = await _measure(await File(probe).readAsBytes());
       if (luma == null) continue;
-      if (luma.mean >= _goodMean && luma.std >= _goodStd) {
+      if (_isGood(luma)) {
         bestTime = t;
+        // Frame pertama yang lolos sering masih di ujung transisi hitam
+        // (fade-in): majukan sedikit bila frame sesudahnya juga bagus.
+        final later = t + _settle;
+        if (later < duration - 0.2 &&
+            await _extractSmallAt(input, probe, later)) {
+          final laterLuma = await _measure(await File(probe).readAsBytes());
+          if (laterLuma != null && _isGood(laterLuma)) {
+            bestTime = double.parse(later.toStringAsFixed(2));
+          }
+        }
         break;
       }
       final score = luma.mean + luma.std;
