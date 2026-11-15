@@ -56,6 +56,207 @@ beserta commit-nya.
 - **Usulan:** cek apakah versi media_kit lebih baru menangani hot restart;
   bila tidak, biarkan (khusus debug).
 
+### Audit P0 — pemolesan (15 Nov 2026)
+
+Audit statis per layar (Gambar, Album, viewer, pemutar, GIF, Info, Tag, mode
+pilih) terhadap aturan CLAUDE.md, DESIGN.md, status kosong/gagal/izin, mode
+gelap, dan font besar. Prioritas: **Tinggi** = rusak/terasa setiap hari,
+**Sedang** = terasa di kasus tertentu, **Rendah** = rapikan. Angka ukur HP
+ditambahkan setelah sesi ukur (lihat ISU-010 s.d. ISU-012).
+
+Yang sudah sesuai: semua `IconButton` punya `tooltip` (24/24); tile grid
+memakai `ValueKey` + `findChildIndexCallback`; change listener di-debounce
+1 detik + `silent`; `Player` di-`dispose()` dan dijeda lewat
+`didUpdateWidget`; `StreamBuilder` pemutar memakai `initialData`; simpan
+screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
+`flutter analyze` bersih.
+
+**Rencana ukur HP (belum dijalankan — ditunda, baterai HP 14%):**
+
+- Aplikasi terpasang = build debug → angka jank tidak bermakna. Ukur dengan
+  `flutter run --profile`.
+- `dumpsys gfxinfo` hanya pembanding kasar (frame Flutter digambar di
+  surface sendiri). Ukuran utama: pencatat frame **sementara** di `main.dart`
+  (`SchedulerBinding.addTimingsCallback`, tiap 2 detik ke logcat: jumlah
+  frame, p90 build/raster, % frame > 16 ms) — tidak di-commit, dihapus
+  setelah ukur. Perlu persetujuan pemilik sebelum dipasang.
+- Per skenario: `dumpsys gfxinfo com.example.galliera reset` → aksi → baca
+  gfxinfo; `dumpsys meminfo com.example.galliera` sebelum/sesudah.
+  Rekam log dulu (`adb logcat -G 16M` + capture background).
+- Skenario (pemilik melakukan satu per satu setelah aba-aba):
+  - **A** scroll cepat Gambar ±10 detik sampai jauh (beberapa loadMore) →
+    ISU-011.
+  - **B** swipe 10 foto besar di viewer → ISU-010.
+  - **C** buka video, ▶, munculkan kontrol, geser seek bar → ISU-013.
+  - **D** buka editor GIF pada video 4K → ISU-012.
+
+**Usulan sub-sesi (menunggu persetujuan + keluhan tambahan pemilik):**
+
+- **P1 Performa:** ISU-010, ISU-011, ISU-004 (jalur controller/grid yang
+  sama), ISU-012 bila ukur menunjukkan memori berat.
+- **P2:** ISU-001 (tanggal video/HEIC).
+- **P3 Alur:** ISU-005, 006, 008, 009, 013, 014.
+- **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
+
+### ISU-004 — Refresh memotong grid Gambar ke 120 item
+
+- **Jenis:** Fungsi · **Prioritas:** Tinggi · **Status:** Terbuka
+- **Gejala (dari kode, perlu dikonfirmasi di HP):** setelah scroll jauh
+  (lebih dari 120 item), kembali dari aplikasi lain atau menyimpan
+  screenshot/GIF membuat grid terpotong dan posisi scroll melompat ke bawah
+  daftar yang tersisa.
+- **Penyebab:** `refresh(silent: true)` (dipanggil `refreshOnResume` dan
+  change listener) memanggil `_loadFirstPage`, yang mengganti `feed.items`
+  dengan halaman 0 saja dan mengatur `page = 0`
+  (`lib/data/gallery_controller.dart`).
+- **Usulan:** refresh silent memuat ulang sebanyak item yang sudah termuat
+  (`(page + 1) × 120`, satu kueri range), lalu mempertahankan `page`/`hasMore`.
+
+### ISU-005 — Izin ditolak: tidak pulih dari Pengaturan, teks menyebut merek lain
+
+- **Jenis:** Fungsi / Alur · **Prioritas:** Tinggi · **Status:** Terbuka
+- **Gejala:** (1) izin diberikan lewat Pengaturan lalu kembali ke aplikasi →
+  tetap layar "Izinkan akses" (`refreshOnResume` mengabaikan status
+  `denied`). (2) Ditolak permanen → tombol "Izinkan" tidak melakukan apa-apa
+  (dialog sistem tidak muncul lagi; tidak ada jalan ke Pengaturan).
+  (3) Teks "…seperti Samsung Gallery" melanggar prinsip referensi-bukan-tiruan.
+  (4) Ikon `Icons.photo_library_outlined`, judul `headlineSmall` w700 di luar
+  token.
+- **Usulan:** saat resume dengan status `denied` → cek izin ulang tanpa
+  dialog; tombol kedua "Buka Pengaturan" (`PhotoManager.openSetting()`);
+  teks netral; ikon/tipe sesuai DESIGN.md.
+  Kode: `lib/widgets/permission_view.dart`, `gallery_controller.dart`.
+
+### ISU-006 — Video gagal putar / foto gagal decode tanpa status gagal
+
+- **Jenis:** Fungsi · **Prioritas:** Sedang · **Status:** Terbuka
+- **Gejala:** video dengan codec tidak didukung atau file rusak → layar hitam
+  (spinner/kontrol) tanpa pesan; tidak ada listener `player.stream.error`.
+  Foto rusak/format tak didukung → `Image.file` tanpa `errorBuilder`.
+  Poster video gagal → area kosong.
+- **Usulan:** status gagal seperti `_MissingFileView` ("Video tidak bisa
+  diputar" + Kembali), `errorBuilder` di viewer foto.
+  Kode: `lib/features/viewer/media_viewer_page.dart`.
+
+### ISU-007 — Badge durasi tanpa jam
+
+- **Jenis:** Fungsi · **Prioritas:** Sedang · **Status:** Terbuka
+- **Gejala:** video 1:05:00 tampil "05:00" di grid (`_DurationBadge` hanya
+  menit `% 60` dan detik).
+- **Usulan:** format `h:mm:ss` bila ≥ 1 jam. Kode: `lib/widgets/asset_tile.dart`.
+
+### ISU-008 — Cari nama file hanya di item yang sudah dimuat
+
+- **Jenis:** Fungsi · **Prioritas:** Sedang · **Status:** Terbuka
+- **Gejala:** item lama (di luar halaman yang sudah di-scroll) tidak muncul di
+  hasil cari nama; `loadMore` diblokir selama ada kata kunci.
+- **Usulan:** kueri MediaStore `title LIKE ?` (CustomFilter) untuk pencarian
+  nama, terpisah dari feed paging.
+
+### ISU-009 — Isi album folder tidak ikut berubah; gagal muat = "Album kosong"
+
+- **Jenis:** Fungsi / Alur · **Prioritas:** Sedang · **Status:** Terbuka
+- **Gejala:** album folder yang sedang dibuka (mis. Screenshot) tidak
+  menampilkan screenshot/GIF baru atau file yang dihapus aplikasi lain sampai
+  dibuka ulang (tidak ada `reloadOn` untuk folder). Gagal memuat album tampil
+  "Album kosong" (bukan status gagal). Panel Info yang gagal memuat
+  menampilkan "…" terus.
+- **Usulan:** album folder dengar perubahan galeri (silent, dengan pola
+  ISU-004); status gagal + "Coba lagi". Kode:
+  `lib/features/albums/album_detail_page.dart`, `album_entries.dart`,
+  `lib/features/info/info_sheet.dart`.
+
+### ISU-010 — Viewer foto: spinner tiap swipe, decode resolusi penuh
+
+- **Jenis:** Performa · **Prioritas:** Tinggi · **Status:** Terbuka
+- **Gejala:** tiap swipe ke foto, spinner tampil sebelum gambar; foto besar
+  muncul terlambat. Poster video pun kosong sampai siap.
+- **Penyebab:** `_ImageView` menunggu `asset.file` (FutureBuilder) lalu
+  `Image.file` tanpa batas ukuran → foto 48 MP di-decode penuh (±190 MB
+  RGBA, ±17× piksel layar 1152×2376). `PageView` tidak membangun halaman
+  tetangga sebelum terlihat. Tidak ada placeholder dari thumbnail grid.
+- **Usulan:** (1) tampilkan thumbnail grid (`ThumbnailCache`) seketika;
+  (2) gambar ukuran layar (`ResizeImage`, sisi panjang ≈ layar × dpr);
+  (3) resolusi penuh hanya saat zoom > ±1,5×; (4) siapkan halaman ±1
+  (`allowImplicitScrolling` / `precacheImage`); (5) future file disimpan di
+  State. Kode: `lib/features/viewer/media_viewer_page.dart`.
+- **Ukur:** memori (`dumpsys meminfo`) dan jank saat swipe 10 foto besar.
+
+### ISU-011 — Grid Gambar dibangun ulang penuh tiap notifikasi controller
+
+- **Jenis:** Performa · **Prioritas:** Sedang · **Status:** Terbuka
+- **Penyebab:** `ListenableBuilder(controller)` membungkus seluruh grid; tiap
+  `notifyListeners` (loadMore 2×/halaman, ringkasan album, ketik cari, ganti
+  kolom) menghitung ulang `GalleryGrouping.byDay` untuk semua item, peta
+  index, dan `selection.universe` (O(n)). `findChildIndexCallback` di Gambar
+  memakai `indexWhere` (O(n) per tile; isi album sudah memakai peta).
+  `AlbumDetailPage` ikut dibangun ulang tiap notifikasi controller hanya demi
+  `gridColumns`.
+- **Usulan:** memo hasil pengelompokan per daftar; peta id → index per
+  section; satu notifikasi per halaman; grid album mendengar kolom saja.
+  Tile: decode thumbnail 400 px dengan `cacheWidth` sesuai ukuran tile
+  (rendah).
+- **Ukur:** jank scroll cepat Gambar sampai ±1.000 item (beberapa loadMore).
+
+### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori
+
+- **Jenis:** Performa · **Prioritas:** Rendah–Sedang (tergantung ukur) ·
+  **Status:** Terbuka
+- **Penyebab:** 6 detik × 15 fps = 90 `ui.Image` 654 px (±1 MB tiap frame,
+  ±90 MB). Pemutar preview memakai `Timer.periodic`, bukan vsync.
+- **Usulan (bila ukur menunjukkan tekanan memori):** decode preview pada
+  ukuran area tampil, atau simpan JPEG terkompresi dan decode bergiliran;
+  ticker vsync. Kode: `lib/features/gif/gif_editor_page.dart`.
+- **Ukur:** `dumpsys meminfo` sebelum/sesudah membuka editor GIF video 4K.
+
+### ISU-013 — Seek bar pemutar: tanpa pratinjau saat digeser
+
+- **Jenis:** Alur · **Prioritas:** Sedang · **Status:** Terbuka
+- **Gejala:** menggeser slider tidak mengubah frame sampai jari dilepas;
+  angka waktu bergoyang (tanpa `tabularFigures`, `TextStyle` mentah, bukan
+  token). Thumb slider radius overlay 14 → target sentuh ±28 dp (cek di HP).
+- **Usulan:** seek berantai saat geser (pola scrub `_requestSeek`), label
+  `labelMedium` tabular, area sentuh slider ≥ 48 dp.
+  Kode: `lib/player/widgets/custom_video_control.dart`.
+
+### ISU-014 — Status kosong/gagal tanpa aksi lanjut
+
+- **Jenis:** Alur · **Prioritas:** Sedang · **Status:** Terbuka
+- **Gejala:** PRD meminta tiap status kosong/gagal punya satu aksi lanjut.
+  `EmptyGalleryView` hanya teks (Gambar, Favorit, tag, Cerita, album folder);
+  error galeri menampilkan `error.toString()` mentah (bahasa Inggris) tanpa
+  "Coba lagi". Tooltip tombol cari tetap "Cari" saat ikonnya menjadi ✕.
+- **Usulan:** `EmptyGalleryView` dengan ikon + teks `bodyMedium`
+  `onSurfaceVariant` + aksi opsional (Coba lagi / Lihat semua / Tambah item);
+  pesan error ramah; tooltip "Tutup pencarian".
+
+### ISU-015 — Ikon `Icons.*` dan gaya di luar token DESIGN.md
+
+- **Jenis:** Tampilan · **Prioritas:** Rendah · **Status:** Terbuka
+- **Ikon:** `custom_video_control.dart` (`replay_10`, `pause_circle_filled`,
+  `play_circle_fill`, `forward_10`), `pictures_page.dart` (`search`,
+  `close`), `permission_view.dart` (`photo_library_outlined`) →
+  `Symbols.*_rounded`.
+- **Gaya:** `EmptyGalleryView` `titleMedium` + alpha 0,6 (DESIGN:
+  `bodyMedium` `onSurfaceVariant`); `SectionHeader` Gambar dan judul Cerita
+  w700 (token 500); Cerita memakai alpha manual dan spasi 14/18/10 di luar
+  skala 4/8/12/16/24.
+- **Perlu keputusan pemilik:** (1) DESIGN.md menyebut *large top app bar*
+  (`headlineMedium`) untuk Gambar/Album, implementasi memakai app bar kecil.
+  (2) Nav bar dipasang di `bottomNavigationBar` tanpa `extendBody`, jadi grid
+  berhenti di atas bar (tidak mengalir di belakang bar mengambang).
+
+### ISU-016 — Font besar & landscape belum teruji
+
+- **Jenis:** Tampilan · **Prioritas:** Sedang · **Status:** Terbuka
+- **Risiko (dari kode):** editor GIF (kolom tinggi tetap: preview bisa
+  tergencet/overflow di landscape atau font besar); bilah atas pemutar
+  portrait berisi 6 tombol (judul tersisa ±60 dp di layar 360 dp); badge
+  durasi di grid 5 kolom; label toolbar mode pilih; baris sheet Info.
+- **Usulan:** uji HP dengan ukuran font & tampilan terbesar, mode gelap,
+  dan landscape; perbaiki yang meluap (scroll/`FittedBox`/menu ⋮ untuk
+  aksi pemutar yang kurang penting).
+
 ---
 
 ## Selesai
