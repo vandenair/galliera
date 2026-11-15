@@ -71,7 +71,21 @@ memakai `ValueKey` + `findChildIndexCallback`; change listener di-debounce
 screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 `flutter analyze` bersih.
 
-**Rencana ukur HP (belum dijalankan — ditunda, baterai HP 14%):**
+**Hasil ukur HP (15 Nov 2026, `flutter run --profile`, Impeller/Vulkan):**
+
+| Skenario | Frame > 16,7 ms | Memori (PSS) | Catatan |
+| --- | --- | --- | --- |
+| A scroll Gambar | ±2% (puncak 6%) | 200–290 MB | mulus → ISU-011 Rendah |
+| B swipe foto | 4–6%, raster maks 52 ms | +90 MB (foto kamera) | ISU-010 Tinggi |
+| C video 4K + kontrol | 0–1% | +140 MB (decoder mpv) | mulus |
+| D editor GIF 4K | 0–3% | puncak 571 MB, sesaat | ISU-012 Rendah |
+
+- Galliera berjalan di **60 Hz** walau layar HP 90 Hz (SurfaceFlinger: mode
+  60 fps saat aplikasi aktif) — kemungkinan kebijakan Huawei untuk aplikasi
+  pihak ketiga. Dicatat sebagai ISU-017 (Rendah).
+- Tidak ada kebocoran: keluar viewer → memori kembali ±210–295 MB.
+
+**Rencana ukur HP (sudah dijalankan, hasil di atas):**
 
 - Aplikasi terpasang = build debug → angka jank tidak bermakna. Ukur dengan
   `flutter run --profile`.
@@ -92,8 +106,9 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 **Usulan sub-sesi (menunggu persetujuan + keluhan tambahan pemilik):**
 
-- **P1 Performa:** ISU-010, ISU-011, ISU-004 (jalur controller/grid yang
-  sama), ISU-012 bila ukur menunjukkan memori berat.
+- **P1 Performa (diperbarui setelah ukur):** ISU-010 (utama) + ISU-004
+  (fungsi, jalur controller/grid). ISU-011, ISU-012, ISU-017 Rendah —
+  dikerjakan bila waktu cukup.
 - **P2:** ISU-001 (tanggal video/HEIC).
 - **P3 Alur:** ISU-005, 006, 008, 009, 013, 014.
 - **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
@@ -180,7 +195,10 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   (3) resolusi penuh hanya saat zoom > ±1,5×; (4) siapkan halaman ±1
   (`allowImplicitScrolling` / `precacheImage`); (5) future file disimpan di
   State. Kode: `lib/features/viewer/media_viewer_page.dart`.
-- **Ukur:** memori (`dumpsys meminfo`) dan jank saat swipe 10 foto besar.
+- **Ukur (15 Nov 2026, profile):** swipe foto yang baru dibuka: 4–6% frame
+  > 16,7 ms per 2 detik, raster maks 52 ms, build maks 30 ms (foto yang
+  sudah pernah tampil: 0%). Percobaan pertama (foto kamera): PSS +90 MB
+  dalam ±5 detik. **Prioritas tetap Tinggi.**
 
 ### ISU-011 — Grid Gambar dibangun ulang penuh tiap notifikasi controller
 
@@ -196,7 +214,9 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   section; satu notifikasi per halaman; grid album mendengar kolom saja.
   Tile: decode thumbnail 400 px dengan `cacheWidth` sesuai ukuran tile
   (rendah).
-- **Ukur:** jank scroll cepat Gambar sampai ±1.000 item (beberapa loadMore).
+- **Ukur (15 Nov 2026, profile):** scroll cepat ±24 detik: rata-rata ±2%
+  frame > 16,7 ms, lonjakan sesekali 4–6% (raster maks 39 ms), kemungkinan
+  saat loadMore. Terasa mulus. **Prioritas turun ke Rendah.**
 
 ### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori
 
@@ -207,7 +227,10 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **Usulan (bila ukur menunjukkan tekanan memori):** decode preview pada
   ukuran area tampil, atau simpan JPEG terkompresi dan decode bergiliran;
   ticker vsync. Kode: `lib/features/gif/gif_editor_page.dart`.
-- **Ukur:** `dumpsys meminfo` sebelum/sesudah membuka editor GIF video 4K.
+- **Ukur (15 Nov 2026, profile, video 4K):** puncak PSS 571 MB saat frame
+  diambil (+135 MB di atas pemutar), lalu turun ke ±435 MB (setara pemutar
+  terbuka) begitu preview siap; frame 0–3% > 16,7 ms. Tekanan memori hanya
+  sesaat. **Prioritas Rendah.**
 
 ### ISU-013 — Seek bar pemutar: tanpa pratinjau saat digeser
 
@@ -256,6 +279,16 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **Usulan:** uji HP dengan ukuran font & tampilan terbesar, mode gelap,
   dan landscape; perbaiki yang meluap (scroll/`FittedBox`/menu ⋮ untuk
   aksi pemutar yang kurang penting).
+
+### ISU-017 — Aplikasi berjalan 60 Hz di layar 90 Hz
+
+- **Jenis:** Performa · **Prioritas:** Rendah · **Status:** Terbuka
+- **Gejala (ukur 15 Nov 2026):** ±115–120 frame per 2 detik saat scroll;
+  SurfaceFlinger menunjukkan mode 60 fps walau mode 90 Hz tersedia dan
+  dipakai sistem.
+- **Usulan:** coba minta frame rate tinggi lewat `Surface.setFrameRate` /
+  `preferredDisplayModeId` di `MainActivity`; bila Huawei tetap membatasi
+  aplikasi pihak ketiga, biarkan.
 
 ---
 
