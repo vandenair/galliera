@@ -152,26 +152,33 @@ class GalleryController extends ChangeNotifier {
     filter = next;
     tagFilter = nextTag;
     notifyListeners();
-    if (filterLoading) unawaited(_loadFirstPage(_typeOf(next)));
+    if (filterLoading) unawaited(_reloadFeed(_typeOf(next)));
   }
 
-  /// Muat (ulang) halaman pertama satu feed. Isi lama tetap tampil sampai
-  /// yang baru siap (tanpa kedip).
-  Future<void> _loadFirstPage(RequestType type, {bool notify = true}) async {
+  /// Muat (ulang) satu feed. Feed yang belum termuat mengambil halaman
+  /// pertama; feed yang sudah termuat mengambil ulang semua halaman yang
+  /// sudah ada (`(page + 1) × pageSize`, satu kueri), agar refresh (resume,
+  /// simpan screenshot/GIF) tidak memotong grid ke 120 item dan posisi
+  /// scroll tidak melompat. Isi lama tetap tampil sampai yang baru siap.
+  Future<void> _reloadFeed(RequestType type, {bool notify = true}) async {
     final feed = _feeds[type]!;
     final generation = ++feed.generation;
+    final pages = feed.loaded ? feed.page + 1 : 1;
+    final count = pages * GalleryRepository.pageSize;
     List<AssetEntity> items;
     try {
-      items = await _repository.loadPage(type, 0);
+      items = pages == 1
+          ? await _repository.loadPage(type, 0)
+          : await _repository.loadRange(type, count);
     } catch (e) {
-      debugPrint('Muat halaman pertama gagal: $e');
+      debugPrint('Muat ulang feed gagal: $e');
       items = const [];
     }
     if (generation != feed.generation) return;
     feed
       ..items = items
-      ..page = 0
-      ..hasMore = items.length >= GalleryRepository.pageSize
+      ..page = pages - 1
+      ..hasMore = items.length >= count
       ..loaded = true
       ..loadingMore = false;
     if (notify) notifyListeners();
@@ -230,11 +237,11 @@ class GalleryController extends ChangeNotifier {
     try {
       albums = await _repository.loadAlbums();
       _importantFolders = null;
-      await _loadFirstPage(RequestType.common, notify: false);
+      await _reloadFeed(RequestType.common, notify: false);
       // Filter aktif (bila Foto/Video) ikut dimuat sebelum tampil.
       final type = _typeOf(filter);
       if (type != RequestType.common) {
-        await _loadFirstPage(type, notify: false);
+        await _reloadFeed(type, notify: false);
       }
       status = recents.isEmpty ? GalleryStatus.empty : GalleryStatus.ready;
     } catch (error) {
@@ -251,7 +258,7 @@ class GalleryController extends ChangeNotifier {
     final active = _typeOf(filter);
     await Future.wait([
       for (final type in const [RequestType.image, RequestType.video])
-        if (type != active) _loadFirstPage(type),
+        if (type != active) _reloadFeed(type),
     ]);
   }
 

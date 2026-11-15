@@ -122,6 +122,15 @@ class GalleryRepository {
     return path.getAssetListPaged(page: page, size: pageSize);
   }
 
+  /// [count] item pertama path "semua" jenis [type] dalam satu kueri.
+  /// Dipakai refresh agar item yang sudah termuat (beberapa halaman) tetap
+  /// utuh, bukan terpotong ke halaman pertama.
+  Future<List<AssetEntity>> loadRange(RequestType type, int count) async {
+    final path = await _pathFor(type);
+    if (path == null) return const [];
+    return path.getAssetListRange(start: 0, end: count);
+  }
+
   /// Satu halaman ([pageSize]) isi album.
   Future<List<AssetEntity>> assetsForAlbum(
     AssetPathEntity album, {

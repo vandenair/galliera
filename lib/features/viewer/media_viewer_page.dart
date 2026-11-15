@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
 import '../virtual_albums/add_to_album_sheet.dart';
 import '../../player/widgets/video_gesture_layer.dart';
+import '../../widgets/asset_tile.dart' show ThumbnailCache;
 import '../../widgets/favorite_button.dart';
 
 class MediaViewerPage extends StatefulWidget {
@@ -66,6 +68,11 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   final ValueNotifier<bool> _ambient = ValueNotifier(false);
 
   bool? _immersive;
+
+  /// Foto ukuran layar/zoom yang di-decode viewer ini. Masuk image cache
+  /// (swipe balik instan) dan dibuang saat viewer ditutup, agar memori
+  /// kembali seperti sebelum viewer dibuka.
+  final Set<ImageProvider> _decodedImages = {};
 
   /// Kecerahan & volume; kecerahan dikembalikan saat viewer ditutup.
   final VideoAdjustController _adjust = VideoAdjustController();
@@ -146,6 +153,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _ambient.dispose();
     _adjust.dispose();
     _pages.dispose();
+    for (final image in _decodedImages) {
+      unawaited(image.evict());
+    }
     // Kembalikan system bar & orientasi seperti semula.
     SystemChrome.setEnabledSystemUIMode(
       SystemUiMode.manual,
@@ -347,9 +357,17 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                   return GestureDetector(
                     key: ValueKey(asset.id),
                     onTap: _toggleBars,
-                    child: _ImageView(asset: asset),
+                    child: _ImageView(
+                      asset: asset,
+                      active: current,
+                      onImage: _decodedImages.add,
+                    ),
                   );
                 },
+                // Halaman ±1 dibangun di luar layar: file + decode foto
+                // tetangga sudah berjalan sebelum di-swipe. Video tetangga
+                // hanya memuat poster (pemutar baru dibuat saat ▶).
+                allowImplicitScrolling: true,
               ),
             ),
           ),
@@ -452,15 +470,94 @@ class _PreviewBottomBar extends StatelessWidget {
   }
 }
 
-class _ImageView extends StatelessWidget {
-  const _ImageView({required this.asset});
+/// Thumbnail grid (±400 px, rasio asli) dari [ThumbnailCache] sebagai
+/// placeholder seketika; null bila belum pernah tampil di grid.
+Widget? _cachedThumb(AssetEntity asset) {
+  final bytes = ThumbnailCache.get(ThumbnailCache.keyOf(asset));
+  if (bytes == null) return null;
+  return SizedBox.expand(
+    child: Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true),
+  );
+}
+
+/// Halaman foto di viewer.
+///
+/// Urutan tampil: thumbnail grid (seketika) → foto seukuran layar → saat
+/// di-zoom > 1,5×, versi resolusi tinggi. Foto tidak pernah di-decode
+/// resolusi penuh untuk tampilan 1× (aturan performa #4): foto 48 MP penuh
+/// ±190 MB RGBA, seukuran layar ±11 MB.
+class _ImageView extends StatefulWidget {
+  const _ImageView({
+    required this.asset,
+    required this.active,
+    required this.onImage,
+  });
 
   final AssetEntity asset;
+
+  /// Lapor gambar yang dipakai (untuk dibuang dari cache saat viewer
+  /// ditutup).
+  final ValueChanged<ImageProvider> onImage;
+
+  /// Halaman sedang tampil; false = tetangga yang disiapkan di luar layar.
+  final bool active;
+
+  @override
+  State<_ImageView> createState() => _ImageViewState();
+}
+
+class _ImageViewState extends State<_ImageView> {
+  /// Sisi panjang maksimal versi zoom (batas tekstur GPU umum).
+  static const _hiResLongest = 4096;
+  static const _zoomInScale = 1.5;
+  static const _zoomOutScale = 1.05;
+
+  late final Future<File?> _file = widget.asset.file;
+  late final Widget? _thumb = _cachedThumb(widget.asset);
+  final TransformationController _transform = TransformationController();
+
+  bool _zoomed = false;
+
+  /// Sudah pernah ada frame foto; setelah itu placeholder tidak dipakai lagi
+  /// (saat ganti ke versi zoom, foto lama tetap tampil — gaplessPlayback).
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _transform.addListener(_onTransform);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ImageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Halaman ditinggalkan (swipe): kembali ke 1×.
+    if (!widget.active && oldWidget.active) {
+      _transform.value = Matrix4.identity();
+    }
+  }
+
+  @override
+  void dispose() {
+    _transform.removeListener(_onTransform);
+    _transform.dispose();
+    super.dispose();
+  }
+
+  void _onTransform() {
+    final scale = _transform.value.getMaxScaleOnAxis();
+    // Histeresis: naik di > 1,5×, turun lagi baru di ±1×.
+    final zoomed = _zoomed ? scale > _zoomOutScale : scale > _zoomInScale;
+    if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
+  }
+
+  Widget _placeholder() =>
+      _thumb ?? const Center(child: CircularProgressIndicator());
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<File?>(
-      future: asset.file,
+      future: _file,
       builder: (context, snapshot) {
         final file = snapshot.data;
         if (file == null) {
@@ -469,12 +566,36 @@ class _ImageView extends StatelessWidget {
           if (snapshot.connectionState == ConnectionState.done) {
             return const _MissingFileView();
           }
-          return const Center(child: CircularProgressIndicator());
+          return _placeholder();
         }
+        // 1×: pas ukuran layar di orientasi sekarang (foto 4:3 di layar
+        // potret 1152×2376 → 1152×864, ±4 MB). Zoom: kotak 4096 px.
+        final media = MediaQuery.of(context);
+        final screen = media.size * media.devicePixelRatio;
+        final width = _zoomed ? _hiResLongest : screen.width.round();
+        final height = _zoomed ? _hiResLongest : screen.height.round();
+        final image = ResizeImage(
+          FileImage(file),
+          width: width,
+          height: height,
+          policy: ResizeImagePolicy.fit,
+        );
+        widget.onImage(image);
         return InteractiveViewer(
+          transformationController: _transform,
           minScale: 1,
           maxScale: 5,
-          child: Center(child: Image.file(file, fit: BoxFit.contain)),
+          child: SizedBox.expand(
+            child: Image(
+              image: image,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              frameBuilder: (context, child, frame, _) {
+                if (frame != null) _shown = true;
+                return _shown ? child : _placeholder();
+              },
+            ),
+          ),
         );
       },
     );
@@ -574,6 +695,7 @@ class _VideoPageState extends State<_VideoPage> {
 
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
   Future<Uint8List?>? _poster;
+  late final Widget? _thumb = _cachedThumb(widget.asset);
 
   /// Batas lapisan video saja (tanpa kontrol) untuk thumbnail screenshot
   /// instan dari layar dan ambient.
@@ -663,7 +785,10 @@ class _VideoPageState extends State<_VideoPage> {
       future: _poster,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
-        if (bytes == null) return const SizedBox.expand();
+        // Selama poster besar dimuat: thumbnail grid (bila ada).
+        if (bytes == null) {
+          return _thumb ?? const SizedBox.expand();
+        }
         return Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true);
       },
     );

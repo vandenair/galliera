@@ -106,26 +106,11 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 **Usulan sub-sesi (menunggu persetujuan + keluhan tambahan pemilik):**
 
-- **P1 Performa (diperbarui setelah ukur):** ISU-010 (utama) + ISU-004
-  (fungsi, jalur controller/grid). ISU-011, ISU-012, ISU-017 Rendah —
-  dikerjakan bila waktu cukup.
+- **P1 Performa — selesai 15 Nov 2026:** ISU-010 + ISU-004 (lihat bagian
+  Selesai). ISU-011, ISU-012, ISU-017 Rendah — dikerjakan bila waktu cukup.
 - **P2:** ISU-001 (tanggal video/HEIC).
 - **P3 Alur:** ISU-005, 006, 008, 009, 013, 014.
 - **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
-
-### ISU-004 — Refresh memotong grid Gambar ke 120 item
-
-- **Jenis:** Fungsi · **Prioritas:** Tinggi · **Status:** Terbuka
-- **Gejala (dari kode, perlu dikonfirmasi di HP):** setelah scroll jauh
-  (lebih dari 120 item), kembali dari aplikasi lain atau menyimpan
-  screenshot/GIF membuat grid terpotong dan posisi scroll melompat ke bawah
-  daftar yang tersisa.
-- **Penyebab:** `refresh(silent: true)` (dipanggil `refreshOnResume` dan
-  change listener) memanggil `_loadFirstPage`, yang mengganti `feed.items`
-  dengan halaman 0 saja dan mengatur `page = 0`
-  (`lib/data/gallery_controller.dart`).
-- **Usulan:** refresh silent memuat ulang sebanyak item yang sudah termuat
-  (`(page + 1) × 120`, satu kueri range), lalu mempertahankan `page`/`hasMore`.
 
 ### ISU-005 — Izin ditolak: tidak pulih dari Pengaturan, teks menyebut merek lain
 
@@ -180,25 +165,6 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   ISU-004); status gagal + "Coba lagi". Kode:
   `lib/features/albums/album_detail_page.dart`, `album_entries.dart`,
   `lib/features/info/info_sheet.dart`.
-
-### ISU-010 — Viewer foto: spinner tiap swipe, decode resolusi penuh
-
-- **Jenis:** Performa · **Prioritas:** Tinggi · **Status:** Terbuka
-- **Gejala:** tiap swipe ke foto, spinner tampil sebelum gambar; foto besar
-  muncul terlambat. Poster video pun kosong sampai siap.
-- **Penyebab:** `_ImageView` menunggu `asset.file` (FutureBuilder) lalu
-  `Image.file` tanpa batas ukuran → foto 48 MP di-decode penuh (±190 MB
-  RGBA, ±17× piksel layar 1152×2376). `PageView` tidak membangun halaman
-  tetangga sebelum terlihat. Tidak ada placeholder dari thumbnail grid.
-- **Usulan:** (1) tampilkan thumbnail grid (`ThumbnailCache`) seketika;
-  (2) gambar ukuran layar (`ResizeImage`, sisi panjang ≈ layar × dpr);
-  (3) resolusi penuh hanya saat zoom > ±1,5×; (4) siapkan halaman ±1
-  (`allowImplicitScrolling` / `precacheImage`); (5) future file disimpan di
-  State. Kode: `lib/features/viewer/media_viewer_page.dart`.
-- **Ukur (15 Nov 2026, profile):** swipe foto yang baru dibuka: 4–6% frame
-  > 16,7 ms per 2 detik, raster maks 52 ms, build maks 30 ms (foto yang
-  sudah pernah tampil: 0%). Percobaan pertama (foto kamera): PSS +90 MB
-  dalam ±5 detik. **Prioritas tetap Tinggi.**
 
 ### ISU-011 — Grid Gambar dibangun ulang penuh tiap notifikasi controller
 
@@ -293,6 +259,42 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 ---
 
 ## Selesai
+
+### ISU-010 — Viewer foto: spinner tiap swipe, decode resolusi penuh
+
+- **Jenis:** Performa · **Status:** Selesai (P1, 15 Nov 2026, lolos uji HP)
+- **Gejala:** tiap swipe ke foto, spinner tampil sebelum gambar; foto 48 MP
+  di-decode penuh (±190 MB RGBA); 4–6% frame > 16,7 ms, raster maks 52 ms.
+- **Solusi** (`lib/features/viewer/media_viewer_page.dart`):
+  - Thumbnail grid (`ThumbnailCache`, rasio asli) tampil seketika sebagai
+    placeholder; juga untuk poster video selama poster besar dimuat.
+  - Foto di-decode pas ukuran layar di orientasi sekarang (`ResizeImage`
+    fit, foto 4:3 di layar potret → 1152×864 ±4 MB). Percobaan pertama
+    memakai kotak sisi-panjang × sisi-panjang → 615 MB; jangan diulang.
+  - Zoom > 1,5× → versi kotak 4096 px (histeresis: kembali di ±1×); zoom
+    di-reset saat halaman ditinggalkan.
+  - Halaman ±1 disiapkan (`allowImplicitScrolling`); future file disimpan di
+    State.
+  - Gambar yang di-decode viewer dibuang dari image cache saat viewer
+    ditutup (tanpa ini memori tertahan ±100 MB setelah keluar).
+- **Ukur ulang (profile):** swipe 10 foto lama 0% frame > 16,7 ms, raster
+  maks 9 ms; tanpa spinner. Memori di grid 248 MB → keluar viewer 237 MB
+  (GL kembali 34 MB).
+- **Catatan:** pemutar video yang dijeda tetap hidup selama halamannya
+  tetangga (±1) halaman aktif — dibuang setelah 2 swipe menjauh.
+  Swipe tepat setelah memotret 10 foto baru: 8–25% jank (refresh grid +
+  HP hangat setelah kamera); tidak terulang pada foto lama. Pantau saja.
+
+### ISU-004 — Refresh memotong grid Gambar ke 120 item
+
+- **Jenis:** Fungsi · **Status:** Selesai (P1, 15 Nov 2026, lolos uji HP)
+- **Gejala:** setelah scroll jauh, kembali dari aplikasi lain / simpan
+  screenshot memotong grid ke 120 item dan posisi scroll melompat.
+- **Solusi:** `_loadFirstPage` → `_reloadFeed`: feed yang sudah termuat
+  memuat ulang `(page + 1) × 120` item dalam satu kueri
+  (`GalleryRepository.loadRange`, `getAssetListRange`), `page`/`hasMore`
+  dipertahankan. Berlaku untuk feed aktif dan feed Foto/Video yang
+  di-prefetch.
 
 ### ISU-002 — Preview trim GIF lama loading
 
