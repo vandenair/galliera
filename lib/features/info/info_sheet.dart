@@ -47,6 +47,9 @@ class _InfoSheetState extends State<_InfoSheet> {
 
   late AssetEntity _asset = widget.asset;
   MediaFileInfo? _info;
+
+  /// Pemuatan info selesai (berhasil atau gagal): "…" berganti "—".
+  bool _infoLoaded = false;
   bool _busy = false;
 
   bool get _isVideo => _asset.type == AssetType.video;
@@ -59,7 +62,12 @@ class _InfoSheetState extends State<_InfoSheet> {
 
   Future<void> _loadInfo() async {
     final info = await MediaEdit.info(_asset);
-    if (mounted) setState(() => _info = info);
+    if (mounted) {
+      setState(() {
+        _info = info;
+        _infoLoaded = true;
+      });
+    }
   }
 
   String get _fileName => _info?.name ?? _asset.title ?? '';
@@ -197,7 +205,9 @@ class _InfoSheetState extends State<_InfoSheet> {
       _InfoRow(
         icon: Symbols.data_usage_rounded,
         label: 'Ukuran',
-        value: info == null ? '…' : InfoFormat.size(info.size),
+        value: info == null
+            ? (_infoLoaded ? '—' : '…')
+            : InfoFormat.size(info.size),
       ),
       _InfoRow(
         icon: Symbols.aspect_ratio_rounded,
@@ -217,7 +227,7 @@ class _InfoSheetState extends State<_InfoSheet> {
       _InfoRow(
         icon: Symbols.folder_rounded,
         label: 'Folder',
-        value: info == null ? '…' : (info.folder ?? '—'),
+        value: info == null ? (_infoLoaded ? '—' : '…') : (info.folder ?? '—'),
       ),
     ];
 

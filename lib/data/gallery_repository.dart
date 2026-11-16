@@ -102,6 +102,7 @@ class GalleryRepository {
         albums = await _queryAlbums();
       }
     }
+    _searchPathKey = null;
     _paths
       ..clear()
       ..[RequestType.common] =
@@ -138,6 +139,69 @@ class GalleryRepository {
     final path = await _pathFor(type);
     if (path == null) return const [];
     return path.getAssetListRange(start: 0, end: count);
+  }
+
+  // ------------------------------------------------------- cari nama file
+
+  /// Path "semua" jenis [type] yang disaring nama file berisi [query].
+  /// Satu path di-cache (kueri terakhir); dibuang saat [loadAlbums].
+  AssetPathEntity? _searchPath;
+  String? _searchPathKey;
+
+  /// Pola `LIKE` aman: tanda kutip digandakan, `%` `_` `\` di-escape.
+  static String likePattern(String query) {
+    final escaped = query
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_')
+        .replaceAll("'", "''");
+    return "'%$escaped%'";
+  }
+
+  Future<AssetPathEntity?> _searchPathFor(
+    RequestType type,
+    String query,
+  ) async {
+    final key = '${type.value}|$query';
+    if (key == _searchPathKey) return _searchPath;
+    final where =
+        "${_where(type)} AND _display_name LIKE ${likePattern(query)} "
+        r"ESCAPE '\'";
+    final paths = await PhotoManager.getAssetPathList(
+      type: type,
+      hasAll: true,
+      onlyAll: true,
+      filterOption: CustomFilter.sql(
+        where: where,
+        orderBy: _useTakenOrder
+            ? const [OrderByItem.desc(_takenOrder), OrderByItem.desc('_id')]
+            : const [OrderByItem.desc('date_added'), OrderByItem.desc('_id')],
+      )..needTitle = true,
+    );
+    _searchPathKey = key;
+    return _searchPath = paths.firstOrNull;
+  }
+
+  /// [count] hasil pertama pencarian nama (urutan sama dengan grid).
+  Future<List<AssetEntity>> searchRange(
+    RequestType type,
+    String query,
+    int count,
+  ) async {
+    final path = await _searchPathFor(type, query);
+    if (path == null) return const [];
+    return path.getAssetListRange(start: 0, end: count);
+  }
+
+  /// Halaman [page] hasil pencarian nama.
+  Future<List<AssetEntity>> searchPage(
+    RequestType type,
+    String query,
+    int page,
+  ) async {
+    final path = await _searchPathFor(type, query);
+    if (path == null) return const [];
+    return path.getAssetListPaged(page: page, size: pageSize);
   }
 
   /// Satu halaman ([pageSize]) isi album.

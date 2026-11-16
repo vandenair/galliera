@@ -82,7 +82,7 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   Selesai). ISU-011, ISU-012, ISU-017 Rendah — dikerjakan bila waktu cukup.
 - **P2 — selesai 16 Nov 2026:** ISU-001 (tanggal video/HEIC).
 - **P3 Alur:** dipecah — **P3a selesai 16 Nov 2026** (ISU-005, 006, 014);
-  P3b ISU-009 + ISU-008 (data); P3c ISU-013 (seek bar).
+  **P3b selesai 16 Nov 2026** (ISU-009, 008); P3c ISU-013 (seek bar).
 - **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
 - **P5 Keluhan pemilik (terakhir):** keluhan tampilan & alur dari pemilik
   dikumpulkan di sini setelah P4, dicatat sebagai ISU baru lalu dikerjakan.
@@ -93,27 +93,6 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **Gejala:** video 1:05:00 tampil "05:00" di grid (`_DurationBadge` hanya
   menit `% 60` dan detik).
 - **Usulan:** format `h:mm:ss` bila ≥ 1 jam. Kode: `lib/widgets/asset_tile.dart`.
-
-### ISU-008 — Cari nama file hanya di item yang sudah dimuat
-
-- **Jenis:** Fungsi · **Prioritas:** Sedang · **Status:** Terbuka
-- **Gejala:** item lama (di luar halaman yang sudah di-scroll) tidak muncul di
-  hasil cari nama; `loadMore` diblokir selama ada kata kunci.
-- **Usulan:** kueri MediaStore `title LIKE ?` (CustomFilter) untuk pencarian
-  nama, terpisah dari feed paging.
-
-### ISU-009 — Isi album folder tidak ikut berubah; gagal muat = "Album kosong"
-
-- **Jenis:** Fungsi / Alur · **Prioritas:** Sedang · **Status:** Terbuka
-- **Gejala:** album folder yang sedang dibuka (mis. Screenshot) tidak
-  menampilkan screenshot/GIF baru atau file yang dihapus aplikasi lain sampai
-  dibuka ulang (tidak ada `reloadOn` untuk folder). Gagal memuat album tampil
-  "Album kosong" (bukan status gagal). Panel Info yang gagal memuat
-  menampilkan "…" terus.
-- **Usulan:** album folder dengar perubahan galeri (silent, dengan pola
-  ISU-004); status gagal + "Coba lagi". Kode:
-  `lib/features/albums/album_detail_page.dart`, `album_entries.dart`,
-  `lib/features/info/info_sheet.dart`.
 
 ### ISU-011 — Grid Gambar dibangun ulang penuh tiap notifikasi controller
 
@@ -197,6 +176,33 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 ---
 
 ## Selesai
+
+### ISU-009 — Isi album folder tidak ikut berubah; gagal muat = "Album kosong"
+
+- **Jenis:** Fungsi / Alur · **Status:** Selesai (P3b, 16 Nov 2026, lolos uji HP)
+- **Gejala:** album folder yang sedang dibuka tidak menampilkan file baru /
+  yang dihapus aplikasi lain sampai dibuka ulang; gagal muat tampil "Album
+  kosong"; panel Info gagal muat menampilkan "…" terus.
+- **Solusi:** `GalleryController.libraryChanges` (naik tiap refresh silent:
+  perubahan MediaStore ter-debounce atau resume) menjadi `reloadOn` album
+  folder — terpisah dari `notifyListeners` (ketik cari / ganti kolom tidak
+  memicu muat ulang). Muat ulang mengambil semua halaman yang sudah termuat
+  (`loadCount`, `getAssetListRange`, pola ISU-004). Gagal muat pertama →
+  "Album tidak bisa dimuat" + Coba lagi; gagal muat ulang → isi lama tetap.
+  Info gagal → "—".
+
+### ISU-008 — Cari nama file hanya di item yang sudah dimuat
+
+- **Jenis:** Fungsi · **Status:** Selesai (P3b, 16 Nov 2026, lolos uji HP)
+- **Gejala:** item di luar halaman yang sudah di-scroll tidak muncul di hasil
+  cari nama; `loadMore` diblokir selama ada kata kunci.
+- **Solusi:** feed cari nama sendiri di controller: kueri MediaStore
+  `_display_name LIKE '%…%' ESCAPE ''` (kutip digandakan, `% _ \`
+  di-escape) + syarat jenis media/`_size > 0` + urutan grid, dipaging 120,
+  debounce 300 ms, hasil usang dibuang (generation). Mengikuti chip
+  Semua/Foto/Video dan refresh galeri. Selagi menunggu: saringan lokal;
+  bila kosong → spinner (tanpa kedip "Tidak ada yang cocok"). Kueri gagal →
+  saringan lokal. `#tag`, Favorit, Tag tetap alur lamanya.
 
 ### ISU-005 — Izin ditolak: tidak pulih dari Pengaturan, teks menyebut merek lain
 

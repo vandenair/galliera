@@ -77,8 +77,77 @@ class GalleryController extends ChangeNotifier {
   /// Isi grid Gambar untuk filter Semua/Foto/Video.
   List<AssetEntity> get filteredAssets => _current.items;
 
-  bool get hasMore => _current.hasMore;
-  bool get isLoadingMore => _current.loadingMore;
+  /// Feed paging yang sedang tampil: hasil cari nama, atau feed filter.
+  _Feed get _shown => _nameSearchActive && _search.loaded ? _search : _current;
+
+  bool get hasMore => _shown.hasMore;
+  bool get isLoadingMore => _shown.loadingMore;
+
+  // ------------------------------------------------- cari nama (ISU-008)
+
+  /// Hasil cari nama dari MediaStore (semua item, bukan hanya yang sudah
+  /// termuat di grid), dipaging seperti feed biasa.
+  final _Feed _search = _Feed();
+  Timer? _searchDebounce;
+
+  /// Cari nama file aktif (bukan `#tag`, bukan Favorit/Tag yang menyaring
+  /// daftarnya sendiri).
+  bool get _nameSearchActive =>
+      searchQuery.trim().isNotEmpty && !isTagSearch && !usesOwnList;
+
+  /// Cari nama sedang menunggu hasil pertama dari MediaStore.
+  bool get searchPending => _nameSearchActive && !_search.loaded;
+
+  /// Jalankan ulang kueri cari nama. [keepCount] = muat ulang sebanyak hasil
+  /// yang sudah termuat (refresh galeri), bukan halaman pertama saja.
+  Future<void> _runSearch({bool keepCount = false}) async {
+    if (!_nameSearchActive) return;
+    final feed = _search;
+    final generation = ++feed.generation;
+    final query = searchQuery.trim();
+    final type = _typeOf(filter);
+    final pages = keepCount && feed.loaded ? feed.page + 1 : 1;
+    final count = pages * GalleryRepository.pageSize;
+    List<AssetEntity> items;
+    try {
+      items = await _repository.searchRange(type, query, count);
+    } catch (e) {
+      // Kueri ditolak: pakai saringan item yang sudah termuat.
+      debugPrint('Cari nama gagal: $e');
+      items = applySearch(filteredAssets);
+      if (generation != feed.generation) return;
+      feed
+        ..items = items
+        ..hasMore = false
+        ..loaded = true;
+      notifyListeners();
+      return;
+    }
+    if (generation != feed.generation) return;
+    feed
+      ..items = items
+      ..page = pages - 1
+      ..hasMore = items.length >= count
+      ..loaded = true
+      ..loadingMore = false;
+    notifyListeners();
+  }
+
+  /// Kata kunci / filter berubah: hasil lama tidak berlaku. Selama kueri
+  /// baru berjalan grid menampilkan saringan item yang sudah termuat.
+  void _scheduleSearch() {
+    _searchDebounce?.cancel();
+    _search
+      ..generation += 1
+      ..loaded = false
+      ..items = const []
+      ..loadingMore = false;
+    if (!_nameSearchActive) return;
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 300),
+      () => unawaited(_runSearch()),
+    );
+  }
 
   /// Feed filter aktif belum pernah termuat (jarang: prefetch belum selesai).
   bool get filterLoading => !usesOwnList && !_current.loaded;
@@ -130,11 +199,20 @@ class GalleryController extends ChangeNotifier {
   static const _gridColumnsKey = 'grid_columns_v1';
   int gridColumns = 4;
 
+  /// Naik setiap kali isi galeri dimuat ulang karena berubah (perubahan
+  /// MediaStore yang di-debounce, atau kembali ke aplikasi). Didengar halaman
+  /// yang memuat isinya sendiri (isi album folder) — terpisah dari
+  /// [notifyListeners] yang juga berbunyi saat ketik cari / ganti kolom.
+  final ValueNotifier<int> libraryChanges = ValueNotifier(0);
+
   // Debounce untuk perubahan galeri (mis. setelah simpan screenshot/GIF),
   // agar satu burst notifikasi tidak memicu banyak refresh beruntun.
   Timer? _changeDebounce;
 
-  List<AssetEntity> get visibleRecents => applySearch(filteredAssets);
+  List<AssetEntity> get visibleRecents {
+    if (_nameSearchActive && _search.loaded) return _search.items;
+    return applySearch(filteredAssets);
+  }
 
   /// Saring [assets] dengan kata kunci pencarian (nama file).
   List<AssetEntity> applySearch(List<AssetEntity> assets) {
@@ -151,6 +229,8 @@ class GalleryController extends ChangeNotifier {
     if (next == filter && nextTag == tagFilter) return;
     filter = next;
     tagFilter = nextTag;
+    // Hasil cari nama mengikuti chip (Semua / Foto / Video).
+    if (searchQuery.trim().isNotEmpty) _scheduleSearch();
     notifyListeners();
     if (filterLoading) unawaited(_reloadFeed(_typeOf(next)));
   }
@@ -289,6 +369,10 @@ class GalleryController extends ChangeNotifier {
       _fail(error);
     }
     notifyListeners();
+    if (silent) {
+      libraryChanges.value++;
+      unawaited(_runSearch(keepCount: true));
+    }
     unawaited(_loadAlbumSummaries());
     // Feed filter lain dimuat di background agar ganti chip instan.
     unawaited(_prefetchOtherFeeds());
@@ -338,6 +422,7 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> loadMore() async {
+    if (_nameSearchActive) return _loadMoreSearch();
     final feed = _current;
     if (usesOwnList ||
         !feed.loaded ||
@@ -394,12 +479,47 @@ class GalleryController extends ChangeNotifier {
     }());
   }
 
+  Future<void> _loadMoreSearch() async {
+    final feed = _search;
+    if (!feed.loaded || !feed.hasMore || feed.loadingMore) return;
+    final generation = feed.generation;
+    final query = searchQuery.trim();
+    feed.loadingMore = true;
+    notifyListeners();
+    try {
+      final nextPage = feed.page + 1;
+      final extra = await _repository.searchPage(
+        _typeOf(filter),
+        query,
+        nextPage,
+      );
+      if (generation != feed.generation) return;
+      feed
+        ..items = [...feed.items, ...extra]
+        ..hasMore = extra.length >= GalleryRepository.pageSize
+        ..page = nextPage;
+    } catch (e) {
+      debugPrint('Muat lanjutan cari gagal: $e');
+    } finally {
+      if (generation == feed.generation) feed.loadingMore = false;
+      notifyListeners();
+    }
+  }
+
   void setSearch(String value) {
+    final changed = value.trim() != searchQuery.trim();
     searchQuery = value;
+    if (changed) _scheduleSearch();
     notifyListeners();
   }
 
   Future<void> openLimitedPicker() => _repository.openLimitedPicker();
+
+  /// [count] item pertama isi album (muat ulang tanpa memotong paging).
+  Future<List<AssetEntity>> assetsForAlbumCount(
+    AssetPathEntity album,
+    int count,
+  ) => album.getAssetListRange(start: 0, end: count);
 
   /// Satu halaman isi album (per [GalleryRepository.pageSize]).
   Future<List<AssetEntity>> assetsForAlbum(
@@ -412,6 +532,8 @@ class GalleryController extends ChangeNotifier {
   @override
   void dispose() {
     _changeDebounce?.cancel();
+    _searchDebounce?.cancel();
+    libraryChanges.dispose();
     _repository.dispose();
     super.dispose();
   }

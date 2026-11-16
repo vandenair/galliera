@@ -32,6 +32,7 @@ class AlbumDetailPage extends StatefulWidget {
     this.emptyMessage = 'Album kosong',
     this.reloadOn,
     this.loadPage,
+    this.loadCount,
     this.virtualAlbumId,
   });
 
@@ -52,6 +53,11 @@ class AlbumDetailPage extends StatefulWidget {
   /// berikutnya dimuat saat scroll (atau swipe di viewer) mendekati ujung.
   final Future<List<AssetEntity>> Function(int page)? loadPage;
 
+  /// Bila diberikan (bersama [loadPage]), muat ulang mengambil semua item
+  /// yang sudah termuat (`count` item pertama, satu kueri) agar grid tidak
+  /// terpotong ke halaman pertama dan posisi scroll tetap.
+  final Future<List<AssetEntity>> Function(int count)? loadCount;
+
   /// Bila diberikan, halaman ini isi album virtual: judul mengikuti nama
   /// album, ada tombol tambah item, menu Ganti nama / Hapus album, dan aksi
   /// Keluarkan di mode pilih.
@@ -64,6 +70,9 @@ class AlbumDetailPage extends StatefulWidget {
 class _AlbumDetailPageState extends State<AlbumDetailPage> {
   List<AssetEntity>? _assets;
   int _generation = 0;
+
+  /// Pemuatan pertama gagal (belum ada isi untuk ditampilkan).
+  bool _failed = false;
 
   // Paging album folder.
   int _page = 0;
@@ -91,22 +100,33 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   Future<void> _load() async {
     final generation = ++_generation;
     final known = {for (final a in _assets ?? const <AssetEntity>[]) a.id: a};
+    // Sudah lebih dari satu halaman: ambil ulang semuanya sekaligus.
+    final loadCount = widget.loadCount;
+    final pages = loadCount != null && _assets != null ? _page + 1 : 1;
+    final count = pages * GalleryRepository.pageSize;
     try {
-      final assets = await widget.loadAssets(known);
+      final assets = pages > 1
+          ? await loadCount!(count)
+          : await widget.loadAssets(known);
       if (!mounted || generation != _generation) return;
       setState(() {
         _assets = assets;
-        _page = 0;
-        _hasMore =
-            widget.loadPage != null &&
-            assets.length >= GalleryRepository.pageSize;
+        _failed = false;
+        _page = pages - 1;
+        _hasMore = widget.loadPage != null && assets.length >= count;
       });
     } catch (e) {
       debugPrint('Muat album gagal: $e');
+      // Isi lama tetap tampil bila muat ulang gagal.
       if (mounted && generation == _generation && _assets == null) {
-        setState(() => _assets = const []);
+        setState(() => _failed = true);
       }
     }
+  }
+
+  void _retry() {
+    setState(() => _failed = false);
+    _load();
   }
 
   /// Muat halaman berikutnya (album folder). Hasil usang dibuang.
@@ -337,7 +357,14 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                 )
               : const SizedBox.shrink(),
         ),
-        body: assets == null
+        body: assets == null && _failed
+            ? EmptyGalleryView(
+                icon: Symbols.error_rounded,
+                message: 'Album tidak bisa dimuat',
+                actionLabel: 'Coba lagi',
+                onAction: _retry,
+              )
+            : assets == null
             ? const Center(child: CircularProgressIndicator())
             : assets.isEmpty
             ? _emptyView()

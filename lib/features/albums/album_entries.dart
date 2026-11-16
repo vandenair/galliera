@@ -60,8 +60,12 @@ class AlbumEntries {
         title: name,
         controller: controller,
         favorites: favorites,
+        // Ikut berubah saat galeri berubah (screenshot/GIF baru, file
+        // dihapus aplikasi lain) tanpa membuka ulang album.
+        reloadOn: controller.libraryChanges,
         loadAssets: (_) => controller.assetsForAlbum(album),
         loadPage: (page) => controller.assetsForAlbum(album, page: page),
+        loadCount: (count) => controller.assetsForAlbumCount(album, count),
       ),
     );
   }

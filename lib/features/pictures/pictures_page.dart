@@ -348,7 +348,11 @@ class _PicturesPageState extends State<PicturesPage>
           switching = _favoriteAssets == null;
         } else {
           assets = controller.visibleRecents;
-          switching = controller.filterLoading;
+          // Saringan lokal kosong selagi kueri cari berjalan: tunggu hasil
+          // (jangan sempat tampil "Tidak ada yang cocok").
+          switching =
+              controller.filterLoading ||
+              (assets.isEmpty && controller.searchPending);
         }
         final sections = GalleryGrouping.byDay(assets);
         final limited = controller.permission?.isLimited ?? false;
