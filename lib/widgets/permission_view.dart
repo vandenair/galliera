@@ -137,12 +137,7 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              title,
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-            ),
+            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
           ),
           ?trailing,
         ],

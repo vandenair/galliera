@@ -348,9 +348,13 @@ class _DurationBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ≥ 1 jam: h:mm:ss (1:05:00), selain itu mm:ss.
     final duration = Duration(seconds: seconds);
     final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
     final secs = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final text = duration.inHours > 0
+        ? '${duration.inHours}:$minutes:$secs'
+        : '$minutes:$secs';
 
     final media = GallieraColors.of(context);
     final style = Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -359,6 +363,20 @@ class _DurationBadge extends StatelessWidget {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
+    // Tile tidak ikut membesar dengan ukuran font sistem; tanpa batas, badge
+    // `1:05:00` meluap di grid 5 kolom pada font terbesar (ISU-016).
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.15,
+      child: _badgeBox(context, media, style, text),
+    );
+  }
+
+  Widget _badgeBox(
+    BuildContext context,
+    GallieraColors media,
+    TextStyle? style,
+    String text,
+  ) {
     return Container(
       padding: const EdgeInsets.fromLTRB(2, 1, 6, 1),
       decoration: BoxDecoration(
@@ -375,7 +393,7 @@ class _DurationBadge extends StatelessWidget {
             color: media.onMedia,
           ),
           const SizedBox(width: 2),
-          Text('$minutes:$secs', style: style),
+          Text(text, style: style),
         ],
       ),
     );

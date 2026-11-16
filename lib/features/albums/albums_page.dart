@@ -216,7 +216,12 @@ class AlbumsPage extends StatelessWidget {
                 ),
               ),
             ],
-            const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xl)),
+            // Ruang nav bar mengambang (Scaffold shell extendBody).
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: AppSpacing.xl + MediaQuery.paddingOf(context).bottom,
+              ),
+            ),
           ],
         );
       },

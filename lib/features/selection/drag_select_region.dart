@@ -134,12 +134,15 @@ class _DragSelectRegionState extends State<DragSelectRegion> {
   void _updateAutoScroll(double localY) {
     final box = context.findRenderObject();
     if (box is! RenderBox) return;
-    final height = box.size.height;
+    // Area di belakang bar bawah (shell extendBody) tidak dihitung: zona
+    // auto-scroll bawah berada tepat di atas toolbar mode pilih.
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final bottom = box.size.height - bottomInset;
     if (localY < _edge) {
       _speed = -_maxSpeed * ((_edge - localY) / _edge).clamp(0.0, 1.0);
-    } else if (localY > height - _edge) {
+    } else if (localY > bottom - _edge) {
       _speed =
-          _maxSpeed * ((localY - (height - _edge)) / _edge).clamp(0.0, 1.0);
+          _maxSpeed * ((localY - (bottom - _edge)) / _edge).clamp(0.0, 1.0);
     } else {
       _speed = 0;
     }

@@ -39,8 +39,8 @@ Semua pasangan teks lolos kontras 4.5:1.
 
 | Style | Ukuran / tinggi baris / weight | Dipakai untuk |
 | --- | --- | --- |
-| headlineMedium | 28 / 36 / 500 | Judul tab utama (large top app bar) |
-| titleLarge | 22 / 28 / 500 | Judul app bar kecil, judul sheet |
+| headlineMedium | 28 / 36 / 500 | Cadangan (tidak dipakai untuk judul tab — tab utama memakai app bar kecil) |
+| titleLarge | 22 / 28 / 500 | Judul app bar (termasuk tab Gambar/Album/Cerita), judul sheet |
 | titleMedium | 16 / 24 / 500 | Header tanggal, judul section |
 | bodyLarge | 16 / 24 / 400 | Input cari, list |
 | bodyMedium | 14 / 20 / 400 | Teks isi, status kosong |
@@ -58,9 +58,9 @@ Semua pasangan teks lolos kontras 4.5:1.
 
 | Layar | Komponen |
 | --- | --- |
-| Gambar | Large top app bar (judul + icon button Pilih, Lainnya), Search bar "Cari di Galeri atau #tag", filter chips (Semua, Video, Favorit, tag), header tanggal + jumlah item, grid 4 kolom (bisa pinch 3/4/5), badge durasi video, ikon hati favorit, fast scroller dengan label bulan |
-| Album | Large top app bar (Tambah, Cari, Lainnya), section "Album penting" + text button "Lihat semua", grid 3 kolom kartu (cover radius 12, nama + jumlah di bawah, ikon jenis di atas scrim), section "Album saya" dengan kartu grup bertumpuk |
-| Navigasi | Navigation bar MD3 versi mengambang: margin samping 40, bawah 16, tinggi 68, radius 28, `surfaceContainerHigh` + elevation-3; 3 destinasi berlabel; aktif = ikon terisi dalam kapsul 64×32 `primaryContainer` (indikator standar `NavigationBar` MD3); label aktif tebal `onSurface`, tidak aktif `onSurfaceVariant` |
+| Gambar | App bar kecil menempel (judul + icon button Cari, Pilih), Search bar "Cari di Galeri atau #tag", filter chips (Semua, Video, Favorit, tag), header tanggal + jumlah item, grid 4 kolom (bisa pinch 3/4/5), badge durasi video, ikon hati favorit, fast scroller dengan label bulan |
+| Album | App bar kecil menempel (Buat), section "Album penting" + text button "Lihat semua", grid 3 kolom kartu (cover radius 12, nama + jumlah di bawah, ikon jenis di atas scrim), section "Album saya" dengan kartu grup bertumpuk |
+| Navigasi | Navigation bar MD3 versi mengambang: margin samping 40, bawah 16, tinggi 68, radius 28, `surfaceContainerHigh` + elevation-3; 3 destinasi berlabel; aktif = ikon terisi dalam kapsul 64×32 `primaryContainer` (indikator standar `NavigationBar` MD3); label aktif tebal `onSurface`, tidak aktif `onSurfaceVariant`. Konten tab mengalir di belakang bar (`Scaffold.extendBody`); tiap tab menambah ruang setinggi bar di akhir scroll |
 | Pilih banyak | Top app bar kontekstual, checkbox di sudut thumbnail, bottom toolbar |
 | GIF / kolase | Full screen, segmented button (Maju/Mundur/Keduanya), slider (border), linear progress + Batal |
 | Hapus | Dialog konfirmasi → Snackbar "Urungkan" |

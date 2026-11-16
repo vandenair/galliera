@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
+
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../models/date_section.dart';
@@ -28,7 +30,8 @@ class StoriesPage extends StatelessWidget {
             onOpenSettings: controller.openSettings,
           );
         }
-        if (controller.status == GalleryStatus.loading && controller.recents.isEmpty) {
+        if (controller.status == GalleryStatus.loading &&
+            controller.recents.isEmpty) {
           return const Center(child: CircularProgressIndicator());
         }
 
@@ -44,10 +47,17 @@ class StoriesPage extends StatelessWidget {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                // Bawah: ruang nav bar mengambang (shell extendBody).
+                padding: EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                  AppSpacing.lg,
+                  AppSpacing.xl + MediaQuery.paddingOf(context).bottom,
+                ),
                 sliver: SliverList.separated(
                   itemCount: stories.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: AppSpacing.md),
                   itemBuilder: (context, index) {
                     final story = stories[index];
                     final covers = story.assets.take(4).toList();
@@ -75,7 +85,9 @@ class StoriesPage extends StatelessWidget {
                                   for (var i = 0; i < covers.length; i++)
                                     Expanded(
                                       child: Padding(
-                                        padding: EdgeInsets.only(left: i == 0 ? 0 : 2),
+                                        padding: EdgeInsets.only(
+                                          left: i == 0 ? 0 : 2,
+                                        ),
                                         child: AssetTile(
                                           asset: covers[i],
                                           radius: 0,
@@ -98,24 +110,30 @@ class StoriesPage extends StatelessWidget {
                               ),
                             ),
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                              padding: const EdgeInsets.fromLTRB(
+                                AppSpacing.lg,
+                                AppSpacing.md,
+                                AppSpacing.lg,
+                                AppSpacing.md,
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     story.title,
-                                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
                                   ),
-                                  const SizedBox(height: 2),
+                                  const SizedBox(height: AppSpacing.xs),
                                   Text(
                                     story.subtitle,
-                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: Theme.of(context).colorScheme.onSurface.withValues(
-                                        alpha: 0.55,
-                                      ),
-                                    ),
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                        ),
                                   ),
                                 ],
                               ),

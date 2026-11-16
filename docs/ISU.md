@@ -84,16 +84,9 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **P3 Alur:** dipecah — **P3a selesai 16 Nov 2026** (ISU-005, 006, 014);
   **P3b selesai 16 Nov 2026** (ISU-009, 008); **P3c selesai 16 Nov
   2026** (ISU-013). **P3 selesai.**
-- **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
+- **P4 Tampilan — selesai 16 Nov 2026:** ISU-007, 015, 016.
 - **P5 Keluhan pemilik (terakhir):** keluhan tampilan & alur dari pemilik
   dikumpulkan di sini setelah P4, dicatat sebagai ISU baru lalu dikerjakan.
-
-### ISU-007 — Badge durasi tanpa jam
-
-- **Jenis:** Fungsi · **Prioritas:** Sedang · **Status:** Terbuka
-- **Gejala:** video 1:05:00 tampil "05:00" di grid (`_DurationBadge` hanya
-  menit `% 60` dan detik).
-- **Usulan:** format `h:mm:ss` bila ≥ 1 jam. Kode: `lib/widgets/asset_tile.dart`.
 
 ### ISU-011 — Grid Gambar dibangun ulang penuh tiap notifikasi controller
 
@@ -127,33 +120,6 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   terbuka) begitu preview siap; frame 0–3% > 16,7 ms. Tekanan memori hanya
   sesaat. **Prioritas Rendah.**
 
-### ISU-015 — Ikon `Icons.*` dan gaya di luar token DESIGN.md
-
-- **Jenis:** Tampilan · **Prioritas:** Rendah · **Status:** Terbuka
-- **Ikon:** `custom_video_control.dart` (`replay_10`, `pause_circle_filled`,
-  `play_circle_fill`, `forward_10`), `pictures_page.dart` (`search`,
-  `close`), `permission_view.dart` (`photo_library_outlined`) →
-  `Symbols.*_rounded`.
-- **Gaya:** `EmptyGalleryView` `titleMedium` + alpha 0,6 (DESIGN:
-  `bodyMedium` `onSurfaceVariant`); `SectionHeader` Gambar dan judul Cerita
-  w700 (token 500); Cerita memakai alpha manual dan spasi 14/18/10 di luar
-  skala 4/8/12/16/24.
-- **Perlu keputusan pemilik:** (1) DESIGN.md menyebut *large top app bar*
-  (`headlineMedium`) untuk Gambar/Album, implementasi memakai app bar kecil.
-  (2) Nav bar dipasang di `bottomNavigationBar` tanpa `extendBody`, jadi grid
-  berhenti di atas bar (tidak mengalir di belakang bar mengambang).
-
-### ISU-016 — Font besar & landscape belum teruji
-
-- **Jenis:** Tampilan · **Prioritas:** Sedang · **Status:** Terbuka
-- **Risiko (dari kode):** editor GIF (kolom tinggi tetap: preview bisa
-  tergencet/overflow di landscape atau font besar); bilah atas pemutar
-  portrait berisi 6 tombol (judul tersisa ±60 dp di layar 360 dp); badge
-  durasi di grid 5 kolom; label toolbar mode pilih; baris sheet Info.
-- **Usulan:** uji HP dengan ukuran font & tampilan terbesar, mode gelap,
-  dan landscape; perbaiki yang meluap (scroll/`FittedBox`/menu ⋮ untuk
-  aksi pemutar yang kurang penting).
-
 ### ISU-017 — Aplikasi berjalan 60 Hz di layar 90 Hz
 
 - **Jenis:** Performa · **Prioritas:** Rendah · **Status:** Terbuka
@@ -167,6 +133,39 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 ---
 
 ## Selesai
+
+### ISU-007 — Badge durasi tanpa jam
+
+- **Jenis:** Fungsi · **Status:** Selesai (P4, 16 Nov 2026, lolos uji HP)
+- **Solusi:** `_DurationBadge` → `h:mm:ss` bila ≥ 1 jam (`1:05:00`).
+
+### ISU-015 — Ikon `Icons.*` dan gaya di luar token DESIGN.md
+
+- **Jenis:** Tampilan · **Status:** Selesai (P4, 16 Nov 2026, lolos uji HP)
+- **Solusi:** ikon pemutar (±10 detik, putar/jeda) dan cari/tutup Gambar →
+  `Symbols.*_rounded`. Judul kartu Cerita & `SectionHeader` w700 → token
+  (500); subjudul Cerita `onSurfaceVariant`; spasi Cerita ke skala token.
+- **Keputusan pemilik:** (1) app bar **tetap kecil** (DESIGN.md
+  diperbarui). (2) grid **mengalir di belakang** nav bar mengambang
+  (`Scaffold.extendBody` di shell; tiap tab menambah ruang setinggi bar di
+  akhir scroll; zona auto-scroll mode pilih di atas toolbar).
+
+### ISU-016 — Font besar & landscape belum teruji
+
+- **Jenis:** Tampilan · **Status:** Selesai (P4, 16 Nov 2026, lolos uji HP)
+- **Uji HP:** font 1.3 (`settings --user 10 put system font_scale 1.3`,
+  dikembalikan) + landscape (`cmd window user-rotation lock 1`,
+  dikembalikan ke `lock 0`). Gambar 5 kolom, pemutar potret/landscape,
+  sheet Info, mode pilih, editor GIF potret/landscape.
+- **Diperbaiki:** editor GIF landscape — preview mengecil jadi ±0 → tata
+  letak baris (preview kiri, kontrol kanan, bisa di-scroll); badge durasi
+  hampir meluap di 5 kolom → `MediaQuery.withClampedTextScaling` maks
+  1,15×.
+- **Bilah atas pemutar (keputusan pemilik):** Favorit dihapus dari bilah
+  atas pemutar (tetap di bar preview); diganti menu ⋮ di pojok kanan,
+  sementara berisi "Putar ulang" (`PlaylistMode.single`, per video). Judul
+  potret tetap pendek (6 tombol) — bila perlu dibahas di P5.
+- **Belum diuji khusus:** mode gelap.
 
 ### ISU-013 — Seek bar pemutar: tanpa pratinjau saat digeser
 

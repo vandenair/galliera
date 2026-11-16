@@ -407,7 +407,7 @@ class _PicturesPageState extends State<PicturesPage>
                                     hintText: 'Cari di Galeri atau #tag',
                                     onChanged: controller.setSearch,
                                     autoFocus: true,
-                                    leading: const Icon(Icons.search),
+                                    leading: const Icon(Symbols.search_rounded),
                                   )
                                 : const Text('Gambar'),
                             actions: [
@@ -419,7 +419,9 @@ class _PicturesPageState extends State<PicturesPage>
                                     ? _closeSearch
                                     : () => setState(() => _searching = true),
                                 icon: Icon(
-                                  _searching ? Icons.close : Icons.search,
+                                  _searching
+                                      ? Symbols.close_rounded
+                                      : Symbols.search_rounded,
                                 ),
                               ),
                               StartSelectionButton(selection: selection),
@@ -565,7 +567,13 @@ class _PicturesPageState extends State<PicturesPage>
                       ],
                     ),
                   ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                  // Ruang nav bar mengambang (Scaffold shell extendBody).
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height:
+                          AppSpacing.xl + MediaQuery.paddingOf(context).bottom,
+                    ),
+                  ),
                 ],
               ),
             ),

@@ -351,7 +351,6 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       ambient: _ambient,
                       safePadding: safePadding,
                       adjust: _adjust,
-                      favorites: widget.favorites,
                     );
                   }
                   return GestureDetector(
@@ -677,7 +676,6 @@ class _VideoPage extends StatefulWidget {
     required this.ambient,
     required this.safePadding,
     required this.adjust,
-    required this.favorites,
   });
 
   final AssetEntity asset;
@@ -693,7 +691,6 @@ class _VideoPage extends StatefulWidget {
   final ValueNotifier<bool> ambient;
   final EdgeInsets safePadding;
   final VideoAdjustController adjust;
-  final FavoritesStore favorites;
 
   @override
   State<_VideoPage> createState() => _VideoPageState();
@@ -926,8 +923,6 @@ class _VideoPageState extends State<_VideoPage> {
             adjust: widget.adjust,
             frameKey: _frameKey,
             videoRect: controller.rect,
-            favorites: widget.favorites,
-            assetId: widget.asset.id,
           )
         else if (playing)
           // ▶ sudah diketuk, pemutar sedang membuka file.

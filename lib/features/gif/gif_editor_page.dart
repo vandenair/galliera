@@ -353,9 +353,6 @@ class _GifEditorPageState extends State<GifEditorPage> {
   }
 
   Widget _buildScaffold(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final text = theme.textTheme;
     final length = _end - _start;
 
     return Scaffold(
@@ -381,88 +378,118 @@ class _GifEditorPageState extends State<GifEditorPage> {
       ),
       body: SafeArea(
         top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                child: _buildPreview(context),
-              ),
-            ),
-            Text.rich(
-              TextSpan(
+        // Landscape (lebih lebar dari tinggi): preview di kiri, kontrol di
+        // kanan. Satu kolom di landscape / font besar membuat kontrol
+        // memakan semua tinggi dan preview mengecil jadi ±0 (ISU-016).
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final preview = Padding(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: _buildPreview(context),
+            );
+            final controls = _buildControls(context, length);
+            if (constraints.maxWidth > constraints.maxHeight) {
+              return Row(
                 children: [
-                  TextSpan(
-                    text: '${formatGifTime(_start)} – ${formatGifTime(_end)}',
-                  ),
-                  TextSpan(
-                    text: '  ·  ${formatGifLength(length)}',
-                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  Expanded(flex: 5, child: preview),
+                  Expanded(
+                    flex: 6,
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.lg,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: controls,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
-              ),
-              style: text.titleMedium?.copyWith(
-                color: Colors.white,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-              child: GifTrimmer(
-                windowStart: _windowStart,
-                windowEnd: _windowEnd,
-                start: _start,
-                end: _end,
-                minLength: _minLength,
-                maxLength: GifRenderer.maxLength,
-                enabled: !_rendering,
-                strip: _FrameStrip(images: _images, total: _frameCount),
-                playhead: _playhead,
-                onChanged: _onTrimChanged,
-                onChangeEnd: _onTrimEnd,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xl),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-              child: SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<GifPlayMode>(
-                  segments: const [
-                    ButtonSegment(
-                      value: GifPlayMode.forward,
-                      label: Text('Maju'),
-                    ),
-                    ButtonSegment(
-                      value: GifPlayMode.reverse,
-                      label: Text('Mundur'),
-                    ),
-                    ButtonSegment(
-                      value: GifPlayMode.pingPong,
-                      label: Text('Keduanya'),
-                    ),
-                  ],
-                  selected: {_mode},
-                  showSelectedIcon: false,
-                  onSelectionChanged: _rendering
-                      ? null
-                      : (value) {
-                          HapticFeedback.selectionClick();
-                          setState(() {
-                            _mode = value.first;
-                            _tick = 0;
-                          });
-                        },
-                ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            _buildRenderPanel(context),
-          ],
+              );
+            }
+            return Column(
+              children: [
+                Expanded(child: preview),
+                ...controls,
+              ],
+            );
+          },
         ),
       ),
     );
+  }
+
+  /// Label rentang, trimmer, mode putar, dan panel render (urut atas-bawah).
+  List<Widget> _buildControls(BuildContext context, Duration length) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final text = theme.textTheme;
+    return [
+      Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: '${formatGifTime(_start)} – ${formatGifTime(_end)}'),
+            TextSpan(
+              text: '  ·  ${formatGifLength(length)}',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+        style: text.titleMedium?.copyWith(
+          color: Colors.white,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      const SizedBox(height: AppSpacing.md),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        child: GifTrimmer(
+          windowStart: _windowStart,
+          windowEnd: _windowEnd,
+          start: _start,
+          end: _end,
+          minLength: _minLength,
+          maxLength: GifRenderer.maxLength,
+          enabled: !_rendering,
+          strip: _FrameStrip(images: _images, total: _frameCount),
+          playhead: _playhead,
+          onChanged: _onTrimChanged,
+          onChangeEnd: _onTrimEnd,
+        ),
+      ),
+      const SizedBox(height: AppSpacing.xl),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        child: SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<GifPlayMode>(
+            segments: const [
+              ButtonSegment(value: GifPlayMode.forward, label: Text('Maju')),
+              ButtonSegment(value: GifPlayMode.reverse, label: Text('Mundur')),
+              ButtonSegment(
+                value: GifPlayMode.pingPong,
+                label: Text('Keduanya'),
+              ),
+            ],
+            selected: {_mode},
+            showSelectedIcon: false,
+            onSelectionChanged: _rendering
+                ? null
+                : (value) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _mode = value.first;
+                      _tick = 0;
+                    });
+                  },
+          ),
+        ),
+      ),
+      const SizedBox(height: AppSpacing.lg),
+      _buildRenderPanel(context),
+    ];
   }
 
   Widget _buildPreview(BuildContext context) {

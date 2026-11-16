@@ -9,11 +9,9 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 
-import '../../data/favorites_store.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
 import '../../features/gif/gif_editor_page.dart';
-import '../../widgets/favorite_button.dart';
 import 'ambient_backdrop.dart';
 import 'video_gesture_layer.dart';
 
@@ -46,9 +44,6 @@ class CustomVideoControls extends StatefulWidget {
   /// letterbox dari tangkapan layar.
   final ValueListenable<Rect?> videoRect;
 
-  /// Favorit (tombol hati di bilah atas) untuk [assetId].
-  final FavoritesStore favorites;
-  final String assetId;
 
   const CustomVideoControls({
     super.key,
@@ -62,8 +57,6 @@ class CustomVideoControls extends StatefulWidget {
     required this.adjust,
     required this.frameKey,
     required this.videoRect,
-    required this.favorites,
-    required this.assetId,
   });
 
   @override
@@ -729,8 +722,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
-  /// Bilah atas: kembali + judul, lalu favorit, ukuran tampilan, orientasi,
-  /// GIF, screenshot.
+  /// Bilah atas: kembali + judul, lalu ukuran tampilan, orientasi, GIF,
+  /// screenshot, dan menu ⋮ di pojok kanan. Favorit hanya di bar preview
+  /// (keputusan pemilik, P4).
   Widget _buildTopBar(BuildContext context) {
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -755,11 +749,6 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                   context,
                 ).textTheme.titleMedium?.copyWith(color: Colors.white),
               ),
-            ),
-            FavoriteButton(
-              favorites: widget.favorites,
-              assetId: widget.assetId,
-              onPressed: _scheduleAutoHide,
             ),
             ListenableBuilder(
               listenable: Listenable.merge([widget.fit, widget.ambient]),
@@ -790,9 +779,39 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               tooltip: 'Screenshot frame',
               onPressed: _takeScreenshot,
             ),
+            _buildMoreMenu(),
           ],
         ),
       ),
+    );
+  }
+
+  /// Menu ⋮ pemutar. Sementara hanya "Putar ulang" (video berulang
+  /// otomatis setelah selesai), berlaku untuk video ini.
+  Widget _buildMoreMenu() {
+    final loop = widget.player.state.playlistMode == PlaylistMode.single;
+    return PopupMenuButton<String>(
+      tooltip: 'Lainnya',
+      icon: const Icon(Symbols.more_vert_rounded),
+      // Kontrol tidak disembunyikan selama menu terbuka.
+      onOpened: () => _hideTimer?.cancel(),
+      onCanceled: _scheduleAutoHide,
+      onSelected: (value) async {
+        if (value == 'loop') {
+          await widget.player.setPlaylistMode(
+            loop ? PlaylistMode.none : PlaylistMode.single,
+          );
+          if (mounted) setState(() {});
+        }
+        _scheduleAutoHide();
+      },
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem(
+          value: 'loop',
+          checked: loop,
+          child: const Text('Putar ulang'),
+        ),
+      ],
     );
   }
 
@@ -801,7 +820,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         IconButton(
-          icon: const Icon(Icons.replay_10, color: Colors.white, size: 40),
+          icon: const Icon(
+            Symbols.replay_10_rounded,
+            color: Colors.white,
+            size: 40,
+          ),
           tooltip: 'Mundur 10 detik',
           onPressed: () {
             _seekRelative(const Duration(seconds: -10));
@@ -817,7 +840,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             final playing = snapshot.data ?? widget.player.state.playing;
             return IconButton(
               icon: Icon(
-                playing ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                playing
+                    ? Symbols.pause_circle_rounded
+                    : Symbols.play_circle_rounded,
+                fill: 1,
                 color: Colors.white,
                 size: 70,
               ),
@@ -832,7 +858,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           },
         ),
         IconButton(
-          icon: const Icon(Icons.forward_10, color: Colors.white, size: 40),
+          icon: const Icon(
+            Symbols.forward_10_rounded,
+            color: Colors.white,
+            size: 40,
+          ),
           tooltip: 'Maju 10 detik',
           onPressed: () {
             _seekRelative(const Duration(seconds: 10));

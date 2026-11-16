@@ -51,6 +51,11 @@ class _GalleryShellState extends State<GalleryShell> {
     ];
 
     return Scaffold(
+      // Konten mengalir di belakang nav bar mengambang (DESIGN.md →
+      // Navigasi). Tiap tab menambah ruang setinggi bar di akhir scroll
+      // (`MediaQuery.paddingOf(context).bottom`) agar item terakhir bisa
+      // digulir sampai di atas bar.
+      extendBody: true,
       body: IndexedStack(index: _index, children: pages),
       // Hanya bagian bawah yang mendengarkan seleksi; halaman tidak
       // dibangun ulang saat masuk/keluar mode pilih.
