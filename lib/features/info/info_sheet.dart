@@ -64,6 +64,8 @@ class _InfoSheetState extends State<_InfoSheet> {
 
   String get _fileName => _info?.name ?? _asset.title ?? '';
 
+  bool get _canSetDate => _info?.canSetDate ?? false;
+
   void _showError(String message) {
     _messenger.currentState
       ?..hideCurrentSnackBar()
@@ -85,7 +87,7 @@ class _InfoSheetState extends State<_InfoSheet> {
     return switch (result) {
       MediaEditResult.ok || MediaEditResult.denied => null,
       MediaEditResult.notFound => 'File sudah tidak ada',
-      MediaEditResult.unsupported => 'Tanggal file ini belum bisa diubah',
+      MediaEditResult.unsupported => 'Tanggal file ini tidak bisa diubah',
       _ => 'Gagal $action',
     };
   }
@@ -186,8 +188,10 @@ class _InfoSheetState extends State<_InfoSheet> {
         icon: Symbols.calendar_today_rounded,
         label: 'Tanggal',
         value: InfoFormat.date(_asset.createDateTime),
-        editTooltip: 'Ganti tanggal',
-        onEdit: _busy ? null : _changeDate,
+        // Format tanpa metadata tanggal (mis. GIF): tanpa ✎, bukan snackbar
+        // setelah memilih tanggal.
+        editTooltip: _canSetDate ? 'Ganti tanggal' : null,
+        onEdit: _busy || !_canSetDate ? null : _changeDate,
         busy: _busy,
       ),
       _InfoRow(

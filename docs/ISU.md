@@ -13,34 +13,6 @@ beserta commit-nya.
 
 ## Terbuka
 
-### ISU-001 — Ganti tanggal video & HEIC tidak bisa di Android 11+
-
-- **Jenis:** Fungsi · **Status:** Terbuka · **Asal:** Fase 2f (panel Info)
-- **Gejala:** ganti tanggal video/HEIC/GIF di panel Info tampil snackbar
-  "Tanggal file ini belum bisa diubah". Sebelum diperbaiki sebagian, foto pun
-  gagal ("Gagal mengubah tanggal").
-- **Penyebab:** di Android 11+ MediaProvider mengabaikan perubahan kolom
-  `DATE_TAKEN` dari aplikasi biasa (diam-diam, `update` = 0 baris). Nilainya
-  selalu dihitung sistem dari metadata di dalam file saat dipindai.
-  `PhotoManager.editor.android.updateCreationDate` terkena masalah yang sama.
-- **Sudah dilakukan (foto lolos uji HP, Fase 2f):** foto JPEG/PNG/WebP → tulis EXIF
-  `DateTimeOriginal` + `OffsetTimeOriginal`, pindai ulang file
-  (`MediaScannerConnection`), baca balik `DATE_TAKEN`; sukses hanya bila
-  nilainya cocok. Android 7–10 masih menulis `DATE_TAKEN` langsung (belum
-  dites di perangkat). Kode: `android/.../MediaEditHandler.kt` (`doSetDate`).
-- **Belum:**
-  - **Video:** usulan — FFmpeg `-map 0 -c copy -metadata creation_time=…`
-    ke file sementara, lalu salin balik ke file asli lewat file descriptor
-    `rw` (ID MediaStore tetap → favorit & tag aman), pindai ulang. Perlu
-    progres + Batal dan cadangan sementara agar file tidak rusak bila proses
-    terputus saat menyalin balik.
-  - **HEIC:** ExifInterface tidak bisa menulis HEIC. Perlu cari pustaka
-    lain, atau tombol ✎ Tanggal disembunyikan untuk HEIC.
-  - **GIF:** tidak punya metadata tanggal → kemungkinan tidak didukung
-    (sembunyikan ✎).
-  - Pertimbangkan menyembunyikan ✎ Tanggal untuk format yang tidak didukung
-    alih-alih menampilkan snackbar setelah dipilih.
-
 ### ISU-003 — Hot restart (debug) membuat aplikasi crash
 
 - **Jenis:** Alur (pengembangan) · **Status:** Terbuka · **Prioritas:** rendah
@@ -108,7 +80,7 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 - **P1 Performa — selesai 15 Nov 2026:** ISU-010 + ISU-004 (lihat bagian
   Selesai). ISU-011, ISU-012, ISU-017 Rendah — dikerjakan bila waktu cukup.
-- **P2:** ISU-001 (tanggal video/HEIC).
+- **P2 — selesai 16 Nov 2026:** ISU-001 (tanggal video/HEIC).
 - **P3 Alur:** ISU-005, 006, 008, 009, 013, 014.
 - **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
 
@@ -259,6 +231,36 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 ---
 
 ## Selesai
+
+### ISU-001 — Ganti tanggal video & HEIC tidak bisa di Android 11+
+
+- **Jenis:** Fungsi · **Status:** Selesai (P2, 16 Nov 2026, lolos uji HP —
+  HEIC belum diuji) · **Asal:** Fase 2f (panel Info)
+- **Gejala:** ganti tanggal video/HEIC/GIF di panel Info → snackbar
+  "Tanggal file ini belum bisa diubah".
+- **Penyebab:** Android 11+ membuang kolom `DATE_TAKEN` dari `update`
+  aplikasi biasa (hanya kolom tertentu yang boleh diubah; izin tulis hanya
+  membuka file). Nilainya dihitung sistem dari metadata di dalam file saat
+  dipindai. `ExifInterface` hanya bisa menulis JPEG/PNG/WebP, jadi video dan
+  HEIC langsung dikembalikan `unsupported`.
+- **Solusi:** tanggal di dalam file ditimpa **di tempat** (panjang & struktur
+  file tetap, tanpa file sementara, ID MediaStore tetap → favorit/tag aman),
+  lalu pindai ulang + baca balik `DATE_TAKEN` (alur foto yang sudah ada).
+  Kode: `android/.../DatePatchers.kt`, `MediaEditHandler.kt`.
+  - **Video MP4/3GP/MOV:** `creation_time`/`modification_time` di
+    `moov/mvhd`, `trak/tkhd`, `mdia/mdhd` (detik sejak 1904, UTC). Uji HP:
+    2 video MP4 → 5 kolom ditulis, `DATE_TAKEN` cocok, video tetap bisa
+    diputar, posisi grid ikut pindah, favorit/tag tetap.
+  - **HEIC/HEIF:** posisi `DateTimeOriginal` + `OffsetTimeOriginal` dari
+    `ExifInterface.getAttributeRange`, dicek dengan membaca byte di posisi
+    itu, lalu ditimpa teks sepanjang sama. Tanpa `OffsetTimeOriginal` →
+    `unsupported` (pemindai menebak zona dari GPS/waktu ubah file).
+    **Belum diuji di HP** (pemilik tidak punya file HEIC).
+  - **GIF / format lain:** ✎ Tanggal disembunyikan (`canSetDate` dari
+    `getInfo`), bukan snackbar setelah memilih tanggal.
+- **Sisa risiko:** video yang juga menyimpan tanggal di `udta/©day` bisa
+  terbaca dari sana oleh pemindai → baca balik tidak cocok → "Gagal" (file
+  sudah tertimpa, tapi tanpa kerusakan). Tangani bila ditemukan.
 
 ### ISU-010 — Viewer foto: spinner tiap swipe, decode resolusi penuh
 

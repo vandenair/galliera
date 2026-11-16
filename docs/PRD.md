@@ -14,8 +14,8 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | --- | --- | --- |
 | 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
 | 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark); GIF dirombak di pemolesan (654 px, bayer, preview instan) |
-| P | Pemolesan sebelum Fase 4: isu, alur UX, performa, tampilan | Berjalan — GIF selesai; P0 audit + ukur selesai; P1 performa (viewer foto ISU-010, refresh grid ISU-004) selesai, lolos uji HP |
-| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC/GIF ditunda (ISU-001) |
+| P | Pemolesan sebelum Fase 4: isu, alur UX, performa, tampilan | Berjalan — GIF selesai; P0 audit + ukur selesai; P1 performa (viewer foto ISU-010, refresh grid ISU-004) selesai; P2 ganti tanggal video/HEIC (ISU-001) selesai, lolos uji HP (HEIC belum diuji) |
+| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | Belum |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
@@ -74,6 +74,11 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - Diputuskan pemilik: setelah scrub di mode kunci video **tetap dijeda** di frame itu (agar screenshot/GIF tepat); tombol **Play/Pause** kecil ikut tampil di samping Screenshot/GIF (satu-satunya cara memutar lagi tanpa buka kunci).
 
 ## Fase 2 — Data lokal dan organisasi
+
+**Cadangkan & pulihkan data lokal (backlog, belum dikerjakan)** — favorit, tag, album virtual, grup album, dan urutan album hanya ada di database aplikasi; uninstall menghapus semuanya (kejadian 16 Nov 2026: `flutter run` uninstall otomatis setelah pemasangan gagal).
+- Ekspor ke satu file (mis. `Download/Galliera/galliera-backup-YYYYMMDD.json`), lalu pulihkan dari file itu. Berguna juga saat ganti HP.
+- Kunci item = `AssetEntity.id` (ID MediaStore), yang berubah bila file dipindai ulang di perangkat lain. Cadangan perlu menyimpan juga kunci cadangan (nama file + ukuran + tanggal) untuk mencocokkan ulang.
+- Opsional: cadangan otomatis berkala (mis. tiap ada perubahan, simpan 1 file terbaru).
 
 - Database lokal (mis. `sqflite`/`drift`) terikat ke `AssetEntity.id`: tag, favorit, album virtual, grup.
 - **Mode pilih banyak**: tekan lama untuk masuk; tekan lama + geser untuk memilih berderet; pilih semua; top app bar kontekstual + toolbar aksi.

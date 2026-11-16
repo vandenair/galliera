@@ -20,8 +20,8 @@ enum MediaEditResult {
   /// File sudah tidak ada.
   notFound,
 
-  /// Format file tidak mendukung perubahan ini (mis. tanggal video/HEIC di
-  /// Android 11+).
+  /// Format file tidak mendukung perubahan ini (mis. tanggal GIF, atau HEIC
+  /// tanpa tag tanggal/zona waktu).
   unsupported,
 
   failed;
@@ -37,6 +37,7 @@ class MediaFileInfo {
     required this.size,
     required this.folder,
     required this.path,
+    required this.canSetDate,
   });
 
   final String? name;
@@ -47,6 +48,10 @@ class MediaFileInfo {
   /// Folder relatif, mis. `DCIM/Camera`.
   final String? folder;
   final String? path;
+
+  /// Tanggal format ini bisa diubah di perangkat ini (Android 11+: JPEG,
+  /// PNG, WebP, HEIC/HEIF, video MP4/3GP/MOV). false → ✎ Tanggal disembunyikan.
+  final bool canSetDate;
 }
 
 /// Pemisahan nama file: [base] boleh diubah, [extension] (dengan titik)
@@ -110,6 +115,7 @@ abstract final class MediaEdit {
             ? map['bucket'] as String?
             : relative,
         path: map['path'] as String?,
+        canSetDate: map['canSetDate'] as bool? ?? false,
       );
     } catch (e) {
       debugPrint('[MediaEdit] info gagal: $e');
@@ -121,7 +127,8 @@ abstract final class MediaEdit {
   static Future<MediaEditResult> rename(AssetEntity asset, String fileName) =>
       _invoke('rename', {..._args(asset), 'name': fileName});
 
-  /// Ganti tanggal (DATE_TAKEN; foto JPEG/PNG/WebP juga EXIF).
+  /// Ganti tanggal: metadata di dalam file (EXIF foto, EXIF HEIC di tempat,
+  /// `mvhd` video di tempat), lalu pindai ulang dan baca balik DATE_TAKEN.
   static Future<MediaEditResult> setDate(AssetEntity asset, DateTime date) =>
       _invoke('setDate', {
         ..._args(asset),

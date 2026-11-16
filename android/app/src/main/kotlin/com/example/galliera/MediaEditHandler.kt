@@ -190,6 +190,7 @@ class MediaEditHandler(private val activity: Activity) : MethodChannel.MethodCal
                 "mime" to str(MediaStore.MediaColumns.MIME_TYPE),
                 "dateTaken" to long(MediaStore.Images.ImageColumns.DATE_TAKEN),
                 "dateAdded" to long(MediaStore.MediaColumns.DATE_ADDED) * 1000,
+                "canSetDate" to canSetDate(str(MediaStore.MediaColumns.MIME_TYPE)),
             )
         }
         return null
@@ -260,11 +261,25 @@ class MediaEditHandler(private val activity: Activity) : MethodChannel.MethodCal
 
     private fun doSetDate(uri: Uri, millis: Long): String {
         val mime = cr.getType(uri) ?: ""
-        var exifWritten = false
-        if (mime in EXIF_WRITABLE) {
+        var metadataWritten = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            (mime in HEIF || mime in MP4_VIDEO)
+        ) {
+            // Ditimpa di tempat (DatePatchers.kt). SecurityException →
+            // dialog izin, lalu diulang.
+            val patched = cr.openFileDescriptor(uri, "rw")?.use { pfd ->
+                if (mime in HEIF) {
+                    HeicDatePatcher.patch(pfd.fileDescriptor, millis)
+                } else {
+                    Mp4DatePatcher.patch(pfd.fileDescriptor, pfd.statSize, millis)
+                }
+            } ?: return "notFound"
+            if (!patched) return "unsupported"
+            metadataWritten = true
+        } else if (mime in EXIF_WRITABLE) {
             try {
                 writeExifDate(uri, millis)
-                exifWritten = true
+                metadataWritten = true
             } catch (e: SecurityException) {
                 throw e // → dialog izin, lalu diulang
             } catch (e: Exception) {
@@ -276,7 +291,7 @@ class MediaEditHandler(private val activity: Activity) : MethodChannel.MethodCal
             // Android 11+: DATE_TAKEN tidak bisa diubah aplikasi lewat
             // ContentResolver (diabaikan diam-diam). Nilainya dihitung sistem
             // dari metadata file → tulis EXIF, pindai ulang, lalu pastikan.
-            if (!exifWritten) {
+            if (!metadataWritten) {
                 Log.i(TAG, "setDate: format $mime tidak didukung di API ${Build.VERSION.SDK_INT}")
                 return "unsupported"
             }
@@ -346,5 +361,14 @@ class MediaEditHandler(private val activity: Activity) : MethodChannel.MethodCal
         private const val TAG = "MediaEdit"
         const val REQUEST_WRITE = 0x6A11
         private val EXIF_WRITABLE = setOf("image/jpeg", "image/png", "image/webp")
+        private val HEIF = setOf("image/heic", "image/heif")
+        private val MP4_VIDEO = setOf(
+            "video/mp4", "video/3gpp", "video/3gpp2", "video/quicktime", "video/x-m4v",
+        )
+
+        /** Format yang tanggalnya bisa diubah di perangkat ini. */
+        fun canSetDate(mime: String?): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                mime in EXIF_WRITABLE || mime in HEIF || mime in MP4_VIDEO
     }
 }
