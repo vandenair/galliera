@@ -85,8 +85,9 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   **P3b selesai 16 Nov 2026** (ISU-009, 008); **P3c selesai 16 Nov
   2026** (ISU-013). **P3 selesai.**
 - **P4 Tampilan — selesai 16 Nov 2026:** ISU-007, 015, 016.
-- **P5 Keluhan pemilik (terakhir):** keluhan tampilan & alur dari pemilik
-  dikumpulkan di sini setelah P4, dicatat sebagai ISU baru lalu dikerjakan.
+- **Pemolesan ditutup 16 Nov 2026** (keputusan pemilik): lanjut Fase 4–5.
+- **Review tampilan & alur versi pemilik** dipindah ke **setelah Fase 5**
+  (tahap peningkatan); keluhan dicatat sebagai ISU baru saat itu.
 
 ### ISU-011 — Grid Gambar dibangun ulang penuh tiap notifikasi controller
 
