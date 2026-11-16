@@ -594,6 +594,13 @@ class _ImageViewState extends State<_ImageView> {
                 if (frame != null) _shown = true;
                 return _shown ? child : _placeholder();
               },
+              // Rusak / format tidak didukung decoder.
+              errorBuilder: (context, error, _) {
+                debugPrint('[Viewer] foto gagal: $error');
+                return const _MissingFileView(
+                  message: 'Foto ini tidak bisa ditampilkan',
+                );
+              },
             ),
           ),
         );
@@ -602,10 +609,16 @@ class _ImageViewState extends State<_ImageView> {
   }
 }
 
-/// Status gagal viewer: file sudah tidak ada di perangkat. Satu aksi lanjut
-/// (Kembali). Warna mengikuti latar viewer.
+/// Status gagal viewer (file hilang, foto tidak bisa di-decode, video tidak
+/// bisa diputar). Satu aksi lanjut (Kembali). Warna mengikuti latar viewer.
 class _MissingFileView extends StatelessWidget {
-  const _MissingFileView();
+  const _MissingFileView({
+    this.message = 'File ini sudah tidak ada di perangkat',
+    this.icon = Symbols.broken_image_rounded,
+  });
+
+  final String message;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -620,13 +633,13 @@ class _MissingFileView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Symbols.broken_image_rounded,
+              icon,
               size: 48,
               color: foreground.withValues(alpha: 0.7),
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(
-              'File ini sudah tidak ada di perangkat',
+              message,
               textAlign: TextAlign.center,
               style: text.bodyMedium?.copyWith(color: foreground),
             ),
@@ -691,6 +704,11 @@ class _VideoPageState extends State<_VideoPage> {
   VideoController? _controller;
   bool _ready = false;
   bool _missing = false;
+
+  /// Video tidak bisa dibuka/diputar (codec tidak didukung, file rusak).
+  bool _failed = false;
+  StreamSubscription<String>? _errorSub;
+  Timer? _openTimeout;
   String? _videoPath;
 
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
@@ -743,10 +761,12 @@ class _VideoPageState extends State<_VideoPage> {
   }
 
   void _startPlayback() {
+    if (_failed) return;
     if (_player == null) {
       final player = Player();
       _player = player;
       _controller = VideoController(player);
+      _errorSub = player.stream.error.listen(_onPlayerError);
       _open();
     } else if (_ready) {
       _player!.play();
@@ -765,17 +785,61 @@ class _VideoPageState extends State<_VideoPage> {
       return;
     }
     _videoPath = file.path;
-    // Buka dalam keadaan jeda, lalu play() eksplisit. Dengan
-    // open(play: true), event `pause` dari mpv bisa datang terlambat dan
-    // membuat state.playing = false padahal video berputar.
-    await _player!.open(Media(file.path), play: false);
-    if (!mounted) return;
+    // Tidak ada video yang terbaca dalam 8 detik → anggap gagal.
+    _openTimeout = Timer(const Duration(seconds: 8), () {
+      if (!_hasVideo) _fail('timeout buka');
+    });
+    try {
+      // Buka dalam keadaan jeda, lalu play() eksplisit. Dengan
+      // open(play: true), event `pause` dari mpv bisa datang terlambat dan
+      // membuat state.playing = false padahal video berputar.
+      await _player!.open(Media(file.path), play: false);
+    } catch (e) {
+      _fail(e);
+      return;
+    }
+    if (!mounted || _failed) return;
     setState(() => _ready = true);
     if (widget.playing) await _player!.play();
   }
 
+  /// Dimensi atau durasi sudah terbaca = video bisa di-decode.
+  bool get _hasVideo {
+    final state = _player?.state;
+    if (state == null) return false;
+    return (state.width ?? 0) > 0 || state.duration > Duration.zero;
+  }
+
+  /// Error mpv. Peringatan saat video sudah berjalan diabaikan. Error
+  /// sebelum video terbaca bisa juga tidak fatal (mis. decoder hardware
+  /// gagal lalu mpv pindah ke decoder CPU), jadi dicek lagi sebentar
+  /// kemudian.
+  void _onPlayerError(String error) {
+    debugPrint('[Viewer] mpv: $error');
+    if (_hasVideo) return;
+    Timer(const Duration(milliseconds: 1500), () {
+      if (!_hasVideo) _fail(error);
+    });
+  }
+
+  void _fail(Object reason) {
+    if (!mounted || _failed) return;
+    debugPrint('[Viewer] video gagal: $reason');
+    _openTimeout?.cancel();
+    _errorSub?.cancel();
+    _player?.dispose();
+    setState(() {
+      _failed = true;
+      _player = null;
+      _controller = null;
+      _ready = false;
+    });
+  }
+
   @override
   void dispose() {
+    _openTimeout?.cancel();
+    _errorSub?.cancel();
     _player?.dispose();
     super.dispose();
   }
@@ -785,9 +849,21 @@ class _VideoPageState extends State<_VideoPage> {
       future: _poster,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
-        // Selama poster besar dimuat: thumbnail grid (bila ada).
+        // Selama poster besar dimuat: thumbnail grid (bila ada). Poster
+        // gagal + tanpa thumbnail: ikon film redup, bukan area kosong.
         if (bytes == null) {
-          return _thumb ?? const SizedBox.expand();
+          if (_thumb != null) return _thumb;
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const SizedBox.expand();
+          }
+          final color = IconTheme.of(context).color ?? Colors.white;
+          return Center(
+            child: Icon(
+              Symbols.movie_rounded,
+              size: 64,
+              color: color.withValues(alpha: 0.38),
+            ),
+          );
         }
         return Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true);
       },
@@ -797,6 +873,12 @@ class _VideoPageState extends State<_VideoPage> {
   @override
   Widget build(BuildContext context) {
     if (_missing) return const _MissingFileView();
+    if (_failed) {
+      return const _MissingFileView(
+        message: 'Video ini tidak bisa diputar',
+        icon: Symbols.videocam_off_rounded,
+      );
+    }
 
     final player = _player;
     final controller = _controller;

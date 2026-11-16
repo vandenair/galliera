@@ -191,20 +191,57 @@ class GalleryController extends ChangeNotifier {
 
     try {
       permission = await _repository.requestAccess();
-      final granted = permission?.hasAccess ?? false;
-      if (!granted) {
-        status = GalleryStatus.denied;
-        notifyListeners();
-        return;
-      }
-
-      await refresh();
-      _repository.addChangeListener(_onLibraryChanged);
+      await _startIfGranted();
     } catch (error) {
-      status = GalleryStatus.error;
-      errorMessage = error.toString();
+      _fail(error);
       notifyListeners();
     }
+  }
+
+  /// Izin sudah ada → muat galeri + dengarkan perubahan; belum → `denied`.
+  Future<void> _startIfGranted() async {
+    if (!(permission?.hasAccess ?? false)) {
+      status = GalleryStatus.denied;
+      notifyListeners();
+      return;
+    }
+    await refresh();
+    if (!_listening) {
+      _listening = true;
+      _repository.addChangeListener(_onLibraryChanged);
+    }
+  }
+
+  bool _listening = false;
+  bool _recheckingPermission = false;
+
+  /// Kembali dari Pengaturan dengan status `denied`: cek izin tanpa dialog.
+  Future<void> _recheckPermission() async {
+    if (_recheckingPermission) return;
+    _recheckingPermission = true;
+    try {
+      final state = await _repository.permissionState();
+      if (!state.hasAccess || status != GalleryStatus.denied) return;
+      permission = state;
+      status = GalleryStatus.loading;
+      notifyListeners();
+      await _startIfGranted();
+    } catch (error) {
+      _fail(error);
+      notifyListeners();
+    } finally {
+      _recheckingPermission = false;
+    }
+  }
+
+  /// Halaman Pengaturan aplikasi (izin ditolak permanen).
+  Future<void> openSettings() => _repository.openSettings();
+
+  void _fail(Object error) {
+    debugPrint('Muat galeri gagal: $error');
+    status = GalleryStatus.error;
+    // Pesan untuk pengguna; detail teknis hanya di log.
+    errorMessage = 'Galeri tidak bisa dimuat';
   }
 
   // Dipanggil oleh PhotoManager tiap galeri berubah. Di-debounce supaya
@@ -223,6 +260,10 @@ class GalleryController extends ChangeNotifier {
   /// debounce, agar grid tidak sempat menampilkan item yang sudah tidak ada.
   /// Diabaikan saat bootstrap (dialog izin juga memicu resume).
   void refreshOnResume() {
+    if (status == GalleryStatus.denied) {
+      unawaited(_recheckPermission());
+      return;
+    }
     if (status != GalleryStatus.ready && status != GalleryStatus.empty) return;
     _changeDebounce?.cancel();
     unawaited(refresh(silent: true));
@@ -245,8 +286,7 @@ class GalleryController extends ChangeNotifier {
       }
       status = recents.isEmpty ? GalleryStatus.empty : GalleryStatus.ready;
     } catch (error) {
-      status = GalleryStatus.error;
-      errorMessage = error.toString();
+      _fail(error);
     }
     notifyListeners();
     unawaited(_loadAlbumSummaries());

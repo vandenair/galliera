@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -72,6 +71,9 @@ abstract final class ThumbnailCache {
 class _AssetTileState extends State<AssetTile> {
   Uint8List? _bytes;
 
+  /// Thumbnail tidak bisa dibuat (file rusak / format tidak dikenal).
+  bool _failed = false;
+
   @override
   void initState() {
     super.initState();
@@ -84,6 +86,7 @@ class _AssetTileState extends State<AssetTile> {
     if (ThumbnailCache.keyOf(oldWidget.asset) !=
         ThumbnailCache.keyOf(widget.asset)) {
       _bytes = null;
+      _failed = false;
       _load();
     }
   }
@@ -113,10 +116,21 @@ class _AssetTileState extends State<AssetTile> {
       }
     }
 
-    final data = await asset.thumbnailDataWithSize(
-      const ThumbnailSize.square(400),
-      quality: 82,
-    );
+    Uint8List? data;
+    try {
+      data = await asset.thumbnailDataWithSize(
+        const ThumbnailSize.square(400),
+        quality: 82,
+      );
+    } catch (e) {
+      // File rusak: tile menampilkan ikon gagal, bukan error tak tertangani.
+      final reason = e is PlatformException ? e.code : e.runtimeType;
+      debugPrint('[Thumb] gagal ${asset.id}: $reason');
+      if (mounted && ThumbnailCache.keyOf(widget.asset) == key) {
+        setState(() => _failed = true);
+      }
+      return;
+    }
     _show(key, data);
 
     if (isVideo) _checkVideo(key, asset, data);
@@ -160,7 +174,12 @@ class _AssetTileState extends State<AssetTile> {
           fit: StackFit.expand,
           children: [
             if (_bytes != null)
-              Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true),
+              Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true)
+            else if (_failed)
+              Icon(
+                isVideo ? Symbols.movie_rounded : Symbols.broken_image_rounded,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             if (isVideo && widget.showDuration)
               Positioned(
                 right: AppSpacing.xs,

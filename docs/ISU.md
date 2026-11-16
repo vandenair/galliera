@@ -81,34 +81,9 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **P1 Performa — selesai 15 Nov 2026:** ISU-010 + ISU-004 (lihat bagian
   Selesai). ISU-011, ISU-012, ISU-017 Rendah — dikerjakan bila waktu cukup.
 - **P2 — selesai 16 Nov 2026:** ISU-001 (tanggal video/HEIC).
-- **P3 Alur:** ISU-005, 006, 008, 009, 013, 014.
+- **P3 Alur:** dipecah — **P3a selesai 16 Nov 2026** (ISU-005, 006, 014);
+  P3b ISU-009 + ISU-008 (data); P3c ISU-013 (seek bar).
 - **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
-
-### ISU-005 — Izin ditolak: tidak pulih dari Pengaturan, teks menyebut merek lain
-
-- **Jenis:** Fungsi / Alur · **Prioritas:** Tinggi · **Status:** Terbuka
-- **Gejala:** (1) izin diberikan lewat Pengaturan lalu kembali ke aplikasi →
-  tetap layar "Izinkan akses" (`refreshOnResume` mengabaikan status
-  `denied`). (2) Ditolak permanen → tombol "Izinkan" tidak melakukan apa-apa
-  (dialog sistem tidak muncul lagi; tidak ada jalan ke Pengaturan).
-  (3) Teks "…seperti Samsung Gallery" melanggar prinsip referensi-bukan-tiruan.
-  (4) Ikon `Icons.photo_library_outlined`, judul `headlineSmall` w700 di luar
-  token.
-- **Usulan:** saat resume dengan status `denied` → cek izin ulang tanpa
-  dialog; tombol kedua "Buka Pengaturan" (`PhotoManager.openSetting()`);
-  teks netral; ikon/tipe sesuai DESIGN.md.
-  Kode: `lib/widgets/permission_view.dart`, `gallery_controller.dart`.
-
-### ISU-006 — Video gagal putar / foto gagal decode tanpa status gagal
-
-- **Jenis:** Fungsi · **Prioritas:** Sedang · **Status:** Terbuka
-- **Gejala:** video dengan codec tidak didukung atau file rusak → layar hitam
-  (spinner/kontrol) tanpa pesan; tidak ada listener `player.stream.error`.
-  Foto rusak/format tak didukung → `Image.file` tanpa `errorBuilder`.
-  Poster video gagal → area kosong.
-- **Usulan:** status gagal seperti `_MissingFileView` ("Video tidak bisa
-  diputar" + Kembali), `errorBuilder` di viewer foto.
-  Kode: `lib/features/viewer/media_viewer_page.dart`.
 
 ### ISU-007 — Badge durasi tanpa jam
 
@@ -180,17 +155,6 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   `labelMedium` tabular, area sentuh slider ≥ 48 dp.
   Kode: `lib/player/widgets/custom_video_control.dart`.
 
-### ISU-014 — Status kosong/gagal tanpa aksi lanjut
-
-- **Jenis:** Alur · **Prioritas:** Sedang · **Status:** Terbuka
-- **Gejala:** PRD meminta tiap status kosong/gagal punya satu aksi lanjut.
-  `EmptyGalleryView` hanya teks (Gambar, Favorit, tag, Cerita, album folder);
-  error galeri menampilkan `error.toString()` mentah (bahasa Inggris) tanpa
-  "Coba lagi". Tooltip tombol cari tetap "Cari" saat ikonnya menjadi ✕.
-- **Usulan:** `EmptyGalleryView` dengan ikon + teks `bodyMedium`
-  `onSurfaceVariant` + aksi opsional (Coba lagi / Lihat semua / Tambah item);
-  pesan error ramah; tooltip "Tutup pencarian".
-
 ### ISU-015 — Ikon `Icons.*` dan gaya di luar token DESIGN.md
 
 - **Jenis:** Tampilan · **Prioritas:** Rendah · **Status:** Terbuka
@@ -231,6 +195,44 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 ---
 
 ## Selesai
+
+### ISU-005 — Izin ditolak: tidak pulih dari Pengaturan, teks menyebut merek lain
+
+- **Jenis:** Fungsi / Alur · **Status:** Selesai (P3a, 16 Nov 2026, lolos uji HP)
+- **Gejala:** izin diberikan lewat Pengaturan → tetap layar "Izinkan akses";
+  ditolak permanen → tombol "Izinkan" tidak berbuat apa-apa; teks menyebut
+  merek lain; ikon/tipe di luar token.
+- **Solusi:** `refreshOnResume` dengan status `denied` → cek izin tanpa
+  dialog (`PhotoManager.getPermissionState`) lalu muat galeri. Layar izin:
+  "Izinkan" + "Buka Pengaturan" (selalu tampil — Android tidak memberi cara
+  andal mengetahui tolak permanen), teks netral, `Symbols` + `titleLarge`.
+  Cover Favorit & album virtual dimuat saat galeri pertama kali siap
+  (`app.dart`), termasuk lewat jalur Pengaturan.
+
+### ISU-006 — Video gagal putar / foto gagal decode tanpa status gagal
+
+- **Jenis:** Fungsi · **Status:** Selesai (P3a, 16 Nov 2026, lolos uji HP)
+- **Gejala:** video rusak/codec tak didukung → layar hitam tanpa pesan; foto
+  rusak tanpa `errorBuilder`; poster gagal → area kosong; tile grid file
+  rusak melempar `PlatformException` tak tertangani.
+- **Solusi:** foto → `errorBuilder` "Foto ini tidak bisa ditampilkan" +
+  Kembali. Video → `player.stream.error` sebelum video terbaca, dicek ulang
+  1,5 detik kemudian (error mpv bisa tidak fatal, mis. hwdec → CPU), plus
+  batas buka 8 detik → pemutar dilepas, "Video ini tidak bisa diputar" +
+  Kembali. Poster gagal → ikon film redup. Tile grid: try/catch thumbnail →
+  ikon redup. Uji HP dengan file acak di Download (dibuat lewat
+  `content insert/write --user 10`, dihapus setelah tes).
+
+### ISU-014 — Status kosong/gagal tanpa aksi lanjut
+
+- **Jenis:** Alur · **Status:** Selesai (P3a, 16 Nov 2026, lolos uji HP)
+- **Gejala:** status kosong hanya teks; error galeri = `error.toString()`
+  bahasa Inggris tanpa "Coba lagi"; tooltip ✕ tetap "Cari".
+- **Solusi:** `EmptyGalleryView` = ikon opsional + `bodyMedium`
+  `onSurfaceVariant` + satu aksi (`FilledButton.tonal`). Galeri gagal →
+  "Galeri tidak bisa dimuat" + Coba lagi (detail hanya di log). Filter
+  kosong → Lihat semua; cari nama/tag tanpa hasil → Hapus pencarian
+  (pesan menyebut kata kunci). Tooltip ✕ = "Tutup pencarian".
 
 ### ISU-001 — Ganti tanggal video & HEIC tidak bisa di Android 11+
 

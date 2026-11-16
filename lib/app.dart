@@ -39,17 +39,28 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     unawaited(_favorites.load());
     unawaited(_tags.load());
     unawaited(_groups.load());
-    final virtualAlbumsLoaded = _virtualAlbums.load();
+    _virtualAlbumsLoaded = _virtualAlbums.load();
+    // Cover Favorit & album virtual butuh izin galeri + daftar album. Dimuat
+    // saat galeri pertama kali siap — langsung setelah bootstrap, atau nanti
+    // setelah izin diberikan lewat Pengaturan.
+    _controller.addListener(_onGalleryStatus);
+    unawaited(_controller.bootstrap());
+  }
+
+  late final Future<void> _virtualAlbumsLoaded;
+  bool _coversLoaded = false;
+
+  void _onGalleryStatus() {
+    final status = _controller.status;
+    if (_coversLoaded ||
+        (status != GalleryStatus.ready && status != GalleryStatus.empty)) {
+      return;
+    }
+    _coversLoaded = true;
+    _controller.removeListener(_onGalleryStatus);
+    unawaited(_favorites.refreshCover());
     unawaited(
-      _controller.bootstrap().then((_) async {
-        unawaited(_favorites.refreshCover());
-        // Cover album virtual butuh izin galeri + daftar album sudah dimuat.
-        if (_controller.status == GalleryStatus.ready ||
-            _controller.status == GalleryStatus.empty) {
-          await virtualAlbumsLoaded;
-          _virtualAlbums.refreshCoversIfStale();
-        }
-      }),
+      _virtualAlbumsLoaded.then((_) => _virtualAlbums.refreshCoversIfStale()),
     );
   }
 
@@ -61,6 +72,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _controller.removeListener(_onGalleryStatus);
     _controller.dispose();
     _favorites.dispose();
     _tags.dispose();

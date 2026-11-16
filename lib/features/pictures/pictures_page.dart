@@ -193,6 +193,27 @@ class _PicturesPageState extends State<PicturesPage>
     _fade.forward(from: 0);
   }
 
+  /// Tutup kolom cari dan kosongkan kata kunci.
+  void _closeSearch() {
+    setState(() {
+      _searching = false;
+      _search.clear();
+    });
+    widget.controller.setSearch('');
+  }
+
+  /// Aksi lanjut status kosong grid: hapus pencarian, atau kembali ke chip
+  /// Semua dari filter yang kosong. null = tanpa aksi.
+  (String, VoidCallback)? _emptyAction(GalleryController controller) {
+    if (controller.searchQuery.trim().isNotEmpty) {
+      return ('Hapus pencarian', _closeSearch);
+    }
+    if (controller.filter != GalleryFilter.all) {
+      return ('Lihat semua', () => _setFilter(GalleryFilter.all));
+    }
+    return null;
+  }
+
   /// Pilih tag dari daftar hasil `#`: kolom cari menjadi `#tag`.
   void _searchTag(String tag) {
     final text = '#$tag';
@@ -216,8 +237,9 @@ class _PicturesPageState extends State<PicturesPage>
   }
 
   String _emptyMessage(GalleryController controller) {
-    if (controller.searchQuery.trim().isNotEmpty) {
-      return 'Tidak ada hasil pencarian';
+    final query = controller.searchQuery.trim();
+    if (query.isNotEmpty) {
+      return 'Tidak ada yang cocok dengan “$query”';
     }
     if (controller.filter == GalleryFilter.tag) {
       return 'Belum ada item dengan #${controller.tagFilter}';
@@ -282,7 +304,10 @@ class _PicturesPageState extends State<PicturesPage>
       listenable: controller,
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
-          return PermissionView(onRequest: controller.bootstrap);
+          return PermissionView(
+            onRequest: controller.bootstrap,
+            onOpenSettings: controller.openSettings,
+          );
         }
         if (controller.status == GalleryStatus.loading &&
             controller.recents.isEmpty) {
@@ -290,11 +315,17 @@ class _PicturesPageState extends State<PicturesPage>
         }
         if (controller.status == GalleryStatus.error) {
           return EmptyGalleryView(
-            message: controller.errorMessage ?? 'Gagal memuat galeri',
+            icon: Symbols.error_rounded,
+            message: controller.errorMessage ?? 'Galeri tidak bisa dimuat',
+            actionLabel: 'Coba lagi',
+            onAction: controller.bootstrap,
           );
         }
         if (controller.status == GalleryStatus.empty) {
-          return const EmptyGalleryView(message: 'Belum ada foto atau video');
+          return const EmptyGalleryView(
+            icon: Symbols.photo_library_rounded,
+            message: 'Belum ada foto atau video',
+          );
         }
 
         _ensureFavorites();
@@ -377,16 +408,12 @@ class _PicturesPageState extends State<PicturesPage>
                                 : const Text('Gambar'),
                             actions: [
                               IconButton(
-                                tooltip: 'Cari',
-                                onPressed: () {
-                                  setState(() {
-                                    _searching = !_searching;
-                                    if (!_searching) {
-                                      _search.clear();
-                                      controller.setSearch('');
-                                    }
-                                  });
-                                },
+                                tooltip: _searching
+                                    ? 'Tutup pencarian'
+                                    : 'Cari',
+                                onPressed: _searching
+                                    ? _closeSearch
+                                    : () => setState(() => _searching = true),
                                 icon: Icon(
                                   _searching ? Icons.close : Icons.search,
                                 ),
@@ -439,6 +466,7 @@ class _PicturesPageState extends State<PicturesPage>
                             tags: _tags,
                             query: controller.searchQuery,
                             onSelected: _searchTag,
+                            onClear: _closeSearch,
                           )
                         else if (switching)
                           const SliverFillRemaining(
@@ -447,8 +475,15 @@ class _PicturesPageState extends State<PicturesPage>
                         else if (assets.isEmpty)
                           SliverFillRemaining(
                             hasScrollBody: false,
-                            child: EmptyGalleryView(
-                              message: _emptyMessage(controller),
+                            child: Builder(
+                              builder: (context) {
+                                final action = _emptyAction(controller);
+                                return EmptyGalleryView(
+                                  message: _emptyMessage(controller),
+                                  actionLabel: action?.$1,
+                                  onAction: action?.$2,
+                                );
+                              },
                             ),
                           )
                         else
@@ -620,11 +655,13 @@ class _TagSearchResults extends StatelessWidget {
     required this.tags,
     required this.query,
     required this.onSelected,
+    required this.onClear,
   });
 
   final TagStore tags;
   final String query;
   final ValueChanged<String> onSelected;
+  final VoidCallback onClear;
 
   @override
   Widget build(BuildContext context) {
@@ -636,6 +673,8 @@ class _TagSearchResults extends StatelessWidget {
           message: tags.byUsage.isEmpty
               ? 'Belum ada tag'
               : 'Tidak ada tag yang cocok',
+          actionLabel: 'Hapus pencarian',
+          onAction: onClear,
         ),
       );
     }

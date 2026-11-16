@@ -23,7 +23,10 @@ class StoriesPage extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
-          return PermissionView(onRequest: controller.bootstrap);
+          return PermissionView(
+            onRequest: controller.bootstrap,
+            onOpenSettings: controller.openSettings,
+          );
         }
         if (controller.status == GalleryStatus.loading && controller.recents.isEmpty) {
           return const Center(child: CircularProgressIndicator());

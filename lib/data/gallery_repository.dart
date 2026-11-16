@@ -64,16 +64,25 @@ class GalleryRepository {
 
   void Function(MethodCall call)? _changeCallback;
 
+  static const _permissionOption = PermissionRequestOption(
+    androidPermission: AndroidPermission(
+      type: RequestType.common,
+      mediaLocation: false,
+    ),
+  );
+
   Future<PermissionState> requestAccess() {
     return PhotoManager.requestPermissionExtend(
-      requestOption: const PermissionRequestOption(
-        androidPermission: AndroidPermission(
-          type: RequestType.common,
-          mediaLocation: false,
-        ),
-      ),
+      requestOption: _permissionOption,
     );
   }
+
+  /// Status izin sekarang tanpa menampilkan dialog.
+  Future<PermissionState> permissionState() {
+    return PhotoManager.getPermissionState(requestOption: _permissionOption);
+  }
+
+  Future<void> openSettings() => PhotoManager.openSetting();
 
   Future<void> openLimitedPicker() {
     return PhotoManager.presentLimited(type: RequestType.common);

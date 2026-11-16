@@ -132,7 +132,10 @@ class AlbumsPage extends StatelessWidget {
       ]),
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
-          return PermissionView(onRequest: controller.bootstrap);
+          return PermissionView(
+            onRequest: controller.bootstrap,
+            onOpenSettings: controller.openSettings,
+          );
         }
         if (controller.status == GalleryStatus.loading &&
             controller.albums.isEmpty) {
