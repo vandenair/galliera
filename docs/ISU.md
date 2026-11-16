@@ -84,6 +84,8 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **P3 Alur:** dipecah — **P3a selesai 16 Nov 2026** (ISU-005, 006, 014);
   P3b ISU-009 + ISU-008 (data); P3c ISU-013 (seek bar).
 - **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
+- **P5 Keluhan pemilik (terakhir):** keluhan tampilan & alur dari pemilik
+  dikumpulkan di sini setelah P4, dicatat sebagai ISU baru lalu dikerjakan.
 
 ### ISU-007 — Badge durasi tanpa jam
 
