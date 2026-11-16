@@ -106,6 +106,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   double _dragValue = 0.0;
   bool _isDragging = false;
+
+  /// Video berputar saat seek bar mulai digeser (diputar lagi setelahnya).
+  bool _dragWasPlaying = false;
   Timer? _hideTimer;
 
   // Label singkat di tengah saat ukuran tampilan diganti.
@@ -849,21 +852,29 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         builder: (context, positionSnapshot) {
           final position = positionSnapshot.data ?? Duration.zero;
           final duration = widget.player.state.duration;
+          // Selama digeser, label kiri = posisi yang sedang dituju.
+          final shown = _isDragging
+              ? Duration(milliseconds: _dragValue.round())
+              : position;
+          // Angka tabular: lebar tetap, label tidak bergoyang saat berubah.
+          final label = Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: Colors.white,
+            fontFeatures: const [ui.FontFeature.tabularFigures()],
+          );
           return Row(
             children: [
-              Text(
-                _formatDuration(position),
-                style: const TextStyle(color: Colors.white),
-              ),
+              Text(_formatDuration(shown), style: label),
               Expanded(
                 child: SliderTheme(
                   data: SliderThemeData(
                     thumbShape: const RoundSliderThumbShape(
                       enabledThumbRadius: 6,
                     ),
+                    // Radius 24 = tinggi slider 48 dp (target sentuh).
                     overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 14,
+                      overlayRadius: 24,
                     ),
+                    overlayColor: Colors.white.withValues(alpha: 0.12),
                     activeTrackColor: Colors.white,
                     inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
                     thumbColor: Colors.white,
@@ -878,28 +889,53 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                     max: duration.inMilliseconds.toDouble() > 0
                         ? duration.inMilliseconds.toDouble()
                         : 1.0,
-                    onChangeStart: (value) {
-                      _hideTimer?.cancel();
-                      setState(() => _isDragging = true);
-                    },
-                    onChanged: (value) => setState(() => _dragValue = value),
-                    onChangeEnd: (value) {
-                      setState(() => _isDragging = false);
-                      widget.player.seek(Duration(milliseconds: value.toInt()));
-                      _scheduleAutoHide();
-                    },
+                    onChangeStart: _onSeekBarStart,
+                    onChanged: _onSeekBarChanged,
+                    onChangeEnd: _onSeekBarEnd,
                   ),
                 ),
               ),
-              Text(
-                _formatDuration(duration),
-                style: const TextStyle(color: Colors.white),
-              ),
+              Text(_formatDuration(duration), style: label),
             ],
           );
         },
       ),
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Seek bar: frame ikut berubah selama digeser (seek berantai seperti
+  // scrub), video dijeda selama digeser lalu diputar lagi bila sebelumnya
+  // berputar.
+  // ---------------------------------------------------------------------------
+
+  void _onSeekBarStart(double value) {
+    _hideTimer?.cancel();
+    _dragWasPlaying = widget.player.state.playing;
+    if (_dragWasPlaying) widget.player.pause();
+    setState(() {
+      _isDragging = true;
+      _dragValue = value;
+    });
+  }
+
+  void _onSeekBarChanged(double value) {
+    setState(() => _dragValue = value);
+    _requestSeek(Duration(milliseconds: value.round()));
+  }
+
+  Future<void> _onSeekBarEnd(double value) async {
+    final target = Duration(milliseconds: value.round());
+    _requestSeek(target);
+    // Tunggu seek terakhir selesai agar label/slider tidak melompat balik
+    // ke posisi lama, lalu lanjut putar.
+    while (_seekInFlight) {
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+    if (!mounted) return;
+    setState(() => _isDragging = false);
+    if (_dragWasPlaying) await widget.player.play();
+    _scheduleAutoHide();
   }
 
   /// `mm:ss.mmm` (atau `h:mm:ss.mmm`) untuk overlay scrub.

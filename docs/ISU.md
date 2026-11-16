@@ -82,7 +82,8 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   Selesai). ISU-011, ISU-012, ISU-017 Rendah — dikerjakan bila waktu cukup.
 - **P2 — selesai 16 Nov 2026:** ISU-001 (tanggal video/HEIC).
 - **P3 Alur:** dipecah — **P3a selesai 16 Nov 2026** (ISU-005, 006, 014);
-  **P3b selesai 16 Nov 2026** (ISU-009, 008); P3c ISU-013 (seek bar).
+  **P3b selesai 16 Nov 2026** (ISU-009, 008); **P3c selesai 16 Nov
+  2026** (ISU-013). **P3 selesai.**
 - **P4 Tampilan:** ISU-007, 015 (termasuk 2 keputusan pemilik), 016.
 - **P5 Keluhan pemilik (terakhir):** keluhan tampilan & alur dari pemilik
   dikumpulkan di sini setelah P4, dicatat sebagai ISU baru lalu dikerjakan.
@@ -126,16 +127,6 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   terbuka) begitu preview siap; frame 0–3% > 16,7 ms. Tekanan memori hanya
   sesaat. **Prioritas Rendah.**
 
-### ISU-013 — Seek bar pemutar: tanpa pratinjau saat digeser
-
-- **Jenis:** Alur · **Prioritas:** Sedang · **Status:** Terbuka
-- **Gejala:** menggeser slider tidak mengubah frame sampai jari dilepas;
-  angka waktu bergoyang (tanpa `tabularFigures`, `TextStyle` mentah, bukan
-  token). Thumb slider radius overlay 14 → target sentuh ±28 dp (cek di HP).
-- **Usulan:** seek berantai saat geser (pola scrub `_requestSeek`), label
-  `labelMedium` tabular, area sentuh slider ≥ 48 dp.
-  Kode: `lib/player/widgets/custom_video_control.dart`.
-
 ### ISU-015 — Ikon `Icons.*` dan gaya di luar token DESIGN.md
 
 - **Jenis:** Tampilan · **Prioritas:** Rendah · **Status:** Terbuka
@@ -176,6 +167,18 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 ---
 
 ## Selesai
+
+### ISU-013 — Seek bar pemutar: tanpa pratinjau saat digeser
+
+- **Jenis:** Alur · **Status:** Selesai (P3c, 16 Nov 2026, lolos uji HP)
+- **Gejala:** frame tidak berubah sampai jari dilepas; angka waktu bergoyang
+  (`TextStyle` mentah, tanpa angka tabular); area sentuh slider ±28 dp.
+- **Solusi** (`custom_video_control.dart`): seek berantai saat digeser
+  (`_requestSeek`, sama dengan scrub), video dijeda selama digeser lalu
+  diputar lagi bila sebelumnya berputar; lepas jari menunggu seek terakhir
+  selesai (slider tidak melompat balik). Label `labelMedium` + angka
+  tabular, label kiri = posisi yang sedang digeser. `overlayRadius` 24 →
+  tinggi slider 48 dp.
 
 ### ISU-009 — Isi album folder tidak ikut berubah; gagal muat = "Album kosong"
 
