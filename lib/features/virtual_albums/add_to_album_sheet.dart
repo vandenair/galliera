@@ -176,31 +176,3 @@ class _Leading extends StatelessWidget {
       SizedBox(width: 48, height: 48, child: child);
 }
 
-/// Ikon "Tambah ke album" di bar bawah viewer. Terisi (primary) bila item
-/// sudah ada di album virtual mana pun.
-class AddToAlbumButton extends StatelessWidget {
-  const AddToAlbumButton({super.key, required this.assetId});
-
-  final String assetId;
-
-  @override
-  Widget build(BuildContext context) {
-    final store = VirtualAlbumScope.of(context);
-    return ListenableBuilder(
-      listenable: store,
-      builder: (context, _) {
-        final inAlbum = store.inAnyAlbum(assetId);
-        return IconButton(
-          tooltip: 'Tambah ke album',
-          isSelected: inAlbum,
-          icon: Icon(
-            Symbols.library_add_rounded,
-            fill: inAlbum ? 1 : 0,
-            color: inAlbum ? Theme.of(context).colorScheme.primary : null,
-          ),
-          onPressed: () => addToVirtualAlbum(context, assetIds: [assetId]),
-        );
-      },
-    );
-  }
-}

@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
+import '../../data/media_share.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
 import '../virtual_albums/add_to_album_sheet.dart';
@@ -118,21 +119,35 @@ class SelectionBackGuard extends StatelessWidget {
 /// Toolbar aksi mode pilih; bentuk sama dengan nav bar mengambang
 /// (DESIGN.md → Navigasi) dan menggantikannya selama mode pilih.
 ///
-/// Favorit, Tag, Tambah ke album, dan Hapus massal; Keluarkan di isi album
-/// virtual. Bagikan menyusul di fasenya.
+/// Bagikan, Favorit, Buat (kolase, Fase 4c), Tambah ke album, Hapus. Aksi
+/// sekunder (Tag, Keluarkan) ada di [SelectionMoreMenu] bilah atas.
 class SelectionToolbar extends StatelessWidget {
   const SelectionToolbar({
     super.key,
     required this.selection,
     required this.favorites,
-    this.virtualAlbumId,
   });
 
   final SelectionController selection;
   final FavoritesStore favorites;
 
-  /// Isi album virtual yang sedang dibuka: aksi Keluarkan tampil.
-  final int? virtualAlbumId;
+  /// Bagikan item terpilih. Mode pilih tetap aktif (tidak destruktif, dan
+  /// share sheet yang dibatalkan tidak bisa dideteksi).
+  Future<void> _share(BuildContext context) async {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final String? error;
+    if (ids.length > MediaShare.maxItems) {
+      error = 'Maksimal ${MediaShare.maxItems} item sekali bagikan';
+    } else {
+      error = await MediaShare.share(ids) ? null : 'Gagal membagikan';
+    }
+    if (error == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(error)));
+  }
 
   void _applyFavorite(BuildContext context, bool remove) {
     final ids = selection.selectedInOrder;
@@ -146,68 +161,13 @@ class SelectionToolbar extends StatelessWidget {
     final n = previous.length;
     if (n == 0) return;
     // Aksi massal bisa diurungkan → snackbar "Urungkan" (aturan UX).
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            remove
-                ? '$n item dihapus dari Favorit'
-                : '$n item ditambahkan ke Favorit',
-          ),
-          duration: const Duration(seconds: 5),
-          // Snackbar beraksi defaultnya menetap (persist = action != null);
-          // "Urungkan" cukup tersedia 5 detik.
-          persist: false,
-          action: SnackBarAction(
-            label: 'Urungkan',
-            onPressed: () => favorites.restore(previous),
-          ),
-        ),
-      );
-  }
-
-  Future<void> _openTags(BuildContext context) async {
-    final ids = selection.selectedInOrder;
-    if (ids.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final tags = TagScope.of(context);
-    final previous = await showTagSheet(context, assetIds: ids);
-    // Tanpa perubahan: tetap di mode pilih (mis. sheet dibuka tak sengaja).
-    if (previous.isEmpty) return;
-    selection.exit();
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('Tag ${previous.length} item diperbarui'),
-          duration: const Duration(seconds: 5),
-          persist: false,
-          action: SnackBarAction(
-            label: 'Urungkan',
-            onPressed: () => tags.restore(previous),
-          ),
-        ),
-      );
-  }
-
-  static void _showUndo(
-    ScaffoldMessengerState messenger,
-    String message,
-    VoidCallback? undo,
-  ) {
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          duration: const Duration(seconds: 5),
-          persist: false,
-          action: undo == null
-              ? null
-              : SnackBarAction(label: 'Urungkan', onPressed: undo),
-        ),
-      );
+    _showUndo(
+      messenger,
+      remove
+          ? '$n item dihapus dari Favorit'
+          : '$n item ditambahkan ke Favorit',
+      () => favorites.restore(previous),
+    );
   }
 
   Future<void> _addToAlbum(BuildContext context) async {
@@ -231,6 +191,120 @@ class SelectionToolbar extends StatelessWidget {
     );
   }
 
+  /// Hapus (ke Sampah). Dibatalkan / ditolak: tetap di mode pilih.
+  Future<void> _delete(BuildContext context) async {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    final deleted = await deleteAssets(context, ids);
+    if (deleted) selection.exit();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FloatingActionBar(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([selection, favorites]),
+        builder: (context, _) {
+          final ids = selection.selectedInOrder;
+          final enabled = ids.isNotEmpty;
+          final allFavorite = enabled && ids.every(favorites.isFavorite);
+          return Row(
+            children: [
+              ToolbarAction(
+                icon: Symbols.share_rounded,
+                label: 'Bagikan',
+                tooltip: 'Bagikan item terpilih',
+                onPressed: enabled ? () => _share(context) : null,
+              ),
+              ToolbarAction(
+                icon: Symbols.favorite_rounded,
+                filled: allFavorite,
+                label: allFavorite ? 'Hapus Favorit' : 'Favorit',
+                tooltip: allFavorite
+                    ? 'Hapus dari Favorit'
+                    : 'Tambah ke Favorit',
+                onPressed: enabled
+                    ? () => _applyFavorite(context, allFavorite)
+                    : null,
+              ),
+              // Kolase menyusul di Fase 4c.
+              const ToolbarAction(
+                icon: Symbols.add_box_rounded,
+                label: 'Buat',
+                tooltip: 'Buat kolase',
+                onPressed: null,
+              ),
+              ToolbarAction(
+                icon: Symbols.library_add_rounded,
+                label: 'Ke album',
+                tooltip: 'Tambah ke album',
+                onPressed: enabled ? () => _addToAlbum(context) : null,
+              ),
+              ToolbarAction(
+                icon: Symbols.delete_rounded,
+                label: 'Hapus',
+                tooltip: 'Hapus item terpilih',
+                onPressed: enabled ? () => _delete(context) : null,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+void _showUndo(
+  ScaffoldMessengerState messenger,
+  String message,
+  VoidCallback? undo,
+) {
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 5),
+        // Snackbar beraksi defaultnya menetap (persist = action != null);
+        // "Urungkan" cukup tersedia 5 detik.
+        persist: false,
+        action: undo == null
+            ? null
+            : SnackBarAction(label: 'Urungkan', onPressed: undo),
+      ),
+    );
+}
+
+/// Menu ⋮ bilah atas mode pilih: aksi sekunder (Tag; Keluarkan di isi
+/// album virtual).
+class SelectionMoreMenu extends StatelessWidget {
+  const SelectionMoreMenu({
+    super.key,
+    required this.selection,
+    this.virtualAlbumId,
+  });
+
+  final SelectionController selection;
+
+  /// Isi album virtual yang sedang dibuka: aksi Keluarkan tampil.
+  final int? virtualAlbumId;
+
+  Future<void> _openTags(BuildContext context) async {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final tags = TagScope.of(context);
+    final previous = await showTagSheet(context, assetIds: ids);
+    // Tanpa perubahan: tetap di mode pilih (mis. sheet dibuka tak sengaja).
+    if (previous.isEmpty) return;
+    selection.exit();
+    _showUndo(
+      messenger,
+      'Tag ${previous.length} item diperbarui',
+      () => tags.restore(previous),
+    );
+  }
+
   void _removeFromAlbum(BuildContext context, int albumId) {
     final ids = selection.selectedInOrder;
     if (ids.isEmpty) return;
@@ -247,68 +321,40 @@ class SelectionToolbar extends StatelessWidget {
     );
   }
 
-  /// Hapus (ke Sampah). Dibatalkan / ditolak: tetap di mode pilih.
-  Future<void> _delete(BuildContext context) async {
-    final ids = selection.selectedInOrder;
-    if (ids.isEmpty) return;
-    final deleted = await deleteAssets(context, ids);
-    if (deleted) selection.exit();
-  }
-
   @override
   Widget build(BuildContext context) {
     final albumId = virtualAlbumId;
-    return FloatingActionBar(
-      child: ListenableBuilder(
-        listenable: Listenable.merge([selection, favorites]),
-        builder: (context, _) {
-          final ids = selection.selectedInOrder;
-          final enabled = ids.isNotEmpty;
-          final allFavorite = enabled && ids.every(favorites.isFavorite);
-          return Row(
+    final enabled = selection.count > 0;
+    final iconColor = Theme.of(context).colorScheme.onSurfaceVariant;
+    PopupMenuItem<String> item(String value, IconData icon, String label) =>
+        PopupMenuItem(
+          value: value,
+          enabled: enabled,
+          child: Row(
             children: [
-              ToolbarAction(
-                icon: Symbols.favorite_rounded,
-                filled: allFavorite,
-                label: allFavorite ? 'Hapus Favorit' : 'Favorit',
-                tooltip: allFavorite
-                    ? 'Hapus dari Favorit'
-                    : 'Tambah ke Favorit',
-                onPressed: enabled
-                    ? () => _applyFavorite(context, allFavorite)
-                    : null,
-              ),
-              ToolbarAction(
-                icon: Symbols.sell_rounded,
-                label: 'Tag',
-                tooltip: 'Tag item terpilih',
-                onPressed: enabled ? () => _openTags(context) : null,
-              ),
-              ToolbarAction(
-                icon: Symbols.library_add_rounded,
-                label: 'Ke album',
-                tooltip: 'Tambah ke album',
-                onPressed: enabled ? () => _addToAlbum(context) : null,
-              ),
-              if (albumId != null)
-                ToolbarAction(
-                  icon: Symbols.remove_circle_rounded,
-                  label: 'Keluarkan',
-                  tooltip: 'Keluarkan dari album',
-                  onPressed: enabled
-                      ? () => _removeFromAlbum(context, albumId)
-                      : null,
-                ),
-              ToolbarAction(
-                icon: Symbols.delete_rounded,
-                label: 'Hapus',
-                tooltip: 'Hapus item terpilih',
-                onPressed: enabled ? () => _delete(context) : null,
-              ),
+              Icon(icon, color: enabled ? iconColor : null),
+              const SizedBox(width: AppSpacing.md),
+              Text(label),
             ],
-          );
-        },
-      ),
+          ),
+        );
+
+    return PopupMenuButton<String>(
+      tooltip: 'Lainnya',
+      icon: const Icon(Symbols.more_vert_rounded),
+      itemBuilder: (context) => [
+        item('tag', Symbols.sell_rounded, 'Tag'),
+        if (albumId != null)
+          item('remove', Symbols.remove_circle_rounded, 'Keluarkan dari album'),
+      ],
+      onSelected: (value) {
+        switch (value) {
+          case 'tag':
+            _openTags(context);
+          case 'remove':
+            if (albumId != null) _removeFromAlbum(context, albumId);
+        }
+      },
     );
   }
 }

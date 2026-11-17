@@ -334,7 +334,13 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                 ? AppBar(
                     leading: SelectionCloseButton(selection: selection),
                     title: SelectionTitle(selection: selection),
-                    actions: [SelectAllButton(selection: selection)],
+                    actions: [
+                      SelectAllButton(selection: selection),
+                      SelectionMoreMenu(
+                        selection: selection,
+                        virtualAlbumId: widget.virtualAlbumId,
+                      ),
+                    ],
                   )
                 : AppBar(
                     title: Text(_virtualAlbum?.name ?? widget.title),
@@ -350,11 +356,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         bottomNavigationBar: ListenableBuilder(
           listenable: selection,
           builder: (context, _) => selection.active
-              ? SelectionToolbar(
-                  selection: selection,
-                  favorites: favorites,
-                  virtualAlbumId: widget.virtualAlbumId,
-                )
+              ? SelectionToolbar(selection: selection, favorites: favorites)
               : const SizedBox.shrink(),
         ),
         body: assets == null && _failed

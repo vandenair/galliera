@@ -26,34 +26,6 @@ class TagScope extends InheritedWidget {
   bool updateShouldNotify(TagScope oldWidget) => store != oldWidget.store;
 }
 
-/// Tombol 🏷 di bar bawah viewer. Terisi (primary) bila item punya tag.
-class TagButton extends StatelessWidget {
-  const TagButton({super.key, required this.assetId});
-
-  final String assetId;
-
-  @override
-  Widget build(BuildContext context) {
-    final tags = TagScope.of(context);
-    return ListenableBuilder(
-      listenable: tags,
-      builder: (context, _) {
-        final tagged = tags.hasTags(assetId);
-        return IconButton(
-          tooltip: 'Tag',
-          isSelected: tagged,
-          icon: Icon(
-            Symbols.sell_rounded,
-            fill: tagged ? 1 : 0,
-            color: tagged ? Theme.of(context).colorScheme.primary : null,
-          ),
-          onPressed: () => showTagSheet(context, assetIds: [assetId]),
-        );
-      },
-    );
-  }
-}
-
 /// Buka sheet Tag untuk satu item (viewer) atau banyak item (mode pilih).
 ///
 /// Perubahan langsung diterapkan. Mengembalikan keadaan sebelum sheet dibuka

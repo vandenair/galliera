@@ -407,7 +407,10 @@ class _PicturesPageState extends State<PicturesPage>
                             pinned: true,
                             leading: SelectionCloseButton(selection: selection),
                             title: SelectionTitle(selection: selection),
-                            actions: [SelectAllButton(selection: selection)],
+                            actions: [
+                              SelectAllButton(selection: selection),
+                              SelectionMoreMenu(selection: selection),
+                            ],
                           )
                         : SliverAppBar(
                             pinned: true,

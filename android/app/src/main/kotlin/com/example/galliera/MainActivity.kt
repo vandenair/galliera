@@ -52,6 +52,8 @@ class MainActivity : FlutterActivity() {
         mediaTrashHandler = mediaTrash
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_trash")
             .setMethodCallHandler(mediaTrash)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_share")
+            .setMethodCallHandler(MediaShareHandler(this))
     }
 
     private var mediaEditHandler: MediaEditHandler? = null

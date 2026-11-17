@@ -10,6 +10,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
+import '../../data/media_share.dart';
 import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
@@ -18,6 +19,7 @@ import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
 import '../virtual_albums/add_to_album_sheet.dart';
+import '../virtual_albums/virtual_album_scope.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/asset_tile.dart' show ThumbnailCache;
 import '../../widgets/favorite_button.dart';
@@ -275,22 +277,41 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     setState(() => _assets = List.of(_assets)..[index] = updated);
   }
 
+  /// Margin snackbar: di atas bar bawah preview (64 dp).
+  EdgeInsets _snackBarMargin() => EdgeInsets.fromLTRB(
+    AppSpacing.lg,
+    0,
+    AppSpacing.lg,
+    64 + MediaQuery.paddingOf(context).bottom + AppSpacing.sm,
+  );
+
+  /// Bagikan item yang tampil lewat share sheet Android. Tanpa konfirmasi
+  /// sukses; snackbar hanya bila gagal.
+  Future<void> _share() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+    final ok = await MediaShare.share([_current.id]);
+    if (ok) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Gagal membagikan'),
+          behavior: SnackBarBehavior.floating,
+          margin: margin,
+        ),
+      );
+  }
+
   /// Hapus item yang tampil → pindah ke item berikutnya (atau sebelumnya
   /// bila yang terakhir); tutup viewer bila tidak ada item lagi.
   /// "Urungkan" memasukkannya kembali di posisi semula.
   Future<void> _delete() async {
     final asset = _current;
-    final bottom = MediaQuery.paddingOf(context).bottom;
     final deleted = await deleteAssets(
       context,
       [asset.id],
-      // Di atas bar bawah preview (64 dp).
-      snackBarMargin: EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        0,
-        AppSpacing.lg,
-        64 + bottom + AppSpacing.sm,
-      ),
+      snackBarMargin: _snackBarMargin(),
       onUndone: () => _reinsert(asset),
     );
     if (!deleted || !mounted) return;
@@ -452,16 +473,18 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                         _current.title ?? 'Media',
                         overflow: TextOverflow.ellipsis,
                       ),
+                      actions: [_PreviewMoreMenu(assetId: _current.id)],
                     ),
                     _PreviewBottomBar(
                       children: [
+                        IconButton(
+                          tooltip: 'Bagikan',
+                          icon: const Icon(Symbols.share_rounded),
+                          onPressed: _share,
+                        ),
                         FavoriteButton(
                           key: ValueKey(_current.id),
                           favorites: widget.favorites,
-                          assetId: _current.id,
-                        ),
-                        TagButton(
-                          key: ValueKey('tag_${_current.id}'),
                           assetId: _current.id,
                         ),
                         IconButton(
@@ -469,9 +492,11 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           icon: const Icon(Symbols.info_rounded),
                           onPressed: _openInfo,
                         ),
-                        AddToAlbumButton(
-                          key: ValueKey('album_${_current.id}'),
-                          assetId: _current.id,
+                        // Fungsi Edit menyusul di Fase 5.
+                        const IconButton(
+                          tooltip: 'Edit',
+                          icon: Icon(Symbols.edit_rounded),
+                          onPressed: null,
                         ),
                         IconButton(
                           tooltip: 'Hapus',
@@ -498,8 +523,66 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   }
 }
 
-/// Bar bawah mode preview: ikon aksi berjejer (Favorit, Tag, Info, Tambah
-/// ke album, Hapus; Edit dan Bagikan menyusul sesuai fasenya).
+/// Menu ⋮ bar atas preview: aksi sekunder (Tag, Tambah ke album). Ikon
+/// terisi warna primer bila item sudah punya tag / sudah ada di album.
+class _PreviewMoreMenu extends StatelessWidget {
+  const _PreviewMoreMenu({required this.assetId});
+
+  final String assetId;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    PopupMenuItem<String> item(
+      String value,
+      IconData icon,
+      String label,
+      bool active,
+    ) => PopupMenuItem(
+      value: value,
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            fill: active ? 1 : 0,
+            color: active ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Text(label),
+        ],
+      ),
+    );
+
+    return PopupMenuButton<String>(
+      tooltip: 'Lainnya',
+      icon: const Icon(Symbols.more_vert_rounded),
+      itemBuilder: (context) => [
+        item(
+          'tag',
+          Symbols.sell_rounded,
+          'Tag',
+          TagScope.of(context).hasTags(assetId),
+        ),
+        item(
+          'album',
+          Symbols.library_add_rounded,
+          'Tambah ke album',
+          VirtualAlbumScope.of(context).inAnyAlbum(assetId),
+        ),
+      ],
+      onSelected: (value) {
+        switch (value) {
+          case 'tag':
+            showTagSheet(context, assetIds: [assetId]);
+          case 'album':
+            addToVirtualAlbum(context, assetIds: [assetId]);
+        }
+      },
+    );
+  }
+}
+
+/// Bar bawah mode preview: Bagikan, Favorit, Info, Edit (Fase 5), Hapus.
 class _PreviewBottomBar extends StatelessWidget {
   const _PreviewBottomBar({required this.children});
 
