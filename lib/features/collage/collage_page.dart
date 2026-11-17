@@ -58,7 +58,7 @@ class _CollagePageState extends State<CollagePage> {
   CollageFrame _frame = CollageFrame.white;
 
   /// Ketebalan bingkai 0–1 (slider).
-  double _thickness = 0.3;
+  double _thickness = 0.7;
   bool _showLayouts = false;
   bool _rendering = false;
 
@@ -129,9 +129,9 @@ class _CollagePageState extends State<CollagePage> {
   Rect _cropOf(int photo, Size cell) =>
       cropFor(_aspectOf(photo), cell.width / cell.height, _transforms[photo]);
 
-  /// Celah bingkai sebagai pecahan sisi pendek kanvas (0,5–5 %).
+  /// Celah bingkai sebagai pecahan sisi pendek kanvas (0,5–2,5 %).
   double get _gapFraction =>
-      _frame == CollageFrame.none ? 0 : 0.005 + _thickness * 0.045;
+      _frame == CollageFrame.none ? 0 : 0.005 + _thickness * 0.02;
 
   CollageLayout get _layout => _layouts[_layoutIndex];
 
