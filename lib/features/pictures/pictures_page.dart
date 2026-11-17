@@ -5,6 +5,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
+import '../../data/media_trash.dart';
 import '../../data/tag_store.dart';
 import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
@@ -71,6 +72,7 @@ class _PicturesPageState extends State<PicturesPage>
     );
     _fadeCurve = CurvedAnimation(parent: _fade, curve: Curves.easeOut);
     widget.favorites.addListener(_onFavoritesChanged);
+    MediaTrash.changes.addListener(_onTrashChanged);
   }
 
   @override
@@ -86,6 +88,7 @@ class _PicturesPageState extends State<PicturesPage>
   void dispose() {
     _tagStore?.removeListener(_onTagsChanged);
     widget.favorites.removeListener(_onFavoritesChanged);
+    MediaTrash.changes.removeListener(_onTrashChanged);
     _fade.dispose();
     _search.dispose();
     _scroll.dispose();
@@ -97,6 +100,13 @@ class _PicturesPageState extends State<PicturesPage>
 
   void _onFavoritesChanged() {
     if (_favoritesRequested) _loadFavorites();
+  }
+
+  /// Item dibuang ke Sampah / dipulihkan: daftar Favorit & Tag (cache
+  /// entitas sendiri, bukan feed controller) ikut dimuat ulang.
+  void _onTrashChanged() {
+    _onFavoritesChanged();
+    _onTagsChanged();
   }
 
   /// Mulai memuat daftar Favorit sekali, setelah galeri siap. Wajib menunggu

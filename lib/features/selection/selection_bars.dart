@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../tags/tag_sheet.dart';
+import '../trash/trash_flow.dart';
 import '../virtual_albums/add_to_album_sheet.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 import 'selection_controller.dart';
@@ -117,8 +118,8 @@ class SelectionBackGuard extends StatelessWidget {
 /// Toolbar aksi mode pilih; bentuk sama dengan nav bar mengambang
 /// (DESIGN.md → Navigasi) dan menggantikannya selama mode pilih.
 ///
-/// Favorit, Tag, dan Tambah ke album massal; Keluarkan di isi album
-/// virtual. Bagikan, Hapus menyusul di fasenya.
+/// Favorit, Tag, Tambah ke album, dan Hapus massal; Keluarkan di isi album
+/// virtual. Bagikan menyusul di fasenya.
 class SelectionToolbar extends StatelessWidget {
   const SelectionToolbar({
     super.key,
@@ -132,8 +133,6 @@ class SelectionToolbar extends StatelessWidget {
 
   /// Isi album virtual yang sedang dibuka: aksi Keluarkan tampil.
   final int? virtualAlbumId;
-
-  static const _radius = BorderRadius.all(Radius.circular(AppRadius.xl));
 
   void _applyFavorite(BuildContext context, bool remove) {
     final ids = selection.selectedInOrder;
@@ -248,10 +247,82 @@ class SelectionToolbar extends StatelessWidget {
     );
   }
 
+  /// Hapus (ke Sampah). Dibatalkan / ditolak: tetap di mode pilih.
+  Future<void> _delete(BuildContext context) async {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    final deleted = await deleteAssets(context, ids);
+    if (deleted) selection.exit();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final albumId = virtualAlbumId;
+    return FloatingActionBar(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([selection, favorites]),
+        builder: (context, _) {
+          final ids = selection.selectedInOrder;
+          final enabled = ids.isNotEmpty;
+          final allFavorite = enabled && ids.every(favorites.isFavorite);
+          return Row(
+            children: [
+              ToolbarAction(
+                icon: Symbols.favorite_rounded,
+                filled: allFavorite,
+                label: allFavorite ? 'Hapus Favorit' : 'Favorit',
+                tooltip: allFavorite
+                    ? 'Hapus dari Favorit'
+                    : 'Tambah ke Favorit',
+                onPressed: enabled
+                    ? () => _applyFavorite(context, allFavorite)
+                    : null,
+              ),
+              ToolbarAction(
+                icon: Symbols.sell_rounded,
+                label: 'Tag',
+                tooltip: 'Tag item terpilih',
+                onPressed: enabled ? () => _openTags(context) : null,
+              ),
+              ToolbarAction(
+                icon: Symbols.library_add_rounded,
+                label: 'Ke album',
+                tooltip: 'Tambah ke album',
+                onPressed: enabled ? () => _addToAlbum(context) : null,
+              ),
+              if (albumId != null)
+                ToolbarAction(
+                  icon: Symbols.remove_circle_rounded,
+                  label: 'Keluarkan',
+                  tooltip: 'Keluarkan dari album',
+                  onPressed: enabled
+                      ? () => _removeFromAlbum(context, albumId)
+                      : null,
+                ),
+              ToolbarAction(
+                icon: Symbols.delete_rounded,
+                label: 'Hapus',
+                tooltip: 'Hapus item terpilih',
+                onPressed: enabled ? () => _delete(context) : null,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Bingkai toolbar mengambang (bentuk nav bar, DESIGN.md → Navigasi).
+class FloatingActionBar extends StatelessWidget {
+  const FloatingActionBar({super.key, required this.child});
+
+  final Widget child;
+
+  static const _radius = BorderRadius.all(Radius.circular(AppRadius.xl));
+
+  @override
+  Widget build(BuildContext context) {
     return SafeArea(
       top: false,
       child: Padding(
@@ -263,65 +334,21 @@ class SelectionToolbar extends StatelessWidget {
         ),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHigh,
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
             borderRadius: _radius,
             boxShadow: AppShadows.elevation3,
           ),
-          child: SizedBox(
-            height: AppSizes.navBarHeight,
-            child: ListenableBuilder(
-              listenable: Listenable.merge([selection, favorites]),
-              builder: (context, _) {
-                final ids = selection.selectedInOrder;
-                final enabled = ids.isNotEmpty;
-                final allFavorite = enabled && ids.every(favorites.isFavorite);
-                return Row(
-                  children: [
-                    _ToolbarAction(
-                      icon: Symbols.favorite_rounded,
-                      filled: allFavorite,
-                      label: allFavorite ? 'Hapus Favorit' : 'Favorit',
-                      tooltip: allFavorite
-                          ? 'Hapus dari Favorit'
-                          : 'Tambah ke Favorit',
-                      onPressed: enabled
-                          ? () => _applyFavorite(context, allFavorite)
-                          : null,
-                    ),
-                    _ToolbarAction(
-                      icon: Symbols.sell_rounded,
-                      label: 'Tag',
-                      tooltip: 'Tag item terpilih',
-                      onPressed: enabled ? () => _openTags(context) : null,
-                    ),
-                    _ToolbarAction(
-                      icon: Symbols.library_add_rounded,
-                      label: 'Ke album',
-                      tooltip: 'Tambah ke album',
-                      onPressed: enabled ? () => _addToAlbum(context) : null,
-                    ),
-                    if (albumId != null)
-                      _ToolbarAction(
-                        icon: Symbols.remove_circle_rounded,
-                        label: 'Keluarkan',
-                        tooltip: 'Keluarkan dari album',
-                        onPressed: enabled
-                            ? () => _removeFromAlbum(context, albumId)
-                            : null,
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
+          child: SizedBox(height: AppSizes.navBarHeight, child: child),
         ),
       ),
     );
   }
 }
 
-class _ToolbarAction extends StatelessWidget {
-  const _ToolbarAction({
+/// Satu aksi toolbar mengambang: ikon + label kecil.
+class ToolbarAction extends StatelessWidget {
+  const ToolbarAction({
+    super.key,
     required this.icon,
     required this.label,
     required this.tooltip,
@@ -345,7 +372,8 @@ class _ToolbarAction extends StatelessWidget {
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurface;
 
-    // Expanded: 4 aksi tetap muat di toolbar selebar layar − 80 dp.
+    // Expanded: 5 aksi tetap muat di toolbar selebar layar − 80 dp (label
+    // panjang dipotong "…").
     return Expanded(
       child: Tooltip(
         message: tooltip,

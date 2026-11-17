@@ -48,13 +48,19 @@ class MainActivity : FlutterActivity() {
         mediaEditHandler = mediaEdit
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_edit")
             .setMethodCallHandler(mediaEdit)
+        val mediaTrash = MediaTrashHandler(this)
+        mediaTrashHandler = mediaTrash
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_trash")
+            .setMethodCallHandler(mediaTrash)
     }
 
     private var mediaEditHandler: MediaEditHandler? = null
+    private var mediaTrashHandler: MediaTrashHandler? = null
 
     @Deprecated("Diteruskan ke FlutterActivity; dipakai untuk dialog izin MediaStore.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (mediaEditHandler?.onActivityResult(requestCode, resultCode) == true) return
+        if (mediaTrashHandler?.onActivityResult(requestCode, resultCode) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 

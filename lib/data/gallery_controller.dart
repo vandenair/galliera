@@ -344,6 +344,13 @@ class GalleryController extends ChangeNotifier {
       unawaited(_recheckPermission());
       return;
     }
+    refreshNow();
+  }
+
+  /// Muat ulang sekarang (silent), tanpa menunggu debounce change listener.
+  /// Dipakai setelah aksi Galliera sendiri mengubah galeri (buang ke
+  /// Sampah, pulihkan, hapus) agar grid langsung mengikuti.
+  void refreshNow() {
     if (status != GalleryStatus.ready && status != GalleryStatus.empty) return;
     _changeDebounce?.cancel();
     unawaited(refresh(silent: true));

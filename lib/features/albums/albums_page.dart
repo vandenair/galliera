@@ -9,6 +9,8 @@ import '../../data/gallery_controller.dart';
 import '../../widgets/permission_view.dart';
 import '../album_groups/album_group_scope.dart';
 import '../album_groups/group_member_picker_page.dart';
+import '../trash/trash_flow.dart';
+import '../trash/trash_page.dart';
 import '../virtual_albums/album_name_dialog.dart';
 import '../virtual_albums/item_picker_page.dart';
 import '../virtual_albums/virtual_album_scope.dart';
@@ -216,6 +218,7 @@ class AlbumsPage extends StatelessWidget {
                 ),
               ),
             ],
+            const _TrashRow(),
             // Ruang nav bar mengambang (Scaffold shell extendBody).
             SliverToBoxAdapter(
               child: SizedBox(
@@ -273,6 +276,49 @@ class _SectionHeader extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Baris Sampah di akhir tab Album (Android 11+; Sampah sistem 30 hari).
+class _TrashRow extends StatelessWidget {
+  const _TrashRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final store = TrashScope.of(context);
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        if (!store.support.trash) {
+          return const SliverToBoxAdapter(child: SizedBox.shrink());
+        }
+        final theme = Theme.of(context);
+        final count = store.items?.length;
+        return SliverPadding(
+          padding: const EdgeInsets.only(top: AppSpacing.lg),
+          sliver: SliverToBoxAdapter(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+              ),
+              leading: const Icon(Symbols.delete_rounded),
+              title: const Text('Sampah'),
+              trailing: count == null
+                  ? null
+                  : Text(
+                      count == 0 ? 'Kosong' : '${formatCount(count)} item',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const TrashPage())),
+            ),
+          ),
+        );
+      },
     );
   }
 }

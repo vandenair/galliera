@@ -5,6 +5,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../data/album_group_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
+import '../../data/media_trash.dart';
 import '../../data/virtual_album_store.dart';
 import '../album_groups/album_group_page.dart';
 import 'album_card.dart';
@@ -121,9 +122,9 @@ class AlbumEntries {
       controller: controller,
       favorites: favorites,
       emptyMessage: favoritesEmptyMessage,
-      // Muat ulang saat favorit berubah; entitas yang sudah ada dipakai
-      // lagi, file yang sudah dihapus dari HP dibersihkan dari DB.
-      reloadOn: favorites,
+      // Muat ulang saat favorit / Sampah berubah; entitas yang sudah ada
+      // dipakai lagi, file yang sudah dihapus dari HP dibersihkan dari DB.
+      reloadOn: Listenable.merge([favorites, MediaTrash.changes]),
       loadAssets: (known) => favorites.loadAssets(known: known),
     ),
   );
@@ -209,9 +210,9 @@ class AlbumEntries {
         controller: controller,
         favorites: favorites,
         virtualAlbumId: album.id,
-        // Muat ulang saat isi album berubah (tambah / keluarkan / Urungkan);
-        // entitas yang sudah tampil dipakai lagi.
-        reloadOn: store,
+        // Muat ulang saat isi album berubah (tambah / keluarkan / Urungkan)
+        // atau Sampah berubah; entitas yang sudah tampil dipakai lagi.
+        reloadOn: Listenable.merge([store, MediaTrash.changes]),
         loadAssets: (known) => store.loadAssets(album.id, known: known),
       );
 

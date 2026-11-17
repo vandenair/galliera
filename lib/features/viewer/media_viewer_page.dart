@@ -16,6 +16,7 @@ import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
+import '../trash/trash_flow.dart';
 import '../virtual_albums/add_to_album_sheet.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/asset_tile.dart' show ThumbnailCache;
@@ -274,6 +275,64 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     setState(() => _assets = List.of(_assets)..[index] = updated);
   }
 
+  /// Hapus item yang tampil → pindah ke item berikutnya (atau sebelumnya
+  /// bila yang terakhir); tutup viewer bila tidak ada item lagi.
+  /// "Urungkan" memasukkannya kembali di posisi semula.
+  Future<void> _delete() async {
+    final asset = _current;
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    final deleted = await deleteAssets(
+      context,
+      [asset.id],
+      // Di atas bar bawah preview (64 dp).
+      snackBarMargin: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        0,
+        AppSpacing.lg,
+        64 + bottom + AppSpacing.sm,
+      ),
+      onUndone: () => _reinsert(asset),
+    );
+    if (!deleted || !mounted) return;
+    final index = _assets.indexWhere((a) => a.id == asset.id);
+    if (index < 0) return;
+    if (_assets.length == 1) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    _removedAt[asset.id] = index;
+    final next = List.of(_assets)..removeAt(index);
+    _showIndex(next, index.clamp(0, next.length - 1));
+  }
+
+  /// Posisi semula item yang dihapus dari viewer (untuk Urungkan).
+  final Map<String, int> _removedAt = {};
+
+  void _reinsert(AssetEntity asset) {
+    final index = _removedAt.remove(asset.id);
+    if (!mounted || index == null || _assets.any((a) => a.id == asset.id)) {
+      return;
+    }
+    final at = index.clamp(0, _assets.length);
+    _showIndex(List.of(_assets)..insert(at, asset), at);
+  }
+
+  /// Ganti daftar lalu tampilkan halaman [index] sebagai preview.
+  void _showIndex(List<AssetEntity> assets, int index) {
+    setState(() {
+      _assets = assets;
+      _index = index;
+      _playerMode = false;
+    });
+    _controlsVisible.value = false;
+    _barsVisible.value = true;
+    if (_pages.hasClients && _pages.page?.round() != index) {
+      _pages.jumpToPage(index);
+    }
+    _syncSystemUi();
+    _maybeLoadMore();
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -414,6 +473,11 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           key: ValueKey('album_${_current.id}'),
                           assetId: _current.id,
                         ),
+                        IconButton(
+                          tooltip: 'Hapus',
+                          icon: const Icon(Symbols.delete_rounded),
+                          onPressed: _delete,
+                        ),
                       ],
                     ),
                   ],
@@ -435,8 +499,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 }
 
 /// Bar bawah mode preview: ikon aksi berjejer (Favorit, Tag, Info, Tambah
-/// ke album; Edit,
-/// Bagikan, Hapus menyusul sesuai fasenya).
+/// ke album, Hapus; Edit dan Bagikan menyusul sesuai fasenya).
 class _PreviewBottomBar extends StatelessWidget {
   const _PreviewBottomBar({required this.children});
 
@@ -631,11 +694,7 @@ class _MissingFileView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 48,
-              color: foreground.withValues(alpha: 0.7),
-            ),
+            Icon(icon, size: 48, color: foreground.withValues(alpha: 0.7)),
             const SizedBox(height: AppSpacing.lg),
             Text(
               message,

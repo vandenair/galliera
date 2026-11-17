@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'gallery_controller.dart';
 import 'local_db.dart';
+import 'media_trash.dart';
 
 /// Album buatan pengguna (virtual): hanya daftar `AssetEntity.id`, file
 /// tidak dipindah/disalin.
@@ -320,7 +321,11 @@ class VirtualAlbumStore extends ChangeNotifier {
   }) async {
     final ids = (_items[albumId]?.keys ?? const <String>[]).toList();
     final resolved = await Future.wait(
-      ids.map((id) async => known[id] ?? await _fromId(id)),
+      ids.map(
+        (id) async =>
+            (MediaTrash.trashedIds.contains(id) ? null : known[id]) ??
+            await _fromId(id),
+      ),
     );
     final assets = <AssetEntity>[];
     final missing = <String>[];
@@ -333,6 +338,8 @@ class VirtualAlbumStore extends ChangeNotifier {
       }
     }
     assets.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
+    // Item di Sampah tidak dibersihkan (kembali saat dipulihkan).
+    final gone = await MediaTrash.withoutTrashed(missing);
     if (_albums.containsKey(albumId)) {
       // Cover ikut diperbarui tanpa query tambahan. Kartu album wajib diberi
       // tahu bila cover berganti (sebelumnya kartu baru ikut berubah saat
@@ -342,8 +349,8 @@ class VirtualAlbumStore extends ChangeNotifier {
       final coverChanged = _covers[albumId]?.id != cover?.id;
       _covers[albumId] = cover;
       _staleCovers.remove(albumId);
-      if (missing.isNotEmpty) {
-        _apply(albumId, {for (final id in missing) id: null});
+      if (gone.isNotEmpty) {
+        _apply(albumId, {for (final id in gone) id: null});
         _staleCovers.remove(albumId);
       } else if (coverChanged) {
         _changed();

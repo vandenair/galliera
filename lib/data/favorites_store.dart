@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'gallery_controller.dart';
 import 'local_db.dart';
+import 'media_trash.dart';
 
 /// Daftar favorit (kunci `AssetEntity.id`).
 ///
@@ -127,7 +128,11 @@ class FavoritesStore extends ChangeNotifier {
   }) async {
     final ids = idsNewestFirst;
     final resolved = await Future.wait(
-      ids.map((id) async => known[id] ?? await _fromId(id)),
+      ids.map(
+        (id) async =>
+            (MediaTrash.trashedIds.contains(id) ? null : known[id]) ??
+            await _fromId(id),
+      ),
     );
     final assets = <AssetEntity>[];
     final missing = <String>[];
@@ -139,7 +144,10 @@ class FavoritesStore extends ChangeNotifier {
         assets.add(asset);
       }
     }
-    if (missing.isNotEmpty) _removeMissing(missing);
+    // Item di Sampah tidak dibersihkan (favorit/tag kembali saat
+    // dipulihkan).
+    final gone = await MediaTrash.withoutTrashed(missing);
+    if (gone.isNotEmpty) _removeMissing(gone);
     return assets;
   }
 

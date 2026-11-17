@@ -165,11 +165,12 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 ## Fase 4 — Hapus, share, kolase
 
 - Hapus: konfirmasi → tong sampah 30 hari bila didukung + snackbar "Urungkan" 5 detik.
-  - **Rencana 4a (disetujui 16 Nov 2026, belum dikerjakan):** Android 11+ memakai Sampah sistem (`MediaStore.createTrashRequest`; sistem mengisi `DATE_EXPIRES` = +30 hari lalu menghapus permanen saat perawatan rutin — durasi tidak bisa diubah; ID MediaStore tetap → favorit/tag aman saat dipulihkan). Android ≤ 10: hapus permanen dengan konfirmasi, tanpa Urungkan.
+  - **Rencana 4a (disetujui 16 Nov 2026; **selesai 17 Nov 2026**, lolos uji HP):** Android 11+ memakai Sampah sistem (`MediaStore.createTrashRequest`; sistem mengisi `DATE_EXPIRES` = +30 hari lalu menghapus permanen saat perawatan rutin — durasi tidak bisa diubah; ID MediaStore tetap → favorit/tag aman saat dipulihkan). Android ≤ 10: hapus permanen dengan konfirmasi, tanpa Urungkan.
   - Izin: **tawarkan "Pengelola media"** (`MANAGE_MEDIA`, cek `MediaStore.canManageMedia()`) saat pertama kali Hapus — "Buka Pengaturan" / "Nanti saja", tidak diulang terus, bisa dibuka lagi dari halaman Sampah. Diizinkan → konfirmasi Galliera + Urungkan/Pulihkan instan; tidak → dialog sistem tiap aksi.
   - Titik masuk: tombol Hapus di bar preview viewer (lalu pindah ke item berikutnya / tutup bila terakhir) dan toolbar mode pilih. Snackbar "N item dipindah ke Sampah · Urungkan" 5 detik.
   - Album **Sampah** di halaman Album: sisa hari per item (dari `DATE_EXPIRES`), Pulihkan, Hapus permanen, Kosongkan Sampah (dengan konfirmasi).
   - File: `android/.../MediaTrashHandler.kt` (baru), `lib/data/media_trash.dart`, `lib/features/trash/`; ubah viewer, toolbar mode pilih, halaman Album.
+  - Catatan implementasi: favorit, tag, dan isi album virtual milik item di Sampah **tidak dibersihkan** (dicek ke MediaStore sebelum membersihkan id yang "hilang"), jadi kembali utuh saat dipulihkan. Item di Sampah belum bisa dibuka di viewer (photo_manager tidak bisa mengambilnya) — ketuk = pilih.
 - Urutan Fase 4: 4a Hapus → 4b Bagikan → 4c Kolase.
 - Share: share sheet Android, satu atau banyak item.
 - Kolase 2–12 foto: tata letak sesuai jumlah, slider ketebalan border, borderless, latar putih atau blur foto. Simpan sebagai gambar baru; render pada resolusi terkontrol (tidak OOM dengan 12 foto).
