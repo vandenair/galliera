@@ -18,9 +18,26 @@ abstract final class MediaSaver {
   static const _gifNames = {'gif', 'gifs'};
   static const _gifFallback = 'Pictures/GIF/';
 
+  static const _collageNames = {'collage', 'collages', 'kolase'};
+  static const _collageFallback = 'Pictures/Collage/';
+
   // Hasil pencarian folder di-cache selama aplikasi berjalan.
   static Future<String>? _screenshotFolder;
   static Future<String>? _gifFolder;
+  static Future<String>? _collageFolder;
+
+  /// Simpan kolase dari file JPEG (hasil [CollageRenderer]).
+  static Future<AssetEntity> saveCollage(String filePath) async {
+    final folder = await (_collageFolder ??= _resolveFolder(
+      _collageNames,
+      _collageFallback,
+    ));
+    return PhotoManager.editor.saveImageWithPath(
+      filePath,
+      title: 'Collage_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      relativePath: folder,
+    );
+  }
 
   static Future<AssetEntity> saveScreenshot(Uint8List jpegBytes) async {
     final folder = await (_screenshotFolder ??= _resolveFolder(

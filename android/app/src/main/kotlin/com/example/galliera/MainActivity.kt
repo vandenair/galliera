@@ -54,6 +54,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler(mediaTrash)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_share")
             .setMethodCallHandler(MediaShareHandler(this))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/collage")
+            .setMethodCallHandler(CollageRenderer(this))
     }
 
     private var mediaEditHandler: MediaEditHandler? = null

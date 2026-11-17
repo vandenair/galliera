@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/media_share.dart';
+import '../collage/collage_page.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
 import '../virtual_albums/add_to_album_sheet.dart';
@@ -119,7 +121,7 @@ class SelectionBackGuard extends StatelessWidget {
 /// Toolbar aksi mode pilih; bentuk sama dengan nav bar mengambang
 /// (DESIGN.md → Navigasi) dan menggantikannya selama mode pilih.
 ///
-/// Bagikan, Favorit, Buat (kolase, Fase 4c), Tambah ke album, Hapus. Aksi
+/// Bagikan, Favorit, Buat (kolase), Tambah ke album, Hapus. Aksi
 /// sekunder (Tag, Keluarkan) ada di [SelectionMoreMenu] bilah atas.
 class SelectionToolbar extends StatelessWidget {
   const SelectionToolbar({
@@ -147,6 +149,41 @@ class SelectionToolbar extends StatelessWidget {
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(error)));
+  }
+
+  /// Buka editor kolase untuk 2–12 foto terpilih. Tersimpan → editor
+  /// diganti viewer kolase baru, mode pilih selesai.
+  Future<void> _collage(BuildContext context) async {
+    final ids = selection.selectedInOrder;
+    if (ids.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    void error(String message) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+
+    if (ids.length < CollagePage.minPhotos ||
+        ids.length > CollagePage.maxPhotos) {
+      error(
+        'Kolase butuh ${CollagePage.minPhotos}–${CollagePage.maxPhotos} foto',
+      );
+      return;
+    }
+    final assets = await Future.wait(ids.map(AssetEntity.fromId));
+    final photos = [
+      for (final a in assets)
+        if (a != null && a.type == AssetType.image) a,
+    ];
+    if (photos.length != ids.length) {
+      error('Kolase hanya untuk foto');
+      return;
+    }
+    final saved = await navigator.push<bool>(
+      MaterialPageRoute(
+        builder: (_) => CollagePage(photos: photos, favorites: favorites),
+      ),
+    );
+    if (saved == true) selection.exit();
   }
 
   void _applyFavorite(BuildContext context, bool remove) {
@@ -227,12 +264,11 @@ class SelectionToolbar extends StatelessWidget {
                     ? () => _applyFavorite(context, allFavorite)
                     : null,
               ),
-              // Kolase menyusul di Fase 4c.
-              const ToolbarAction(
-                icon: Symbols.add_box_rounded,
+              ToolbarAction(
+                icon: Symbols.dashboard_rounded,
                 label: 'Buat',
                 tooltip: 'Buat kolase',
-                onPressed: null,
+                onPressed: enabled ? () => _collage(context) : null,
               ),
               ToolbarAction(
                 icon: Symbols.library_add_rounded,

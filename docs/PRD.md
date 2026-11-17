@@ -17,7 +17,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | P | Pemolesan sebelum Fase 4: isu, alur UX, performa, tampilan | **Selesai** — GIF selesai; P0 audit + ukur selesai; P1 performa (viewer foto ISU-010, refresh grid ISU-004) selesai; P2 ganti tanggal video/HEIC (ISU-001) selesai, lolos uji HP (HEIC belum diuji); P3a status izin/kosong/gagal (ISU-005, 006, 014) selesai; P3b album folder ikut berubah + cari nama semua item (ISU-009, 008) selesai; P3c seek bar pratinjau saat digeser (ISU-013) selesai — **P3 selesai**; P4 tampilan (ISU-007, 015, 016; nav bar mengambang di atas grid, menu ⋮ pemutar "Putar ulang") selesai, lolos uji HP. Review tampilan & alur pemilik dipindah ke setelah Fase 5 |
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
-| 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi) selesai, lolos uji HP; 4c Kolase berikutnya |
+| 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
 | 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
@@ -176,6 +176,12 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - **4b selesai 17 Nov 2026, lolos uji HP:** URI MediaStore dikirim langsung ke share sheet (`ACTION_SEND`/`ACTION_SEND_MULTIPLE` + izin baca sementara), tanpa menyalin file; jenis foto/video dicek di native dari id. Maks 500 item sekali bagikan. Tanpa konfirmasi sukses; mode pilih tetap aktif setelah share sheet terbuka. File: `MediaShareHandler.kt` (channel `galliera/media_share`), `lib/data/media_share.dart`.
   - Tata ulang bar aksi (permintaan pemilik): bar bawah preview = Bagikan · Favorit · Info · Edit (ikon nonaktif sampai Fase 5) · Hapus; Tag dan Tambah ke album pindah ke menu ⋮ bar atas preview. Toolbar mode pilih = Bagikan · Favorit · Buat (ikon nonaktif sampai kolase 4c) · Ke album · Hapus; Tag (dan Keluarkan di album virtual) pindah ke menu ⋮ bilah atas mode pilih.
 - Kolase 2–12 foto: tata letak sesuai jumlah, slider ketebalan border, borderless, latar putih atau blur foto. Simpan sebagai gambar baru; render pada resolusi terkontrol (tidak OOM dengan 12 foto).
+  - **Rencana 4c (disetujui 17 Nov 2026; selesai 17 Nov 2026, lolos uji HP):** mode pilih → 2–12 foto (lebih dari 12 dipertimbangkan nanti) → ketuk **Buat** → editor kolase layar penuh (pratinjau langsung, thumbnail kecil).
+  - Toolbar bawah editor: kiri **Bingkai** (ketuk berputar: Putih → Blur foto → Tanpa; blur memakai foto di sel pertama), tengah **Rasio** (berputar: 1:1, 4:5, 3:4, 9:16, 16:9), kanan **Tata letak** (deretan template sesuai jumlah foto). Slider ketebalan bingkai tampil saat bingkai aktif. Simpan di bar atas.
+  - Per sel: geser + zoom (cubit) foto; tekan lama lalu seret ke sel lain = tukar posisi.
+  - Render di native (thread latar): sisi panjang 2160 px, tiap foto di-decode seukuran kebutuhan sel (maks 12 MP sementara, langsung dibuang), JPEG 92; progres + Batal. Simpan ke folder Collage yang ada (atau `Pictures/Collage/`), lalu editor diganti viewer yang menampilkan kolase baru.
+  - File: `lib/features/collage/` (collage_page, collage_layouts), `lib/data/collage_renderer.dart`, `android/.../CollageRenderer.kt`; ubah toolbar mode pilih, `media_saver.dart`, `MainActivity.kt`.
+- **Backlog Fase 4**: eksplorasi template kolase lain (mis. sel besar + kecil, bobot baris tidak rata) dan rasio lain; kolase > 12 foto dipertimbangkan.
 
 ## Fase 5 — Edit dan ekspor
 
