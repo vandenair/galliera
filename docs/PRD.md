@@ -165,7 +165,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 ## Fase 4 — Hapus, share, kolase
 
 - Hapus: konfirmasi → tong sampah 30 hari bila didukung + snackbar "Urungkan" 5 detik.
-  - **Rencana 4a (disetujui 16 Nov 2026; **selesai 17 Nov 2026**, lolos uji HP):** Android 11+ memakai Sampah sistem (`MediaStore.createTrashRequest`; sistem mengisi `DATE_EXPIRES` = +30 hari lalu menghapus permanen saat perawatan rutin — durasi tidak bisa diubah; ID MediaStore tetap → favorit/tag aman saat dipulihkan). Android ≤ 10: hapus permanen dengan konfirmasi, tanpa Urungkan.
+  - **Rencana 4a (disetujui 16 Nov 2026; selesai 17 Nov 2026, lolos uji HP):** Android 11+ memakai Sampah sistem (`MediaStore.createTrashRequest`; sistem mengisi `DATE_EXPIRES` = +30 hari lalu menghapus permanen saat perawatan rutin — durasi tidak bisa diubah; ID MediaStore tetap → favorit/tag aman saat dipulihkan). Android ≤ 10: hapus permanen dengan konfirmasi, tanpa Urungkan.
   - Izin: **tawarkan "Pengelola media"** (`MANAGE_MEDIA`, cek `MediaStore.canManageMedia()`) saat pertama kali Hapus — "Buka Pengaturan" / "Nanti saja", tidak diulang terus, bisa dibuka lagi dari halaman Sampah. Diizinkan → konfirmasi Galliera + Urungkan/Pulihkan instan; tidak → dialog sistem tiap aksi.
   - Titik masuk: tombol Hapus di bar preview viewer (lalu pindah ke item berikutnya / tutup bila terakhir) dan toolbar mode pilih. Snackbar "N item dipindah ke Sampah · Urungkan" 5 detik.
   - Album **Sampah** di halaman Album: sisa hari per item (dari `DATE_EXPIRES`), Pulihkan, Hapus permanen, Kosongkan Sampah (dengan konfirmasi).
