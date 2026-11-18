@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/date_section.dart';
 import 'album_sections.dart';
 import 'gallery_repository.dart';
 
@@ -198,6 +199,11 @@ class GalleryController extends ChangeNotifier {
   static const maxGridColumns = 5;
   static const _gridColumnsKey = 'grid_columns_v1';
   int gridColumns = 4;
+
+  /// Pengelompokan tanggal di halaman isi album (Hari/Bulan/Tahun),
+  /// diingat di preferensi lokal.
+  static const _albumGroupingKey = 'album_date_grouping_v1';
+  DateGrouping albumGrouping = DateGrouping.day;
 
   /// Naik setiap kali isi galeri dimuat ulang karena berubah (perubahan
   /// MediaStore yang di-debounce, atau kembali ke aplikasi). Didengar halaman
@@ -466,9 +472,28 @@ class GalleryController extends ChangeNotifier {
       if (saved != null) {
         gridColumns = saved.clamp(minGridColumns, maxGridColumns);
       }
+      final grouping = prefs.getString(_albumGroupingKey);
+      albumGrouping = DateGrouping.values.firstWhere(
+        (g) => g.name == grouping,
+        orElse: () => DateGrouping.day,
+      );
     } catch (e) {
       debugPrint('Baca jumlah kolom gagal: $e');
     }
+  }
+
+  void setAlbumGrouping(DateGrouping value) {
+    if (value == albumGrouping) return;
+    albumGrouping = value;
+    notifyListeners();
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_albumGroupingKey, value.name);
+      } catch (e) {
+        debugPrint('Simpan pengelompokan album gagal: $e');
+      }
+    }());
   }
 
   void setGridColumns(int value) {

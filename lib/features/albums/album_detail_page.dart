@@ -8,6 +8,7 @@ import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/gallery_repository.dart';
 import '../../data/virtual_album_store.dart';
+import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
@@ -31,6 +32,7 @@ class AlbumDetailPage extends StatefulWidget {
     required this.loadAssets,
     this.emptyMessage = 'Album kosong',
     this.reloadOn,
+    this.refreshOn,
     this.loadPage,
     this.loadCount,
     this.virtualAlbumId,
@@ -48,6 +50,11 @@ class AlbumDetailPage extends StatefulWidget {
 
   /// Bila diberikan, isi dimuat ulang setiap [reloadOn] berubah.
   final Listenable? reloadOn;
+
+  /// Bila diberikan, isi dimuat ulang **tanpa memakai entitas lama** setiap
+  /// [refreshOn] berubah (galeri berubah: tanggal/nama item bisa berubah,
+  /// sedangkan entitas `AssetEntity` lama menyimpan nilai lama).
+  final Listenable? refreshOn;
 
   /// Bila diberikan, isi dipaging: [loadAssets] = halaman pertama, halaman
   /// berikutnya dimuat saat scroll (atau swipe di viewer) mendekati ujung.
@@ -85,21 +92,28 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   void initState() {
     super.initState();
     widget.reloadOn?.addListener(_load);
+    widget.refreshOn?.addListener(_refresh);
     _load();
   }
 
   @override
   void dispose() {
     widget.reloadOn?.removeListener(_load);
+    widget.refreshOn?.removeListener(_refresh);
     _selection.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
+  void _refresh() => _load(fresh: true);
+
   /// Isi lama tetap tampil sampai hasil baru siap (tanpa kedip spinner).
-  Future<void> _load() async {
+  /// [fresh]: entitas yang sudah tampil tidak dipakai lagi (diminta ulang).
+  Future<void> _load({bool fresh = false}) async {
     final generation = ++_generation;
-    final known = {for (final a in _assets ?? const <AssetEntity>[]) a.id: a};
+    final known = fresh
+        ? const <String, AssetEntity>{}
+        : {for (final a in _assets ?? const <AssetEntity>[]) a.id: a};
     // Sudah lebih dari satu halaman: ambil ulang semuanya sekaligus.
     final loadCount = widget.loadCount;
     final pages = loadCount != null && _assets != null ? _page + 1 : 1;
@@ -307,20 +321,59 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     );
   }
 
+  /// Tombol filter: kelompokkan per Hari / Bulan / Tahun.
+  Widget _groupingMenu() {
+    final controller = widget.controller;
+    return PopupMenuButton<DateGrouping>(
+      tooltip: 'Kelompokkan menurut tanggal',
+      icon: const Icon(Symbols.filter_list_rounded),
+      initialValue: controller.albumGrouping,
+      onSelected: controller.setAlbumGrouping,
+      itemBuilder: (context) => [
+        for (final g in DateGrouping.values)
+          CheckedPopupMenuItem(
+            value: g,
+            checked: g == controller.albumGrouping,
+            child: Text(g.label),
+          ),
+      ],
+    );
+  }
+
+  void _openViewer(List<AssetEntity> ordered, int index) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MediaViewerPage(
+          assets: ordered,
+          initialIndex: index,
+          favorites: widget.favorites,
+          // Swipe mencakup seluruh isi album, urut seperti di grid.
+          onLoadMore: widget.loadPage == null
+              ? null
+              : () async {
+                  await _loadMore();
+                  final assets = _assets;
+                  return assets == null
+                      ? null
+                      : [
+                          for (final s in GalleryGrouping.group(
+                            assets,
+                            widget.controller.albumGrouping,
+                          ))
+                            ...s.assets,
+                        ];
+                },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final favorites = widget.favorites;
     final assets = _assets;
     final selection = _selection;
-    // Peta id → index untuk findChildIndexCallback (O(1), album bisa
-    // ribuan item setelah dipaging).
-    final indexOf = <String, int>{
-      for (var i = 0; i < (assets?.length ?? 0); i++) assets![i].id: i,
-    };
-    selection.universe = [
-      for (final a in assets ?? const <AssetEntity>[]) a.id,
-    ];
 
     return SelectionBackGuard(
       selection: selection,
@@ -329,7 +382,11 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(kToolbarHeight),
           child: ListenableBuilder(
-            listenable: Listenable.merge([selection, ?_virtualStore]),
+            listenable: Listenable.merge([
+              selection,
+              controller,
+              ?_virtualStore,
+            ]),
             builder: (context, _) => selection.active
                 ? AppBar(
                     leading: SelectionCloseButton(selection: selection),
@@ -346,8 +403,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                     title: Text(_virtualAlbum?.name ?? widget.title),
                     actions: [
                       if (widget.virtualAlbumId != null) ..._virtualActions(),
-                      if (assets != null && assets.isNotEmpty)
+                      if (assets != null && assets.isNotEmpty) ...[
+                        _groupingMenu(),
                         StartSelectionButton(selection: selection),
+                      ],
                       if (widget.virtualAlbumId != null) _virtualMenu(),
                     ],
                   ),
@@ -374,77 +433,122 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             // Ikon hati di tile mendengarkan store sendiri.
             : ListenableBuilder(
                 listenable: controller,
-                builder: (context, _) => PinchGridColumns(
-                  columns: controller.gridColumns,
-                  min: GalleryController.minGridColumns,
-                  max: GalleryController.maxGridColumns,
-                  onChanged: controller.setGridColumns,
-                  builder: (context, physics) => DragSelectRegion(
-                    selection: selection,
-                    scroll: _scroll,
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: (notification) {
-                        if (notification.metrics.axis == Axis.vertical &&
-                            notification.metrics.pixels >
-                                notification.metrics.maxScrollExtent - 800) {
-                          _loadMore();
-                        }
-                        return false;
-                      },
-                      child: GridView.builder(
-                        controller: _scroll,
-                        physics: physics,
-                        padding: const EdgeInsets.fromLTRB(
-                          AppSpacing.lg,
-                          AppSpacing.sm,
-                          AppSpacing.lg,
-                          AppSpacing.xl,
-                        ),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: controller.gridColumns,
-                          mainAxisSpacing: AppSpacing.grid,
-                          crossAxisSpacing: AppSpacing.grid,
-                        ),
-                        itemCount: assets.length,
-                        // Aturan performa #1: key + findChildIndexCallback.
-                        findChildIndexCallback: (key) =>
-                            indexOf[(key as ValueKey<String>).value],
-                        itemBuilder: (context, index) {
-                          final asset = assets[index];
-                          return AssetTile(
-                            key: ValueKey(asset.id),
-                            asset: asset,
-                            favorites: favorites,
-                            selection: selection,
-                            onTap: () {
-                              if (selection.active) {
-                                selection.toggle(asset.id);
-                                return;
-                              }
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => MediaViewerPage(
-                                    assets: assets,
-                                    initialIndex: index,
-                                    favorites: favorites,
-                                    // Swipe mencakup seluruh isi album.
-                                    onLoadMore: widget.loadPage == null
-                                        ? null
-                                        : () async {
-                                            await _loadMore();
-                                            return _assets;
-                                          },
+                builder: (context, _) {
+                  final sections = GalleryGrouping.group(
+                    assets,
+                    controller.albumGrouping,
+                  );
+                  // Urutan tampil (lintas kelompok) = urutan swipe viewer
+                  // dan urutan seleksi seret.
+                  final ordered = [for (final s in sections) ...s.assets];
+                  final indexOf = <String, int>{
+                    for (var i = 0; i < ordered.length; i++) ordered[i].id: i,
+                  };
+                  selection.universe = [for (final a in ordered) a.id];
+                  final theme = Theme.of(context);
+                  return PinchGridColumns(
+                    columns: controller.gridColumns,
+                    min: GalleryController.minGridColumns,
+                    max: GalleryController.maxGridColumns,
+                    onChanged: controller.setGridColumns,
+                    builder: (context, physics) => DragSelectRegion(
+                      selection: selection,
+                      scroll: _scroll,
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: (notification) {
+                          if (notification.metrics.axis == Axis.vertical &&
+                              notification.metrics.pixels >
+                                  notification.metrics.maxScrollExtent - 800) {
+                            _loadMore();
+                          }
+                          return false;
+                        },
+                        child: CustomScrollView(
+                          controller: _scroll,
+                          physics: physics,
+                          slivers: [
+                            for (final section in sections) ...[
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.lg,
+                                  ),
+                                  child: SectionHeader(
+                                    title: section.label,
+                                    trailing: Text(
+                                      '${section.assets.length} item',
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
                                   ),
                                 ),
-                              );
-                            },
-                          );
-                        },
+                              ),
+                              _sectionGrid(
+                                section,
+                                columns: controller.gridColumns,
+                                onTap: (asset) {
+                                  if (selection.active) {
+                                    selection.toggle(asset.id);
+                                  } else {
+                                    _openViewer(
+                                      ordered,
+                                      indexOf[asset.id] ?? 0,
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: AppSpacing.xl),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
+      ),
+    );
+  }
+
+  Widget _sectionGrid(
+    DateSection section, {
+    required int columns,
+    required void Function(AssetEntity asset) onTap,
+  }) {
+    // Peta id → index dalam kelompok untuk findChildIndexCallback (O(1)).
+    final local = <String, int>{
+      for (var i = 0; i < section.assets.length; i++) section.assets[i].id: i,
+    };
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      sliver: SliverGrid(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisSpacing: AppSpacing.grid,
+          crossAxisSpacing: AppSpacing.grid,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final asset = section.assets[index];
+            return AssetTile(
+              key: ValueKey(asset.id),
+              asset: asset,
+              favorites: widget.favorites,
+              selection: _selection,
+              onTap: () => onTap(asset),
+            );
+          },
+          childCount: section.assets.length,
+          // Aturan performa #1: key + findChildIndexCallback.
+          findChildIndexCallback: (key) =>
+              local[(key as ValueKey<String>).value],
+        ),
       ),
     );
   }

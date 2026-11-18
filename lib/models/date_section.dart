@@ -1,7 +1,22 @@
 import 'package:photo_manager/photo_manager.dart';
 
+/// Cara mengelompokkan grid berdasarkan tanggal.
+enum DateGrouping {
+  day('Hari'),
+  month('Bulan'),
+  year('Tahun');
+
+  const DateGrouping(this.label);
+
+  final String label;
+}
+
 class DateSection {
-  const DateSection({required this.day, required this.label, required this.assets});
+  const DateSection({
+    required this.day,
+    required this.label,
+    required this.assets,
+  });
 
   final DateTime day;
   final String label;
@@ -50,6 +65,36 @@ abstract final class GalleryGrouping {
     return [
       for (final day in days)
         DateSection(day: day, label: labelFor(day), assets: map[day]!),
+    ];
+  }
+
+  /// Kelompokkan per [grouping], terbaru dulu. Di dalam tiap kelompok
+  /// item juga diurutkan terbaru dulu (urutan asal tidak selalu per
+  /// tanggal, mis. Favorit).
+  static List<DateSection> group(
+    List<AssetEntity> assets,
+    DateGrouping grouping,
+  ) {
+    if (grouping == DateGrouping.day) return byDay(assets);
+    final map = <DateTime, List<AssetEntity>>{};
+    for (final asset in assets) {
+      final created = asset.createDateTime;
+      final key = grouping == DateGrouping.month
+          ? DateTime(created.year, created.month)
+          : DateTime(created.year);
+      map.putIfAbsent(key, () => []).add(asset);
+    }
+    final keys = map.keys.toList()..sort((a, b) => b.compareTo(a));
+    return [
+      for (final key in keys)
+        DateSection(
+          day: key,
+          label: grouping == DateGrouping.month
+              ? '${_months[key.month - 1]} ${key.year}'
+              : '${key.year}',
+          assets: map[key]!
+            ..sort((a, b) => b.createDateTime.compareTo(a.createDateTime)),
+        ),
     ];
   }
 

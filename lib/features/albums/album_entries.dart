@@ -125,6 +125,9 @@ class AlbumEntries {
       // Muat ulang saat favorit / Sampah berubah; entitas yang sudah ada
       // dipakai lagi, file yang sudah dihapus dari HP dibersihkan dari DB.
       reloadOn: Listenable.merge([favorites, MediaTrash.changes]),
+      // Galeri berubah (mis. tanggal diganti): minta ulang semua entitas
+      // agar tanggal & urutan ikut berubah.
+      refreshOn: controller.libraryChanges,
       loadAssets: (known) => favorites.loadAssets(known: known),
     ),
   );
@@ -213,6 +216,9 @@ class AlbumEntries {
         // Muat ulang saat isi album berubah (tambah / keluarkan / Urungkan)
         // atau Sampah berubah; entitas yang sudah tampil dipakai lagi.
         reloadOn: Listenable.merge([store, MediaTrash.changes]),
+        // Galeri berubah (mis. tanggal diganti): minta ulang semua entitas
+        // agar tanggal & urutan ikut berubah.
+        refreshOn: controller.libraryChanges,
         loadAssets: (known) => store.loadAssets(album.id, known: known),
       );
 
