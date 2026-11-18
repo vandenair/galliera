@@ -18,7 +18,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (filter, crop, putar, penyesuaian), kirim ke editor | Belum |
+| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | Belum |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
 ## Fase 1 — Tema dan video
@@ -158,6 +158,8 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 - **3d — selesai** (lolos uji HP): urutan album manual (drag).
   - DB migrasi v5 (`IF NOT EXISTS`): `album_order(item_key PK, position)`; item_key = member key album atau `group:<id>`. Satu tabel untuk semua daftar ("Album saya" dan isi tiap grup), karena satu album hanya ada di satu daftar. Setelah drag, posisi item yang tampil di daftar itu ditulis ulang 0…n-1. Logika di `AlbumGroupStore` (`sortByPosition`, `reorder`).
   - Paket `reorderable_grid` (`SliverReorderableGrid`): tekan lama = angkat kartu (getar, membesar + bayangan elevation-3), kartu lain bergeser, auto-scroll di tepi; ketuk tetap membuka. Berlaku di "Album saya" (grup dan album bebas bercampur) dan di dalam grup; Album penting & "Lihat semua" tidak bisa diurutkan.
+
+- **Tambahan setelah Fase 4 — selesai** (lolos uji HP): isi album (folder, virtual, Favorit) dikelompokkan per tanggal seperti Gambar; ikon filter kanan atas = Hari / Bulan / Tahun (diingat di preferensi, berlaku untuk semua album). Swipe viewer dan seleksi seret mengikuti urutan grid; Favorit ikut urut tanggal. Perbaikan: album virtual & Favorit dimuat ulang dengan entitas baru saat galeri berubah, sehingga ganti tanggal langsung memindah posisi item.
   - Item tanpa posisi (baru dibuat, baru masuk/keluar grup, belum pernah di-drag) tampil paling depan dengan urutan bawaan (grup → album virtual → folder). Hapus grup → anggotanya kembali ke "Album saya" di depan; "Urungkan" mengembalikan posisi grup dan urutan isinya. Posisi folder yang hilang / album virtual yang dihapus dibiarkan (agar "Urungkan" kembali ke tempatnya).
   - Tanpa snackbar/Urungkan (mengubah urutan tidak destruktif).
 - **Backlog Fase 3**: drop album ke kartu grup untuk memasukkannya; menu urutkan otomatis (Nama / Terbaru / kembalikan urutan bawaan).
@@ -179,14 +181,49 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
   - **Rencana 4c (disetujui 17 Nov 2026; selesai 17 Nov 2026, lolos uji HP):** mode pilih → 2–12 foto (lebih dari 12 dipertimbangkan nanti) → ketuk **Buat** → editor kolase layar penuh (pratinjau langsung, thumbnail kecil).
   - Toolbar bawah editor: kiri **Bingkai** (ketuk berputar: Putih → Blur foto → Tanpa; blur memakai foto di sel pertama), tengah **Rasio** (berputar: 1:1, 4:5, 3:4, 9:16, 16:9), kanan **Tata letak** (deretan template sesuai jumlah foto). Slider ketebalan bingkai tampil saat bingkai aktif. Simpan di bar atas.
   - Per sel: geser + zoom (cubit) foto; tekan lama lalu seret ke sel lain = tukar posisi.
-  - Render di native (thread latar): sisi panjang 2160 px, tiap foto di-decode seukuran kebutuhan sel (maks 12 MP sementara, langsung dibuang), JPEG 92; progres + Batal. Simpan ke folder Collage yang ada (atau `Pictures/Collage/`), lalu editor diganti viewer yang menampilkan kolase baru.
+  - Render di native (thread latar): sisi panjang 2160 px, bingkai 0,5–2,5 % sisi pendek kanvas, tiap foto di-decode seukuran kebutuhan sel (maks 12 MP sementara, langsung dibuang), JPEG 92; progres + Batal. Simpan ke folder Collage yang ada (atau `Pictures/Collage/`), lalu editor diganti viewer yang menampilkan kolase baru.
   - File: `lib/features/collage/` (collage_page, collage_layouts), `lib/data/collage_renderer.dart`, `android/.../CollageRenderer.kt`; ubah toolbar mode pilih, `media_saver.dart`, `MainActivity.kt`.
 - **Backlog Fase 4**: eksplorasi template kolase lain (mis. sel besar + kecil, bobot baris tidak rata) dan rasio lain; kolase > 12 foto dipertimbangkan.
 
 ## Fase 5 — Edit dan ekspor
 
-- Edit foto: filter, crop, putar, kecerahan/kontras/saturasi; simpan sebagai salinan.
-- Kirim ke editor: file asli tanpa kompresi, bisa beberapa klip, aplikasi tujuan terakhir diingat.
+Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
+
+**5a — Edit foto**
+- 3 tab: Potong & Putar | Filter | Atur. Bar atas: Batal · Simpan (split button: bawaan "Simpan salinan", dropdown "Timpa asli" + konfirmasi).
+- Tekan lama foto = bandingkan dengan asli. Undo/redo; reset per alat dan reset semua.
+- Potong: Bebas, Asli, 1:1, 4:5, 3:4, 9:16, 16:9; putar 90°, flip, luruskan ±45° (haptic di 0°).
+- Filter: 8–12 filter + slider intensitas.
+- Atur: kecerahan, kontras, saturasi (+ kehangatan); slider −100..100 berpusat di 0; ketuk dua kali = reset.
+- Pratinjau lewat matriks `ColorFilter` (GPU); render resolusi penuh saat simpan di isolate + progres.
+- Salinan: EXIF (tanggal ambil) ikut disalin; nama `NAMA_edit.jpg`; setelah simpan buka salinan + thumbnail kiri bawah.
+- Keluar tanpa simpan = dialog "Buang perubahan?".
+
+**5b — Potong klip (baru)**
+- Tombol Edit di preview video membuka Potong klip (foto → editor foto).
+- Trimmer + scrub presisi (pakai ulang komponen GIF).
+- Mode simpan: **Presisi** (bawaan; re-encode kualitas tinggi, resolusi & fps sama, audio disalin) / **Cepat** (tanpa render, menempel ke keyframe, label "bisa meleset ±1–2 detik").
+- Simpan ke folder "Klip", thumbnail kiri bawah, tombol "Kirim ke editor" di halaman yang sama.
+
+**5c — Kirim ke editor**
+- Tidak ada tombol baru di toolbar. Bagikan → bottom sheet: baris atas "Kirim ke <editor terakhir>" (1 ketukan), lalu editor yang terpasang (CapCut, VN, InShot, KineMaster), lalu "Lainnya…" (share sheet sistem).
+- `ACTION_SEND_MULTIPLE` + `setPackage`, URI MediaStore asli, `FLAG_GRANT_READ_URI_PERMISSION` (memperluas jalur 4b).
+- Editor terakhir diingat di preferensi lokal. Urutan kirim = urutan pilih (nomor di badge).
+- Uji di HP: CapCut menerima banyak file dan urutannya benar; cadangan = buka aplikasi.
+
+## Menu ⋮ — rencana isi (diskusi UX 17 Nov 2026)
+
+Item diaktifkan saat fiturnya dikerjakan; `|` = pemisah grup.
+
+- Preview foto: Tag, Tambah ke album | Buka dengan…, Salin gambar, Jadikan wallpaper.
+- Preview video: Tag, Tambah ke album | Buka dengan…, Ambil audio.
+- Pemutar video: Kecepatan putar (0.25/0.5/1/1.5/2×), Putar ulang ✓, Kunci layar | Potong dari sini, Info video.
+
+## Backlog lintas fase (urut prioritas)
+
+- **Tinggi**: kecepatan putar; info teknis video di panel info (fps, resolusi, codec, bitrate).
+- **Sedang**: Ambil audio (.m4a); Keranjang klip (tandai banyak potongan dari banyak video, kirim sekaligus) — kandidat Fase 6.
+- **Rendah**: album tersembunyi/terkunci; bersihkan foto mirip/duplikat.
 
 ## Status kosong, error, aksesibilitas
 
@@ -203,3 +240,6 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 
 - Ketuk GIF → tersimpan < 20 detik.
 - Tidak ada frame drop berarti saat scroll grid dan saat screenshot (cek Flutter DevTools, mode profile).
+- Buka video → klip terkirim ke CapCut < 30 detik.
+- Porsi kirim yang memakai tombol 1 ketukan ("Kirim ke <editor terakhir>").
+- Jumlah "Buang perubahan?" di editor foto.
