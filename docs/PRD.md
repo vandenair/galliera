@@ -191,6 +191,8 @@ Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
 
 **5a — Edit foto**
 - 3 tab: Potong & Putar | Filter | Atur. Bar atas: Batal · Simpan (split button: bawaan "Simpan salinan", dropdown "Timpa asli" + konfirmasi).
+- Timpa asli (keputusan 20 Nov 2026): file asli disalin dulu ke penyimpanan internal aplikasi, lalu ditimpa (dialog izin sistem bila perlu); snackbar "Urungkan" mengembalikan file asli. Cadangan disimpan 30 hari (dibersihkan otomatis setelahnya); selama itu menu ⋮ preview foto berisi "Kembalikan ke asli".
+- Keputusan 20 Nov 2026 (lintas sub-fase): urutan kirim = urutan pilih (nomor badge di thumbnail mode pilih, berlaku juga untuk Bagikan & Kolase); Bagikan = bottom sheet 5c; urutan pengerjaan **5c → 5b → 5a**.
 - Tekan lama foto = bandingkan dengan asli. Undo/redo; reset per alat dan reset semua.
 - Potong: Bebas, Asli, 1:1, 4:5, 3:4, 9:16, 16:9; putar 90°, flip, luruskan ±45° (haptic di 0°).
 - Filter: 8–12 filter + slider intensitas.
