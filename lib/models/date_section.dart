@@ -53,10 +53,17 @@ abstract final class GalleryGrouping {
     'Desember',
   ];
 
-  static List<DateSection> byDay(List<AssetEntity> assets) {
+  static DateTime _created(AssetEntity asset) => asset.createDateTime;
+
+  /// [dateOf] = tanggal pengelompokan (bawaan: tanggal dibuat). Album
+  /// virtual memakai tanggal video asal untuk klip.
+  static List<DateSection> byDay(
+    List<AssetEntity> assets, {
+    DateTime Function(AssetEntity asset) dateOf = _created,
+  }) {
     final map = <DateTime, List<AssetEntity>>{};
     for (final asset in assets) {
-      final created = asset.createDateTime;
+      final created = dateOf(asset);
       final day = DateTime(created.year, created.month, created.day);
       map.putIfAbsent(day, () => []).add(asset);
     }
@@ -73,12 +80,16 @@ abstract final class GalleryGrouping {
   /// tanggal, mis. Favorit).
   static List<DateSection> group(
     List<AssetEntity> assets,
-    DateGrouping grouping,
-  ) {
-    if (grouping == DateGrouping.day) return byDay(assets);
+    DateGrouping grouping, {
+    DateTime Function(AssetEntity asset) dateOf = _created,
+  }) {
+    if (grouping == DateGrouping.day) return byDay(assets, dateOf: dateOf);
+    // Tanggal sama: pertahankan urutan masukan (mis. klip di kiri video
+    // asalnya di album virtual). List.sort tidak stabil.
+    final order = {for (final (i, a) in assets.indexed) a.id: i};
     final map = <DateTime, List<AssetEntity>>{};
     for (final asset in assets) {
-      final created = asset.createDateTime;
+      final created = dateOf(asset);
       final key = grouping == DateGrouping.month
           ? DateTime(created.year, created.month)
           : DateTime(created.year);
@@ -93,7 +104,10 @@ abstract final class GalleryGrouping {
               ? '${_months[key.month - 1]} ${key.year}'
               : '${key.year}',
           assets: map[key]!
-            ..sort((a, b) => b.createDateTime.compareTo(a.createDateTime)),
+            ..sort((a, b) {
+              final byDate = dateOf(b).compareTo(dateOf(a));
+              return byDate != 0 ? byDate : order[a.id]! - order[b.id]!;
+            }),
         ),
     ];
   }

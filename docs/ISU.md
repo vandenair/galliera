@@ -174,6 +174,32 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 ## Selesai
 
+### ISU-021 — Item di Sampah tetap tampil di album virtual / Favorit / Tag
+
+- **Jenis:** Fungsi · **Status:** Selesai (5b bagian 2, 20 Nov 2026, lolos uji HP)
+- **Gejala:** klip yang dihapus (ke Sampah) masih ada & bisa diputar di album
+  virtual, tapi tidak ada di Gambar/album folder; hilang setelah hapus permanen.
+- **Penyebab:** `AssetEntity.fromId` (photo_manager) memakai
+  `includeTrashed = true`, jadi item di Sampah tetap ditemukan; cek
+  `MediaTrash.trashedIds` sebelumnya hanya melewati cache entitas.
+- **Solusi:** item di `trashedIds` tidak dicari sama sekali (tidak tampil,
+  catatan tetap → kembali saat dipulihkan); jumlah item kartu album virtual
+  tanpa isi Sampah; sampul dihitung ulang saat Sampah berubah.
+
+### ISU-022 — Album virtual: ganti tanggal baru terlihat setelah keluar-masuk album
+
+- **Jenis:** Fungsi · **Status:** Selesai (5b bagian 2, 20 Nov 2026, lolos uji HP)
+- **Gejala:** ganti tanggal item dari album virtual → posisi tidak berubah dan
+  Info yang dibuka lagi masih menampilkan tanggal lama; album folder aman.
+- **Penyebab (dipastikan dengan log diagnostik):** muat ulang `fresh` setelah
+  galeri berubah langsung disusul 1–2 muat ulang biasa (store album memberi
+  tahu sampul berubah, dll.) yang memakai entitas lama; hasil `fresh` dibuang
+  karena generasinya kalah.
+- **Solusi:** `AlbumDetailPage._freshPending` — selama muat ulang fresh belum
+  terpakai, muat ulang yang menyusul ikut fresh. Plus `MediaEdit.changes`:
+  ganti nama/tanggal lewat Galliera langsung memicu `refreshNow` (tidak
+  menunggu notifikasi MediaStore).
+
 ### ISU-007 — Badge durasi tanpa jam
 
 - **Jenis:** Fungsi · **Status:** Selesai (P4, 16 Nov 2026, lolos uji HP)

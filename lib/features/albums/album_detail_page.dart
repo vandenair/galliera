@@ -107,9 +107,17 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
   void _refresh() => _load(fresh: true);
 
+  /// Muat ulang `fresh` sedang berjalan. Muat ulang biasa yang menyusul
+  /// (mis. store memberi tahu sampul berubah di tengah muat ulang) ikut
+  /// `fresh`; tanpa ini hasil fresh dibuang dan entitas lama (tanggal lama)
+  /// dipakai lagi, sehingga urutan baru berubah setelah keluar-masuk album.
+  bool _freshPending = false;
+
   /// Isi lama tetap tampil sampai hasil baru siap (tanpa kedip spinner).
   /// [fresh]: entitas yang sudah tampil tidak dipakai lagi (diminta ulang).
   Future<void> _load({bool fresh = false}) async {
+    fresh = fresh || _freshPending;
+    if (fresh) _freshPending = true;
     final generation = ++_generation;
     final known = fresh
         ? const <String, AssetEntity>{}
@@ -123,6 +131,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           ? await loadCount!(count)
           : await widget.loadAssets(known);
       if (!mounted || generation != _generation) return;
+      _freshPending = false;
       setState(() {
         _assets = assets;
         _failed = false;
@@ -131,6 +140,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
       });
     } catch (e) {
       debugPrint('Muat album gagal: $e');
+      if (generation == _generation) _freshPending = false;
       // Isi lama tetap tampil bila muat ulang gagal.
       if (mounted && generation == _generation && _assets == null) {
         setState(() => _failed = true);
@@ -180,6 +190,19 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     if (widget.virtualAlbumId != null) {
       _virtualStore ??= VirtualAlbumScope.of(context);
     }
+  }
+
+  /// Kelompok tanggal isi album. Album virtual: klip memakai tanggal video
+  /// asalnya (berada di samping videonya).
+  List<DateSection> _sections(List<AssetEntity> assets) {
+    final grouping = widget.controller.albumGrouping;
+    final store = _virtualStore;
+    if (store == null) return GalleryGrouping.group(assets, grouping);
+    return GalleryGrouping.group(
+      assets,
+      grouping,
+      dateOf: store.albumDateOf(assets),
+    );
   }
 
   VirtualAlbum? get _virtualAlbum {
@@ -356,11 +379,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                   return assets == null
                       ? null
                       : [
-                          for (final s in GalleryGrouping.group(
-                            assets,
-                            widget.controller.albumGrouping,
-                          ))
-                            ...s.assets,
+                          for (final s in _sections(assets)) ...s.assets,
                         ];
                 },
         ),
@@ -434,10 +453,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             : ListenableBuilder(
                 listenable: controller,
                 builder: (context, _) {
-                  final sections = GalleryGrouping.group(
-                    assets,
-                    controller.albumGrouping,
-                  );
+                  final sections = _sections(assets);
                   // Urutan tampil (lintas kelompok) = urutan swipe viewer
                   // dan urutan seleksi seret.
                   final ordered = [for (final s in sections) ...s.assets];

@@ -1,12 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:galliera/data/clip_origin_store.dart';
 import 'package:galliera/data/local_db.dart';
 import 'package:galliera/data/virtual_album_store.dart';
 
 void main() {
   // DB dibuka lazy di antrean tulis; di tes kegagalan tulis hanya dicatat,
   // jadi yang diuji keadaan memori.
-  VirtualAlbumStore make() => VirtualAlbumStore(LocalDb());
+  VirtualAlbumStore make() {
+    final db = LocalDb();
+    return VirtualAlbumStore(db, ClipOriginStore(db));
+  }
 
   test('buat album: id unik, terbaru dulu', () {
     final store = make();

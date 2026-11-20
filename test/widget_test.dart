@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:galliera/data/album_group_store.dart';
+import 'package:galliera/data/clip_origin_store.dart';
 import 'package:galliera/data/favorites_store.dart';
 import 'package:galliera/data/gallery_controller.dart';
 import 'package:galliera/data/local_db.dart';
@@ -24,7 +25,7 @@ void main() {
       TagScope(
         store: tags,
         child: VirtualAlbumScope(
-          store: VirtualAlbumStore(db),
+          store: VirtualAlbumStore(db, ClipOriginStore(db)),
           child: AlbumGroupScope(
             store: AlbumGroupStore(db),
             child: MaterialApp(

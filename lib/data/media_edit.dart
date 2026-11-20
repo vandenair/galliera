@@ -79,6 +79,12 @@ abstract final class MediaEdit {
 
   static const _illegal = r'\/:*?"<>|';
 
+  /// Naik setiap nama/tanggal berhasil diubah lewat Galliera. Galeri
+  /// memuat ulang langsung (tidak menunggu notifikasi MediaStore, yang untuk
+  /// ganti tanggal video bisa tidak datang), sehingga isi album ikut
+  /// berubah tanpa keluar-masuk album.
+  static final ValueNotifier<int> changes = ValueNotifier(0);
+
   /// Pesan error untuk nama baru (tanpa ekstensi), atau null bila valid.
   static String? validateBaseName(String base, {String extension = ''}) {
     final name = base.trim();
@@ -144,6 +150,9 @@ abstract final class MediaEdit {
         await _channel.invokeMethod<String>(method, args),
       );
       debugPrint('[MediaEdit] $method: ${result.name}');
+      if (result == MediaEditResult.ok && method != 'getInfo') {
+        changes.value++;
+      }
       return result;
     } catch (e) {
       debugPrint('[MediaEdit] $method gagal: $e');

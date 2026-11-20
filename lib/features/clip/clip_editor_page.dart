@@ -10,9 +10,11 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/clip_cutter.dart';
+import '../../data/clip_origin_store.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
 import '../gif/gif_trimmer.dart';
+import '../virtual_albums/virtual_album_scope.dart';
 
 /// Waktu presisi `mm:ss.mmm` (atau `h:mm:ss.mmm`).
 String formatClipTime(Duration d) {
@@ -314,13 +316,20 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     if (temp != null) unawaited(_store(temp));
   }
 
-  /// Simpan ke galeri di latar, lalu thumbnail konfirmasi kiri bawah.
+  /// Simpan ke galeri di latar, catat asal klip, masukkan ke album virtual
+  /// video asalnya, lalu thumbnail konfirmasi kiri bawah.
   Future<void> _store(String temp) async {
+    final clips = ClipOriginScope.of(context);
+    final albums = VirtualAlbumScope.of(context);
     try {
       final asset = await MediaSaver.saveClip(
         temp,
         sourceTitle: widget.asset.title,
       );
+      clips.record(asset.id, widget.asset);
+      for (final albumId in albums.albumsContaining(widget.asset.id)) {
+        albums.addMany(albumId, [asset.id]);
+      }
       final thumb = await asset.thumbnailDataWithSize(
         const ThumbnailSize.square(240),
         quality: 85,

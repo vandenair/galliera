@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../core/theme/app_theme.dart';
+import '../data/clip_origin_store.dart';
 import '../data/favorites_store.dart';
 import '../data/video_thumbs.dart';
 import '../features/selection/drag_select_region.dart';
@@ -184,7 +185,10 @@ class _AssetTileState extends State<AssetTile> {
               Positioned(
                 right: AppSpacing.xs,
                 bottom: AppSpacing.xs,
-                child: _DurationBadge(seconds: widget.asset.duration),
+                child: _VideoBadge(
+                  assetId: widget.asset.id,
+                  seconds: widget.asset.duration,
+                ),
               )
             else if (widget.showDuration && _isGif(widget.asset))
               const Positioned(
@@ -391,10 +395,31 @@ class _GifBadge extends StatelessWidget {
   }
 }
 
+/// Badge durasi video; klip buatan Galliera memakai ikon gunting. Hanya
+/// badge ini yang mendengarkan [ClipOriginStore] (bukan seluruh grid).
+class _VideoBadge extends StatelessWidget {
+  const _VideoBadge({required this.assetId, required this.seconds});
+
+  final String assetId;
+  final int seconds;
+
+  @override
+  Widget build(BuildContext context) {
+    final clips = ClipOriginScope.maybeOf(context);
+    if (clips == null) return _DurationBadge(seconds: seconds);
+    return ListenableBuilder(
+      listenable: clips,
+      builder: (context, _) =>
+          _DurationBadge(seconds: seconds, clip: clips.isClip(assetId)),
+    );
+  }
+}
+
 class _DurationBadge extends StatelessWidget {
-  const _DurationBadge({required this.seconds});
+  const _DurationBadge({required this.seconds, this.clip = false});
 
   final int seconds;
+  final bool clip;
 
   @override
   Widget build(BuildContext context) {
@@ -436,12 +461,23 @@ class _DurationBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.play_arrow_rounded,
-            fill: 1,
-            size: 14,
-            color: media.onMedia,
-          ),
+          if (clip)
+            Padding(
+              padding: const EdgeInsets.only(left: 2),
+              child: Icon(
+                Symbols.content_cut_rounded,
+                size: 12,
+                color: media.onMedia,
+                semanticLabel: 'Klip',
+              ),
+            )
+          else
+            Icon(
+              Symbols.play_arrow_rounded,
+              fill: 1,
+              size: 14,
+              color: media.onMedia,
+            ),
           const SizedBox(width: 2),
           Text(text, style: style),
         ],

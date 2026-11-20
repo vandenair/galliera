@@ -2,12 +2,13 @@ import 'package:sqflite/sqflite.dart';
 
 /// Database lokal Galliera (`galliera.db`).
 ///
-/// Semua data tambahan (favorit, lalu tag, album virtual, grup, urutan album)
+/// Semua data tambahan (favorit, tag, album virtual, grup, urutan album, asal
+/// klip)
 /// terikat ke `AssetEntity.id`. Skema dinaikkan per versi lewat [_migrations]:
 /// tambah entri baru + naikkan [version], jangan mengubah migrasi lama.
 class LocalDb {
   static const fileName = 'galliera.db';
-  static const version = 5;
+  static const version = 6;
 
   /// Migrasi ke versi N (kunci = versi tujuan).
   static final Map<int, Future<void> Function(Database db)> _migrations = {
@@ -90,6 +91,16 @@ class LocalDb {
       CREATE TABLE IF NOT EXISTS album_order(
         item_key TEXT PRIMARY KEY,
         position INTEGER NOT NULL
+      )
+    '''),
+    // Asal klip (5b): klip buatan Galliera → video asal paling awal +
+    // tanggalnya, untuk ikon gunting & urutan di album virtual.
+    6: (db) => db.execute('''
+      CREATE TABLE IF NOT EXISTS clip_origins(
+        clip_id TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL,
+        source_date INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
       )
     '''),
   };

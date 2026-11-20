@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'clip_origin_store.dart';
 import 'gallery_controller.dart';
 import 'local_db.dart';
 import 'media_trash.dart';
@@ -43,9 +44,15 @@ class DeletedVirtualAlbum {
 /// lewat [_writes]). Item yang file-nya sudah dihapus dibersihkan saat isi
 /// album dimuat ([loadAssets]).
 class VirtualAlbumStore extends ChangeNotifier {
-  VirtualAlbumStore(this._db);
+  VirtualAlbumStore(this._db, this._clips) {
+    MediaTrash.changes.addListener(_onTrashChanged);
+  }
 
   final LocalDb _db;
+
+  /// Klip diurutkan memakai tanggal video asalnya (lihat
+  /// [ClipOriginStore.albumDateOf]).
+  final ClipOriginStore _clips;
 
   static const maxNameLength = 50;
 
@@ -80,10 +87,47 @@ class VirtualAlbumStore extends ChangeNotifier {
 
   VirtualAlbum? byId(int id) => _albums[id];
 
-  int countOf(int albumId) => _items[albumId]?.length ?? 0;
+  /// Jumlah item di luar Sampah (item di Sampah tetap tercatat agar
+  /// kembali saat dipulihkan).
+  int countOf(int albumId) {
+    final items = _items[albumId];
+    if (items == null) return 0;
+    final trashed = MediaTrash.trashedIds;
+    if (trashed.isEmpty) return items.length;
+    return items.keys.where((id) => !trashed.contains(id)).length;
+  }
 
   bool contains(int albumId, String assetId) =>
       _items[albumId]?.containsKey(assetId) ?? false;
+
+  /// Id album virtual yang berisi [assetId] (klip baru ikut dimasukkan).
+  List<int> albumsContaining(String assetId) => [
+    for (final entry in _items.entries)
+      if (entry.value.containsKey(assetId)) entry.key,
+  ];
+
+  /// Urutkan isi album terbaru dulu memakai tanggal album (klip = tanggal
+  /// video asalnya). Tanggal sama: klip di depan (kiri) video asalnya,
+  /// klip yang lebih baru dibuat lebih dulu; urutan selalu pasti.
+  void sortForAlbum(List<AssetEntity> assets) {
+    final loaded = {for (final a in assets) a.id: a};
+    final dates = {for (final a in assets) a.id: _clips.albumDateOf(a, loaded)};
+    assets.sort((a, b) {
+      final byDate = dates[b.id]!.compareTo(dates[a.id]!);
+      if (byDate != 0) return byDate;
+      final aClip = _clips.isClip(a.id);
+      final bClip = _clips.isClip(b.id);
+      if (aClip != bClip) return aClip ? -1 : 1;
+      final byCreated = b.createDateTime.compareTo(a.createDateTime);
+      return byCreated != 0 ? byCreated : a.id.compareTo(b.id);
+    });
+  }
+
+  /// Tanggal [asset] di album virtual (pengelompokan Hari/Bulan/Tahun).
+  DateTime Function(AssetEntity asset) albumDateOf(List<AssetEntity> assets) {
+    final loaded = {for (final a in assets) a.id: a};
+    return (asset) => _clips.albumDateOf(asset, loaded);
+  }
 
   /// Item ada di album virtual mana pun (ikon viewer terisi).
   bool inAnyAlbum(String assetId) =>
@@ -323,8 +367,12 @@ class VirtualAlbumStore extends ChangeNotifier {
     final resolved = await Future.wait(
       ids.map(
         (id) async =>
-            (MediaTrash.trashedIds.contains(id) ? null : known[id]) ??
-            await _fromId(id),
+            // Item di Sampah tidak ditampilkan. Jangan dicari lewat
+            // fromId: file yang masih di Sampah tetap bisa ditemukan (mis.
+            // file milik Galliera seperti klip) dan akan tampil lagi.
+            MediaTrash.trashedIds.contains(id)
+            ? null
+            : known[id] ?? await _fromId(id),
       ),
     );
     final assets = <AssetEntity>[];
@@ -337,7 +385,7 @@ class VirtualAlbumStore extends ChangeNotifier {
         assets.add(asset);
       }
     }
-    assets.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
+    sortForAlbum(assets);
     // Item di Sampah tidak dibersihkan (kembali saat dipulihkan).
     final gone = await MediaTrash.withoutTrashed(missing);
     if (_albums.containsKey(albumId)) {
@@ -379,17 +427,14 @@ class VirtualAlbumStore extends ChangeNotifier {
     final generation = ++_coverGeneration;
     final covers = <int, AssetEntity?>{};
     for (final albumId in albumIds) {
-      final ids = (_items[albumId]?.keys ?? const <String>[]).toList();
+      final ids = [
+        for (final id in _items[albumId]?.keys ?? const <String>[])
+          if (!MediaTrash.trashedIds.contains(id)) id,
+      ];
       final resolved = await Future.wait(ids.map(_fromId));
-      AssetEntity? newest;
-      for (final asset in resolved) {
-        if (asset == null) continue;
-        if (newest == null ||
-            asset.createDateTime.isAfter(newest.createDateTime)) {
-          newest = asset;
-        }
-      }
-      covers[albumId] = newest;
+      final assets = [for (final asset in resolved) ?asset];
+      sortForAlbum(assets);
+      covers[albumId] = assets.firstOrNull;
     }
     if (_disposed || generation != _coverGeneration) return;
     covers.forEach((albumId, cover) {
@@ -425,9 +470,17 @@ class VirtualAlbumStore extends ChangeNotifier {
     });
   }
 
+  /// Item dibuang / dipulihkan: jumlah item berubah dan sampul bisa jadi
+  /// item yang kini di Sampah → hitung ulang sampul saat kartu dilihat.
+  void _onTrashChanged() {
+    _staleCovers.addAll(_albums.keys);
+    _changed();
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    MediaTrash.changes.removeListener(_onTrashChanged);
     super.dispose();
   }
 }

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/date_section.dart';
 import 'album_sections.dart';
 import 'gallery_repository.dart';
+import 'media_edit.dart';
 
 export 'album_sections.dart' show ImportantFolder;
 
@@ -38,7 +39,9 @@ class AlbumSummary {
 
 class GalleryController extends ChangeNotifier {
   GalleryController({GalleryRepository? repository})
-    : _repository = repository ?? GalleryRepository();
+    : _repository = repository ?? GalleryRepository() {
+    MediaEdit.changes.addListener(refreshNow);
+  }
 
   final GalleryRepository _repository;
 
@@ -563,6 +566,7 @@ class GalleryController extends ChangeNotifier {
 
   @override
   void dispose() {
+    MediaEdit.changes.removeListener(refreshNow);
     _changeDebounce?.cancel();
     _searchDebounce?.cancel();
     libraryChanges.dispose();

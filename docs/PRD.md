@@ -8,6 +8,23 @@ Galeri Android Flutter dengan UX ala One UI (referensi, bukan tiruan), pembeda u
 
 Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi harian harus cepat; tugas berat (GIF, kolase, edit info) harus dipandu.
 
+## Ruang kerja inti
+
+Bagian aplikasi yang berupa **layar kerja penuh dengan banyak alat dan fitur** (bukan sekadar satu aksi). Masing-masing tumbuh bertahap dan menjadi pembeda utama Galliera; fitur baru untuk area ini masuk ke ruang kerjanya, bukan menjadi layar terpisah. Dicatat 20 Nov 2026 (arahan pemilik).
+
+| Ruang kerja | Arah / target | Isi sekarang | Kematangan |
+| --- | --- | --- | --- |
+| **Pemutar video** (viewer + pemutar) | Penonton video presisi untuk kreator | Preview → pemutar, gestur kecerahan/volume, scrub per frame, ambient, ukuran tampilan, screenshot frame, GIF, menu ⋮ (Putar ulang, Potong dari sini) | **Sudah matang** (acuan kualitas untuk ruang kerja lain) |
+| **Editor video** | Mirip **CapCut versi lite**: timeline, potong, alat & efek dalam satu layar | 5b Potong klip (trimmer + per frame, Presisi/Cepat) — tampilan masih sederhana, alur kurang (ISU-020) | Awal |
+| **Editor foto** | Editor foto lite: potong & putar, filter, atur, alat lain bertahap | Belum (5a) | Belum ada |
+| **Pembuat GIF** | Bagian keluarga editor video (alat tangkap dari video) | Trim 6 dtk, 3 mode putar, preview instan | Cukup |
+| **Editor kolase** | Bagian keluarga editor foto | 2–12 foto, tata letak, bingkai | Cukup |
+
+Catatan:
+- Kandidat fitur per ruang kerja sudah ada di backlog: kecepatan putar, mode kunci, efek tampilan (filter warna, cinematic bars) → **Pemutar video**; Keranjang klip, momen sinematik, Ambil audio → **Editor video**; filter bersama 5a → **Editor foto**. Ide dari diskusi lain (claude.ai) yang termasuk salah satu ruang kerja dicatat di baris yang sama.
+- Pembuat GIF dan Editor kolase dipertimbangkan bergabung ke editor induknya saat editor itu dirancang ulang (review R).
+- Rancangan ulang tampilan Editor video ke arah "CapCut lite" dibahas di review R (lihat ISU-020), bukan di tengah Fase 5.
+
 ## Status per fase
 
 | Fase | Isi | Status |
@@ -18,7 +35,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b bagian 1 (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini") selesai, lolos uji HP (ISU-019, ISU-020 ditunda); berikutnya 5b bagian 2 (asal klip, album virtual, ikon gunting) → 5a |
+| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); berikutnya 5a |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
 ## Fase 1 — Tema dan video
@@ -208,7 +225,7 @@ Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
 - Simpan ke folder "Klip", thumbnail kiri bawah, tombol "Kirim ke editor" di halaman yang sama.
 
 - Implementasi bagian 1 (20 Nov 2026): Presisi = Media3 Transformer 1.8.0 (encoder hardware, *trim optimization*, bitrate ±1,2× sumber; cadangan FFmpeg x264 bila gagal); Cepat = FFmpeg `-c copy`. Handle aktif (ketuk label Awal/Akhir) digeser per frame dengan ‹ ›. Klip ke folder Klip (`Movies/Klip/` bila belum ada), nama `<nama video>_klip.mp4`. Uji HP: klip ±28 detik selesai cepat (Media3, tanpa cadangan).
-- Bagian 2 (keputusan 20 Nov 2026): tanggal klip = waktu simpan; bila video asal ada di album virtual, klip otomatis ikut masuk album itu dan di dalam album diurutkan/dikelompokkan memakai tanggal video asal (tabel `clip_origins`). Thumbnail klip diberi ikon gunting.
+- Bagian 2 (keputusan 20 Nov 2026, selesai & lolos uji HP): tanggal klip = waktu simpan; bila video asal ada di album virtual, klip otomatis ikut masuk album itu dan di dalam album diurutkan/dikelompokkan memakai tanggal video asal (tabel `clip_origins`). Thumbnail klip diberi ikon gunting (menggantikan ▶ di badge durasi). Tanggal sama: klip di **kiri** video asalnya, klip terbaru paling kiri. Klip lama (dibuat sebelum bagian 2) tidak punya catatan asal.
 
 **5c — Kirim ke editor**
 - Rancangan awal (bottom sheet "Kirim ke <editor terakhir>" + daftar editor + "Lainnya…") dicoba di HP 20 Nov 2026 lalu **diganti** atas masukan pemilik (membingungkan): Bagikan = share sheet sistem biasa, dengan aplikasi rekomendasi yang terpasang ditaruh paling depan (`EXTRA_INITIAL_INTENTS`): WhatsApp (+ Business), CapCut, Instagram, Facebook, Messenger, Threads, TikTok, Telegram. Tidak ada tombol baru di toolbar.
@@ -229,7 +246,14 @@ Item diaktifkan saat fiturnya dikerjakan; `|` = pemisah grup.
 ## Backlog lintas fase (urut prioritas)
 
 - **Tinggi**: kecepatan putar; info teknis video di panel info (fps, resolusi, codec, bitrate).
-- **Sedang**: Ambil audio (.m4a); Keranjang klip (tandai banyak potongan dari banyak video, kirim sekaligus) — kandidat Fase 6.
+- **Sedang**: panel Info klip: baris "Dipotong dari: <nama video>" (ketuk = buka video asal); Ambil audio (.m4a); Keranjang klip (tandai banyak potongan dari banyak video, kirim sekaligus) — kandidat Fase 6.
+- **Efek tampilan pemutar (paket, prioritas belum ditentukan; diskusi 20 Nov 2026)**:
+  - *Filter warna*: `ColorFiltered` (matriks warna GPU) di atas `Video` — mono, sepia, warm/cool, kecerahan/kontras/saturasi/fade, preset + intensitas; berbagi preset & kode dengan filter 5a. Jangan pakai `vf` mpv (CPU, memutus decoder hardware). Efek non-warna (vignette, grain, LUT) butuh fragment shader.
+  - *Cinematic bars (letterbox)*: dua pita hitam meluncur masuk/keluar (ease-in-out ±0,5–0,8 dtk) ke rasio 2.39:1 (16:9 → pita ±13% tinggi atas & bawah); pemicu manual atau titik masuk/keluar yang ditandai di timeline. Video tegak: target 1:1/4:5 atau hanya untuk video mendatar; pita mengikuti area video (mode Isi layar).
+  - Tempat UI: menu ⋮ pemutar. Ekspor: screenshot ikut otomatis; klip/GIF butuh efek sendiri (Media3 efek GPU / FFmpeg `drawbox` berekspresi `t`) — tentukan apakah efek hanya untuk menonton atau ikut ke hasil.
+  - *Hasil uji coba cinematic bars (20 Nov 2026, kode sudah di-revert)*: animasi pita (0,7 dtk, easeInOutCubic) dan pemicu otomatis dari momen yang ditandai **terasa bagus**, ringan. Perbaikan untuk versi sungguhan:
+    - **Tampilan sinematik = selebar layar, pita hanya atas & bawah** (seperti cutscene game / bioskop; tidak boleh ada bar kiri-kanan). Di landscape, mode Pas punya bar kiri-kanan bawaan (video 16:9 di layar ±20:9) → saat sinematik aktif, tampilan otomatis *fit width* dan pita dihitung dari layar (area terlihat 2.39:1 penuh). Mode Ambient / Isi layar / Regangkan dialihkan sementara, dikembalikan saat sinematik dimatikan.
+    - **Menandai momen jangan memakai trimmer potong klip** (membingungkan: satu timeline untuk dua tugas). Pisahkan: mode/tab "Sinematik" sendiri atau baris timeline kedua berisi blok momen (tambah, geser, hapus per momen).
 - **Rendah**: album tersembunyi/terkunci; bersihkan foto mirip/duplikat.
 
 ## Status kosong, error, aksesibilitas

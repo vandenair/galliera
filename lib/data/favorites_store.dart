@@ -130,8 +130,12 @@ class FavoritesStore extends ChangeNotifier {
     final resolved = await Future.wait(
       ids.map(
         (id) async =>
-            (MediaTrash.trashedIds.contains(id) ? null : known[id]) ??
-            await _fromId(id),
+            // Item di Sampah tidak ditampilkan. Jangan dicari lewat
+            // fromId: file yang masih di Sampah tetap bisa ditemukan (mis.
+            // file milik Galliera seperti klip) dan akan tampil lagi.
+            MediaTrash.trashedIds.contains(id)
+            ? null
+            : known[id] ?? await _fromId(id),
       ),
     );
     final assets = <AssetEntity>[];
