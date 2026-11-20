@@ -18,7 +18,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (Kirim ke editor + nomor urut pilih) selesai, menunggu uji HP; berikutnya 5b → 5a |
+| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (CapCut belum diuji); berikutnya 5b → 5a |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
 ## Fase 1 — Tema dan video
