@@ -46,4 +46,7 @@ flutter {
 dependencies {
     // Menulis DateTimeOriginal saat tanggal foto diubah (panel Info).
     implementation("androidx.exifinterface:exifinterface:1.4.2")
+    // Potong klip presisi (Fase 5b): encoder hardware + trim optimization.
+    implementation("androidx.media3:media3-transformer:1.8.0")
+    implementation("androidx.media3:media3-common:1.8.0")
 }

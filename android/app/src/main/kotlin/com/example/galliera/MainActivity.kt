@@ -56,6 +56,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler(MediaShareHandler(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/collage")
             .setMethodCallHandler(CollageRenderer(this))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/clip_cutter")
+            .setMethodCallHandler(ClipCutterHandler(this))
     }
 
     private var mediaEditHandler: MediaEditHandler? = null

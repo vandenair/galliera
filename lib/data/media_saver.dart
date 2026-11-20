@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 
-/// Menyimpan hasil aplikasi (screenshot frame, GIF) ke folder yang tepat.
+/// Menyimpan hasil aplikasi (screenshot frame, GIF, kolase, klip) ke folder
+/// yang tepat.
 ///
 /// Folder dipilih dengan urutan:
 /// 1. Folder album yang sudah ada di HP dengan nama yang cocok (mis.
@@ -21,10 +24,37 @@ abstract final class MediaSaver {
   static const _collageNames = {'collage', 'collages', 'kolase'};
   static const _collageFallback = 'Pictures/Collage/';
 
+  static const _clipNames = {'klip', 'clip', 'clips'};
+  static const _clipFallback = 'Movies/Klip/';
+
   // Hasil pencarian folder di-cache selama aplikasi berjalan.
   static Future<String>? _screenshotFolder;
   static Future<String>? _gifFolder;
   static Future<String>? _collageFolder;
+  static Future<String>? _clipFolder;
+
+  /// Simpan klip (hasil [ClipCutter]) ke folder Klip. Nama:
+  /// `<nama video asal>_klip.mp4` (MediaStore menambah nomor bila sudah
+  /// ada).
+  static Future<AssetEntity> saveClip(
+    String filePath, {
+    String? sourceTitle,
+  }) async {
+    final folder = await (_clipFolder ??= _resolveFolder(
+      _clipNames,
+      _clipFallback,
+      type: RequestType.video,
+      allowed: isVideoSavePath,
+    ));
+    var base = sourceTitle ?? 'VID_${DateTime.now().millisecondsSinceEpoch}';
+    final dot = base.lastIndexOf('.');
+    if (dot > 0) base = base.substring(0, dot);
+    return PhotoManager.editor.saveVideo(
+      File(filePath),
+      title: '${base}_klip.mp4',
+      relativePath: folder,
+    );
+  }
 
   /// Simpan kolase dari file JPEG (hasil [CollageRenderer]).
   static Future<AssetEntity> saveCollage(String filePath) async {
@@ -91,15 +121,25 @@ abstract final class MediaSaver {
     return lower.startsWith('dcim/') || lower.startsWith('pictures/');
   }
 
+  /// Android 10+ hanya mengizinkan video baru di bawah `DCIM/` atau
+  /// `Movies/`.
+  @visibleForTesting
+  static bool isVideoSavePath(String relativePath) {
+    final lower = relativePath.trim().toLowerCase();
+    return lower.startsWith('dcim/') || lower.startsWith('movies/');
+  }
+
   /// Cari folder album yang sudah ada dengan nama di [names]; bila tidak ada
   /// (atau gagal dibaca) pakai [fallback].
   static Future<String> _resolveFolder(
     Set<String> names,
-    String fallback,
-  ) async {
+    String fallback, {
+    RequestType type = RequestType.image,
+    bool Function(String relativePath) allowed = isImageSavePath,
+  }) async {
     try {
       final paths = await PhotoManager.getAssetPathList(
-        type: RequestType.image,
+        type: type,
         hasAll: false,
       );
       for (final path in paths) {
@@ -108,7 +148,7 @@ abstract final class MediaSaver {
         final relative = assets.isEmpty ? null : assets.first.relativePath;
         // Folder aplikasi lain di luar DCIM/Pictures (mis. `SHAREit/…/GIF`)
         // ditolak MediaStore untuk gambar → lewati.
-        if (relative != null && isImageSavePath(relative)) {
+        if (relative != null && allowed(relative)) {
           return relative.endsWith('/') ? relative : '$relative/';
         }
       }

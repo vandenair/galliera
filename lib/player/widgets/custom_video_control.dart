@@ -44,6 +44,8 @@ class CustomVideoControls extends StatefulWidget {
   /// letterbox dari tangkapan layar.
   final ValueListenable<Rect?> videoRect;
 
+  /// Menu ⋮ "Potong dari sini": buka Potong klip mulai dari posisi ini.
+  final ValueChanged<Duration>? onTrimFrom;
 
   const CustomVideoControls({
     super.key,
@@ -57,6 +59,7 @@ class CustomVideoControls extends StatefulWidget {
     required this.adjust,
     required this.frameKey,
     required this.videoRect,
+    this.onTrimFrom,
   });
 
   @override
@@ -786,8 +789,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
-  /// Menu ⋮ pemutar. Sementara hanya "Putar ulang" (video berulang
-  /// otomatis setelah selesai), berlaku untuk video ini.
+  /// Menu ⋮ pemutar: "Putar ulang" (video berulang otomatis setelah
+  /// selesai, untuk video ini) | "Potong dari sini" (Fase 5b).
   Widget _buildMoreMenu() {
     final loop = widget.player.state.playlistMode == PlaylistMode.single;
     return PopupMenuButton<String>(
@@ -802,6 +805,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             loop ? PlaylistMode.none : PlaylistMode.single,
           );
           if (mounted) setState(() {});
+        } else if (value == 'trim') {
+          await widget.player.pause();
+          widget.onTrimFrom?.call(widget.player.state.position);
+          return;
         }
         _scheduleAutoHide();
       },
@@ -811,6 +818,13 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           checked: loop,
           child: const Text('Putar ulang'),
         ),
+        if (widget.onTrimFrom != null) ...[
+          const PopupMenuDivider(),
+          const PopupMenuItem(
+            value: 'trim',
+            child: Text('Potong dari sini'),
+          ),
+        ],
       ],
     );
   }

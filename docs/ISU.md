@@ -148,6 +148,30 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   (editor foto 5a) sehingga bisa jadi pilihan editor; cek ulang apakah
   pesan berasal dari Huawei Gallery (logcat saat tombol diketuk).
 
+### ISU-019 — Potong klip: preview kadang tidak ikut handle; loading saat putar
+
+- **Jenis:** Alur / Performa · **Status:** Terbuka · **Prioritas:** sedang
+- **Gejala (uji HP 20 Nov 2026, 5b bagian 1):** saat handle trimmer
+  digeser, frame preview umumnya ikut berubah, tapi sesekali tidak berubah;
+  ketuk putar sesudahnya sempat loading. Kemungkinan saat handle digeser
+  sangat cepat.
+- **Penyebab (dugaan):** seek berantai media_kit (`_requestSeek`) — seek
+  terakhir bisa tertinggal/terlewat saat target berubah cepat, dan mpv
+  masih men-decode dari keyframe (video panjang/4K) saat putar diminta.
+- **Usulan:** pastikan seek terakhir selalu dijalankan setelah drag selesai
+  (`onChangeEnd` → seek final); saat drag cepat tampilkan frame strip
+  terdekat dulu, lalu frame tepat setelah seek selesai; ukur waktu seek di
+  video 4K.
+
+### ISU-020 — Potong klip: tampilan mirip editor GIF, alur kurang
+
+- **Jenis:** Alur · **Status:** Terbuka · **Prioritas:** sedang
+- **Masukan pemilik (20 Nov 2026):** tampilan editor klip mirip editor GIF
+  dan alurnya kurang; tidak menghalangi 5b, diperbaiki ke depan (bahas di
+  review pemilik, baris R PRD).
+- **Usulan:** rancang ulang bersama review R (mis. trimmer bisa di-zoom
+  untuk video panjang, scrub langsung di preview, alur simpan → kirim).
+
 ## Selesai
 
 ### ISU-007 — Badge durasi tanpa jam

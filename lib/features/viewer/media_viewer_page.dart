@@ -15,6 +15,7 @@ import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
+import '../clip/clip_editor_page.dart';
 import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
@@ -285,6 +286,18 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     64 + MediaQuery.paddingOf(context).bottom + AppSpacing.sm,
   );
 
+  /// Buka Potong klip untuk video yang tampil; [start] = awal rentang
+  /// ("Potong dari sini" di pemutar). Kembali = item yang sama.
+  Future<void> _openClipEditor([Duration? start]) async {
+    if (!_isVideo) return;
+    final asset = _current;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ClipEditorPage(asset: asset, initialStart: start),
+      ),
+    );
+  }
+
   /// Bagikan item yang tampil lewat share sheet Android.
   /// Tanpa konfirmasi sukses; snackbar hanya bila gagal.
   Future<void> _share() async {
@@ -431,6 +444,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       ambient: _ambient,
                       safePadding: safePadding,
                       adjust: _adjust,
+                      onTrimFrom: _openClipEditor,
                     );
                   }
                   return GestureDetector(
@@ -492,11 +506,12 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           icon: const Icon(Symbols.info_rounded),
                           onPressed: _openInfo,
                         ),
-                        // Fungsi Edit menyusul di Fase 5.
-                        const IconButton(
-                          tooltip: 'Edit',
-                          icon: Icon(Symbols.edit_rounded),
-                          onPressed: null,
+                        // Video → Potong klip (5b); editor foto menyusul
+                        // di 5a.
+                        IconButton(
+                          tooltip: _isVideo ? 'Potong klip' : 'Edit',
+                          icon: const Icon(Symbols.edit_rounded),
+                          onPressed: _isVideo ? () => _openClipEditor() : null,
                         ),
                         IconButton(
                           tooltip: 'Hapus',
@@ -818,9 +833,13 @@ class _VideoPage extends StatefulWidget {
     required this.ambient,
     required this.safePadding,
     required this.adjust,
+    required this.onTrimFrom,
   });
 
   final AssetEntity asset;
+
+  /// Menu ⋮ pemutar "Potong dari sini".
+  final ValueChanged<Duration> onTrimFrom;
 
   /// Halaman ini aktif dan sedang di mode pemutar.
   final bool playing;
@@ -1065,6 +1084,7 @@ class _VideoPageState extends State<_VideoPage> {
             adjust: widget.adjust,
             frameKey: _frameKey,
             videoRect: controller.rect,
+            onTrimFrom: widget.onTrimFrom,
           )
         else if (playing)
           // ▶ sudah diketuk, pemutar sedang membuka file.

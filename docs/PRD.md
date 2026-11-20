@@ -18,7 +18,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); berikutnya 5b → 5a |
+| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b bagian 1 (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini") selesai, lolos uji HP (ISU-019, ISU-020 ditunda); berikutnya 5b bagian 2 (asal klip, album virtual, ikon gunting) → 5a |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
 ## Fase 1 — Tema dan video
@@ -206,6 +206,9 @@ Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
 - Trimmer + scrub presisi (pakai ulang komponen GIF).
 - Mode simpan: **Presisi** (bawaan; re-encode kualitas tinggi, resolusi & fps sama, audio disalin) / **Cepat** (tanpa render, menempel ke keyframe, label "bisa meleset ±1–2 detik").
 - Simpan ke folder "Klip", thumbnail kiri bawah, tombol "Kirim ke editor" di halaman yang sama.
+
+- Implementasi bagian 1 (20 Nov 2026): Presisi = Media3 Transformer 1.8.0 (encoder hardware, *trim optimization*, bitrate ±1,2× sumber; cadangan FFmpeg x264 bila gagal); Cepat = FFmpeg `-c copy`. Handle aktif (ketuk label Awal/Akhir) digeser per frame dengan ‹ ›. Klip ke folder Klip (`Movies/Klip/` bila belum ada), nama `<nama video>_klip.mp4`. Uji HP: klip ±28 detik selesai cepat (Media3, tanpa cadangan).
+- Bagian 2 (keputusan 20 Nov 2026): tanggal klip = waktu simpan; bila video asal ada di album virtual, klip otomatis ikut masuk album itu dan di dalam album diurutkan/dikelompokkan memakai tanggal video asal (tabel `clip_origins`). Thumbnail klip diberi ikon gunting.
 
 **5c — Kirim ke editor**
 - Rancangan awal (bottom sheet "Kirim ke <editor terakhir>" + daftar editor + "Lainnya…") dicoba di HP 20 Nov 2026 lalu **diganti** atas masukan pemilik (membingungkan): Bagikan = share sheet sistem biasa, dengan aplikasi rekomendasi yang terpasang ditaruh paling depan (`EXTRA_INITIAL_INTENTS`): WhatsApp (+ Business), CapCut, Instagram, Facebook, Messenger, Threads, TikTok, Telegram. Tidak ada tombol baru di toolbar.
