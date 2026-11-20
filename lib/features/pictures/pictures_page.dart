@@ -441,20 +441,31 @@ class _PicturesPageState extends State<PicturesPage>
                             ],
                           ),
                   ),
-                  // Chip filter; disembunyikan selama mode pilih agar
-                  // pilihan tidak bercampur antar-filter.
-                  ListenableBuilder(
-                    listenable: selection,
-                    builder: (context, _) => SliverToBoxAdapter(
-                      child: selection.active
-                          ? const SizedBox.shrink()
-                          : _FilterChips(
-                              filter: controller.filter,
-                              tagFilter: controller.tagFilter,
-                              tags: _tags,
-                              onSelected: _setFilter,
-                              onTagSelected: _setTagFilter,
-                            ),
+                  // Chip filter; selama mode pilih tetap tampil (redup, tidak
+                  // bisa diketuk) agar pilihan tidak bercampur antar-filter
+                  // dan tinggi bilah atas tidak berubah — grid tidak melompat
+                  // di bawah jari saat seret-pilih dimulai.
+                  SliverToBoxAdapter(
+                    child: ListenableBuilder(
+                      listenable: selection,
+                      builder: (context, chips) => IgnorePointer(
+                        ignoring: selection.active,
+                        child: ExcludeSemantics(
+                          excluding: selection.active,
+                          child: AnimatedOpacity(
+                            opacity: selection.active ? 0.38 : 1,
+                            duration: const Duration(milliseconds: 150),
+                            child: chips,
+                          ),
+                        ),
+                      ),
+                      child: _FilterChips(
+                        filter: controller.filter,
+                        tagFilter: controller.tagFilter,
+                        tags: _tags,
+                        onSelected: _setFilter,
+                        onTagSelected: _setTagFilter,
+                      ),
                     ),
                   ),
                   if (limited)

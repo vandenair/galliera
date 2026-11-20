@@ -9,8 +9,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../data/favorites_store.dart';
 import '../../data/media_share.dart';
+import '../../data/favorites_store.dart';
 import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
@@ -285,18 +285,18 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     64 + MediaQuery.paddingOf(context).bottom + AppSpacing.sm,
   );
 
-  /// Bagikan item yang tampil lewat share sheet Android. Tanpa konfirmasi
-  /// sukses; snackbar hanya bila gagal.
+  /// Bagikan item yang tampil lewat share sheet Android.
+  /// Tanpa konfirmasi sukses; snackbar hanya bila gagal.
   Future<void> _share() async {
     final messenger = ScaffoldMessenger.of(context);
     final margin = _snackBarMargin();
-    final ok = await MediaShare.share([_current.id]);
-    if (ok) return;
+    final error = await MediaShare.share([_current.id]);
+    if (error == null) return;
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: const Text('Gagal membagikan'),
+          content: Text(error),
           behavior: SnackBarBehavior.floating,
           margin: margin,
         ),

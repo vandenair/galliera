@@ -133,6 +133,21 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 ---
 
+### ISU-018 — Tombol "Edit" di share sheet → "tidak menemukan…"
+
+- **Jenis:** Alur · **Status:** Terbuka · **Prioritas:** rendah
+- **Gejala (uji HP 20 Nov 2026, Fase 5c):** share sheet sistem menampilkan
+  tombol "Edit"; diketuk → kembali ke Galliera (halaman Semua) dengan pesan
+  "tidak menemukan…".
+- **Penyebab (dugaan):** tombol itu bawaan share sheet EMUI, bukan dari
+  Galliera. Ia mengirim `ACTION_EDIT` ke editor bawaan sistem
+  (`com.huawei.photos`, `SinglePhotoActivity`), yang gagal membuka URI dari
+  aplikasi yang berjalan di user 10. Tombol ini tidak bisa disembunyikan
+  lewat API chooser.
+- **Usulan:** tinjau di 5a: Galliera mendaftarkan `ACTION_EDIT` sendiri
+  (editor foto 5a) sehingga bisa jadi pilihan editor; cek ulang apakah
+  pesan berasal dari Huawei Gallery (logcat saat tombol diketuk).
+
 ## Selesai
 
 ### ISU-007 — Badge durasi tanpa jam

@@ -85,7 +85,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   int _page = 0;
   bool _hasMore = false;
   bool _loadingMore = false;
-  final SelectionController _selection = SelectionController();
+  final SelectionController _selection = SelectionController(numbered: true);
   final ScrollController _scroll = ScrollController();
 
   @override

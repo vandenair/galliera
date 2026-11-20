@@ -18,7 +18,7 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | Belum |
+| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (Kirim ke editor + nomor urut pilih) selesai, menunggu uji HP; berikutnya 5b → 5a |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
 ## Fase 1 — Tema dan video
@@ -208,10 +208,12 @@ Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
 - Simpan ke folder "Klip", thumbnail kiri bawah, tombol "Kirim ke editor" di halaman yang sama.
 
 **5c — Kirim ke editor**
-- Tidak ada tombol baru di toolbar. Bagikan → bottom sheet: baris atas "Kirim ke <editor terakhir>" (1 ketukan), lalu editor yang terpasang (CapCut, VN, InShot, KineMaster), lalu "Lainnya…" (share sheet sistem).
-- `ACTION_SEND_MULTIPLE` + `setPackage`, URI MediaStore asli, `FLAG_GRANT_READ_URI_PERMISSION` (memperluas jalur 4b).
-- Editor terakhir diingat di preferensi lokal. Urutan kirim = urutan pilih (nomor di badge).
-- Uji di HP: CapCut menerima banyak file dan urutannya benar; cadangan = buka aplikasi.
+- Rancangan awal (bottom sheet "Kirim ke <editor terakhir>" + daftar editor + "Lainnya…") dicoba di HP 20 Nov 2026 lalu **diganti** atas masukan pemilik (membingungkan): Bagikan = share sheet sistem biasa, dengan aplikasi rekomendasi yang terpasang ditaruh paling depan (`EXTRA_INITIAL_INTENTS`): WhatsApp (+ Business), CapCut, Instagram, Facebook, Messenger, Threads, TikTok, Telegram. Tidak ada tombol baru di toolbar.
+- `ACTION_SEND`/`ACTION_SEND_MULTIPLE`, URI MediaStore asli, `FLAG_GRANT_READ_URI_PERMISSION` (jalur 4b).
+- Urutan kirim = urutan pilih: nomor di badge (lingkaran 22 dp di kiri atas; putih + teks hitam di mode terang, kebalikannya di mode gelap). Badge hanya di grid Gambar dan isi album (Sampah & pemilih item tetap centang); Pilih semua / seret-pilih menambah di belakang (seret = arah jari); batal pilih → nomor di belakangnya maju. Kolase ikut urutan pilih; Hapus/Favorit/Ke album tetap urut grid.
+- Chip filter Gambar tetap tampil (redup, tidak bisa diketuk) selama mode pilih agar tinggi bilah atas tidak berubah (sebelumnya grid melompat ke atas saat seret-pilih dari baris teratas).
+- Uji di HP: aplikasi rekomendasi tampil di depan; CapCut menerima banyak file dan urutannya benar.
+- Nanti: editor/aplikasi lain milik pengguna di luar daftar rekomendasi.
 
 ## Menu ⋮ — rencana isi (diskusi UX 17 Nov 2026)
 

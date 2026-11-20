@@ -4,8 +4,8 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../data/favorites_store.dart';
 import '../../data/media_share.dart';
+import '../../data/favorites_store.dart';
 import '../collage/collage_page.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
@@ -133,28 +133,24 @@ class SelectionToolbar extends StatelessWidget {
   final SelectionController selection;
   final FavoritesStore favorites;
 
-  /// Bagikan item terpilih. Mode pilih tetap aktif (tidak destruktif, dan
-  /// share sheet yang dibatalkan tidak bisa dideteksi).
+  /// Bagikan item terpilih, urut sesuai urutan pilih
+  /// (nomor badge). Mode pilih tetap aktif (tidak destruktif, dan share
+  /// sheet yang dibatalkan tidak bisa dideteksi).
   Future<void> _share(BuildContext context) async {
-    final ids = selection.selectedInOrder;
+    final ids = selection.selectedInPickOrder;
     if (ids.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
-    final String? error;
-    if (ids.length > MediaShare.maxItems) {
-      error = 'Maksimal ${MediaShare.maxItems} item sekali bagikan';
-    } else {
-      error = await MediaShare.share(ids) ? null : 'Gagal membagikan';
-    }
+    final error = await MediaShare.share(ids);
     if (error == null) return;
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(error)));
   }
 
-  /// Buka editor kolase untuk 2–12 foto terpilih. Tersimpan → editor
-  /// diganti viewer kolase baru, mode pilih selesai.
+  /// Buka editor kolase untuk 2–12 foto terpilih (urutan pilih = urutan
+  /// sel). Tersimpan → editor diganti viewer kolase baru, mode pilih selesai.
   Future<void> _collage(BuildContext context) async {
-    final ids = selection.selectedInOrder;
+    final ids = selection.selectedInPickOrder;
     if (ids.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);

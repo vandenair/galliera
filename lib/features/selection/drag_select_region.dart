@@ -117,15 +117,19 @@ class _DragSelectRegionState extends State<DragSelectRegion> {
     _lastIndex = index;
 
     final universe = widget.selection.universe;
-    final lo = anchor < index ? anchor : index;
-    final hi = anchor < index ? index : anchor;
+    // Diiterasi dari jangkar ke arah jari, jadi nomor urut pilih mengikuti
+    // arah seret.
+    final step = index >= anchor ? 1 : -1;
     final next = Set.of(_base);
-    for (var i = lo; i <= hi && i < universe.length; i++) {
-      if (_adding) {
-        next.add(universe[i]);
-      } else {
-        next.remove(universe[i]);
+    for (var i = anchor; ; i += step) {
+      if (i >= 0 && i < universe.length) {
+        if (_adding) {
+          next.add(universe[i]);
+        } else {
+          next.remove(universe[i]);
+        }
       }
+      if (i == index) break;
     }
     widget.selection.replace(next);
     if (!first) HapticFeedback.selectionClick();

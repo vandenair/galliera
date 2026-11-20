@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ContentUris
 import android.content.Intent
+import android.os.Parcelable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -20,8 +21,10 @@ import java.util.concurrent.Executors
  * penerima), jadi file tidak disalin ke cache: video besar langsung siap dan
  * kualitasnya asli.
  *
- * Argumen `share`: `ids` (id MediaStore); jenis foto/video dicek di sini.
- * Item yang sudah tidak ada dilewati.
+ * Argumen `share`: `ids` (id MediaStore, urutan = urutan kirim). Jenis
+ * foto/video dicek di sini; item yang sudah tidak ada dilewati. Aplikasi
+ * rekomendasi yang terpasang ([RECOMMENDED]) ditaruh paling depan di share
+ * sheet sistem (EXTRA_INITIAL_INTENTS).
  * Hasil: ok, failed.
  */
 class MediaShareHandler(private val activity: Activity) : MethodChannel.MethodCallHandler {
@@ -39,9 +42,20 @@ class MediaShareHandler(private val activity: Activity) : MethodChannel.MethodCa
                     val entries = runCatching { resolve(ids) }
                         .onFailure { Log.w(TAG, "kueri jenis gagal", it) }
                         .getOrDefault(emptyList())
+                    // Kueri PackageManager juga di thread latar.
+                    val intent = entries.takeIf { it.isNotEmpty() }?.let {
+                        runCatching { buildIntent(it) }
+                            .onFailure { e -> Log.w(TAG, "intent gagal", e) }
+                            .getOrNull()
+                    }
+                    val initial = intent?.let {
+                        runCatching { recommended(it) }
+                            .onFailure { e -> Log.w(TAG, "rekomendasi gagal", e) }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
                     main.post {
                         result.success(
-                            runCatching { share(entries) }
+                            runCatching { share(intent, initial) }
                                 .onFailure { Log.w(TAG, "bagikan gagal", it) }
                                 .getOrDefault("failed"),
                         )
@@ -81,8 +95,23 @@ class MediaShareHandler(private val activity: Activity) : MethodChannel.MethodCa
         }
     }
 
-    private fun share(entries: List<Pair<Uri, Boolean>>): String {
-        if (entries.isEmpty()) return "failed"
+    /**
+     * Salinan [intent] yang diarahkan ke activity penerima tiap aplikasi
+     * [RECOMMENDED] yang terpasang (urutan daftar). Activity pertama per
+     * paket; aplikasi yang tidak menerima jenis file ini dilewati.
+     */
+    private fun recommended(intent: Intent): List<Intent> {
+        val pm = activity.packageManager
+        return RECOMMENDED.mapNotNull { pkg ->
+            val info = runCatching {
+                pm.queryIntentActivities(Intent(intent).setPackage(pkg), 0)
+            }.getOrNull()?.firstOrNull()?.activityInfo ?: return@mapNotNull null
+            Intent(intent).setClassName(info.packageName, info.name)
+        }
+    }
+
+    /** Intent SEND / SEND_MULTIPLE untuk [entries] (belum ada target). */
+    private fun buildIntent(entries: List<Pair<Uri, Boolean>>): Intent {
         val uris = entries.map { it.first }
 
         // Jenis sesuai isi agar daftar aplikasi tujuan relevan: satu item =
@@ -108,11 +137,34 @@ class MediaShareHandler(private val activity: Activity) : MethodChannel.MethodCa
             uris.drop(1).forEach { addItem(ClipData.Item(it)) }
         }
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        activity.startActivity(Intent.createChooser(intent, null))
+        return intent
+    }
+
+    private fun share(intent: Intent?, initial: List<Intent>): String {
+        if (intent == null) return "failed"
+        val chooser = Intent.createChooser(intent, null)
+        if (initial.isNotEmpty()) {
+            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, initial.toTypedArray<Parcelable>())
+        }
+        activity.startActivity(chooser)
         return "ok"
     }
 
     private companion object {
         const val TAG = "MediaShare"
+
+        /** Aplikasi rekomendasi di depan share sheet (urutan tampil). */
+        val RECOMMENDED = listOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b", // WhatsApp Business
+            "com.lemon.lvoverseas", // CapCut
+            "com.instagram.android",
+            "com.facebook.katana", // Facebook
+            "com.facebook.orca", // Messenger
+            "com.instagram.barcelona", // Threads
+            "com.zhiliaoapp.musically", // TikTok
+            "com.ss.android.ugc.trill", // TikTok (varian regional)
+            "org.telegram.messenger",
+        )
     }
 }

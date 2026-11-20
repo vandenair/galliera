@@ -6,8 +6,16 @@ import 'package:flutter/foundation.dart';
 /// toolbar) mendengarkan controller ini sendiri, sehingga memilih item tidak
 /// membangun ulang seluruh grid.
 class SelectionController extends ChangeNotifier {
+  SelectionController({this.numbered = false});
+
+  /// Tile menampilkan nomor urut pilih (1, 2, 3…) alih-alih centang. Dipakai
+  /// grid yang hasilnya dikirim berurutan (Bagikan, Kirim ke editor, Kolase).
+  final bool numbered;
+
+  /// Set berurutan sesuai waktu dipilih (`LinkedHashSet`).
   final Set<String> _selected = <String>{};
   bool _active = false;
+  Map<String, int>? _pickOrder;
 
   List<String> _universe = const [];
   Map<String, int>? _indexOf;
@@ -41,7 +49,21 @@ class SelectionController extends ChangeNotifier {
       if (_selected.contains(id)) id,
   ];
 
+  /// Id terpilih mengikuti urutan pilih (urutan kirim).
+  List<String> get selectedInPickOrder => List.of(_selected);
+
+  /// Nomor urut pilih (mulai 1), null bila tidak terpilih.
+  int? pickOrder(String id) => (_pickOrder ??= {
+    for (final (i, id) in _selected.indexed) id: i + 1,
+  })[id];
+
   Set<String> snapshot() => Set.of(_selected);
+
+  @override
+  void notifyListeners() {
+    _pickOrder = null;
+    super.notifyListeners();
+  }
 
   /// Masuk mode pilih (opsional langsung memilih [id]).
   void start([String? id]) {
@@ -55,6 +77,7 @@ class SelectionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Item yang belum terpilih ditambahkan di belakang, urut grid.
   void selectAll() {
     _selected.addAll(_universe);
     notifyListeners();
@@ -65,11 +88,13 @@ class SelectionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ganti seluruh pilihan (dipakai pilih berderet).
+  /// Ganti seluruh pilihan (dipakai pilih berderet). Item yang tetap
+  /// terpilih mempertahankan nomornya; item baru ditambahkan di belakang
+  /// mengikuti urutan iterasi [ids].
   void replace(Set<String> ids) {
     if (setEquals(ids, _selected)) return;
     _selected
-      ..clear()
+      ..removeWhere((id) => !ids.contains(id))
       ..addAll(ids);
     notifyListeners();
   }

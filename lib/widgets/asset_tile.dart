@@ -235,11 +235,18 @@ class _SelectionMark extends StatelessWidget {
         builder: (context, _) {
           if (!selection.active) return const SizedBox.shrink();
           final selected = selection.isSelected(assetId);
+          final order = selection.numbered && selected
+              ? selection.pickOrder(assetId)
+              : null;
           final media = GallieraColors.of(context);
           final primary = Theme.of(context).colorScheme.primary;
           return Semantics(
             selected: selected,
-            label: selected ? 'Dipilih' : 'Belum dipilih',
+            label: !selected
+                ? 'Belum dipilih'
+                : order != null
+                ? 'Dipilih, urutan $order'
+                : 'Dipilih',
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -248,7 +255,9 @@ class _SelectionMark extends StatelessWidget {
                   alignment: Alignment.topLeft,
                   child: Padding(
                     padding: const EdgeInsets.all(AppSpacing.xs),
-                    child: selected
+                    child: order != null
+                        ? _OrderBadge(order: order)
+                        : selected
                         ? DecoratedBox(
                             decoration: BoxDecoration(
                               color: media.onMedia,
@@ -275,6 +284,47 @@ class _SelectionMark extends StatelessWidget {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// Nomor urut pilih (pengganti centang di grid bernomor): lingkaran
+/// seukuran lingkaran pilih (22 dp); putih + teks hitam di mode terang,
+/// kebalikannya di mode gelap. Angka ≥ 100 diperkecil agar muat.
+class _OrderBadge extends StatelessWidget {
+  const _OrderBadge({required this.order});
+
+  final int order;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final background = dark ? Colors.black : Colors.white;
+    final foreground = dark ? Colors.white : Colors.black;
+    return Container(
+      width: 22,
+      height: 22,
+      padding: const EdgeInsets.all(3),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: background,
+        shape: BoxShape.circle,
+        // Bayangan tipis agar lingkaran terbaca di atas foto terang/gelap.
+        boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 3)],
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          '$order',
+          textScaler: TextScaler.noScaling,
+          style: TextStyle(
+            color: foreground,
+            fontSize: 12,
+            height: 1,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ),
     );
   }

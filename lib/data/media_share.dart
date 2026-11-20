@@ -1,9 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Share sheet Android untuk satu atau banyak item (channel
-/// `galliera/media_share`). URI MediaStore dikirim langsung, tanpa menyalin
-/// file.
+/// Share sheet sistem (channel `galliera/media_share`). Aplikasi
+/// rekomendasi yang terpasang (WhatsApp, CapCut, aplikasi Meta, dll.)
+/// ditaruh paling depan. URI MediaStore dikirim langsung, tanpa menyalin
+/// file. Urutan [ids] = urutan kirim.
 class MediaShare {
   MediaShare._();
 
@@ -13,16 +14,19 @@ class MediaShare {
   /// transaksi), dan aplikasi penerima umumnya membatasi jauh di bawah ini.
   static const maxItems = 500;
 
-  /// Bagikan item berdasarkan id MediaStore (urutan dipertahankan).
-  /// true bila share sheet terbuka.
-  static Future<bool> share(List<String> ids) async {
-    if (ids.isEmpty || ids.length > maxItems) return false;
+  /// Bagikan item; pesan error untuk snackbar, atau null bila share sheet
+  /// terbuka (tanpa konfirmasi sukses).
+  static Future<String?> share(List<String> ids) async {
+    if (ids.isEmpty) return null;
+    if (ids.length > maxItems) {
+      return 'Maksimal $maxItems item sekali bagikan';
+    }
     try {
       final result = await _channel.invokeMethod<String>('share', {'ids': ids});
-      return result == 'ok';
+      if (result == 'ok') return null;
     } on PlatformException catch (e) {
       debugPrint('MediaShare: $e');
-      return false;
     }
+    return 'Gagal membagikan';
   }
 }

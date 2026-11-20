@@ -30,7 +30,7 @@ class _GalleryShellState extends State<GalleryShell> {
 
   /// Mode pilih banyak tab Gambar. Milik shell karena toolbar aksi
   /// menggantikan nav bar selama mode pilih.
-  final SelectionController _selection = SelectionController();
+  final SelectionController _selection = SelectionController(numbered: true);
 
   @override
   void dispose() {
