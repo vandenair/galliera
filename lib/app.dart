@@ -10,6 +10,7 @@ import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
 import 'data/local_db.dart';
 import 'data/media_trash.dart';
+import 'data/original_backup_store.dart';
 import 'data/tag_store.dart';
 import 'data/virtual_album_store.dart';
 import 'features/album_groups/album_group_scope.dart';
@@ -31,6 +32,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final FavoritesStore _favorites = FavoritesStore(_db);
   late final TagStore _tags = TagStore(_db);
   late final ClipOriginStore _clips = ClipOriginStore(_db);
+  late final OriginalBackupStore _backups = OriginalBackupStore(_db);
   late final VirtualAlbumStore _virtualAlbums = VirtualAlbumStore(_db, _clips);
   late final AlbumGroupStore _groups = AlbumGroupStore(_db);
   late final TrashStore _trash = TrashStore(_controller);
@@ -45,6 +47,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     unawaited(_tags.load());
     unawaited(_groups.load());
     unawaited(_clips.load());
+    unawaited(_backups.load());
     _virtualAlbumsLoaded = _virtualAlbums.load();
     // Cover Favorit & album virtual butuh izin galeri + daftar album. Dimuat
     // saat galeri pertama kali siap — langsung setelah bootstrap, atau nanti
@@ -86,6 +89,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _tags.dispose();
     _virtualAlbums.dispose();
     _clips.dispose();
+    _backups.dispose();
     _groups.dispose();
     _trash.dispose();
     unawaited(_db.close());
@@ -94,29 +98,32 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return ClipOriginScope(
-      store: _clips,
-      child: TagScope(
-        store: _tags,
-        child: VirtualAlbumScope(
-          store: _virtualAlbums,
-          child: AlbumGroupScope(
-            store: _groups,
-            child: TrashScope(
-              store: _trash,
-              child: MaterialApp(
-                title: 'Galliera',
-                debugShowCheckedModeBanner: false,
-                theme: AppTheme.light(),
-                darkTheme: AppTheme.dark(),
-                themeMode: ThemeMode.system,
-                // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                locale: const Locale('id'),
-                supportedLocales: const [Locale('id')],
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                home: GalleryShell(
-                  controller: _controller,
-                  favorites: _favorites,
+    return OriginalBackupScope(
+      store: _backups,
+      child: ClipOriginScope(
+        store: _clips,
+        child: TagScope(
+          store: _tags,
+          child: VirtualAlbumScope(
+            store: _virtualAlbums,
+            child: AlbumGroupScope(
+              store: _groups,
+              child: TrashScope(
+                store: _trash,
+                child: MaterialApp(
+                  title: 'Galliera',
+                  debugShowCheckedModeBanner: false,
+                  theme: AppTheme.light(),
+                  darkTheme: AppTheme.dark(),
+                  themeMode: ThemeMode.system,
+                  // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                  locale: const Locale('id'),
+                  supportedLocales: const [Locale('id')],
+                  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                  home: GalleryShell(
+                    controller: _controller,
+                    favorites: _favorites,
+                  ),
                 ),
               ),
             ),

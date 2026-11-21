@@ -7,11 +7,30 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/media_edit.dart';
 import '../../data/media_saver.dart';
+import '../../data/original_backup_store.dart';
 import '../../editor/color_filters.dart';
 import '../../editor/photo_edit_state.dart';
 import '../../editor/services/photo_renderer.dart';
 import 'geometry_view.dart';
+
+/// Hasil editor foto.
+sealed class PhotoEditorResult {
+  const PhotoEditorResult();
+}
+
+/// "Simpan salinan": [asset] = salinan baru.
+class PhotoSavedCopy extends PhotoEditorResult {
+  const PhotoSavedCopy(this.asset);
+
+  final AssetEntity asset;
+}
+
+/// "Timpa asli": file asli ditulis ulang (id sama); cadangan tersimpan.
+class PhotoOverwritten extends PhotoEditorResult {
+  const PhotoOverwritten();
+}
 
 /// Tab alat editor foto.
 enum _EditorTab { crop, filter, adjust }
@@ -21,7 +40,7 @@ enum _EditorTab { crop, filter, adjust }
 ///
 /// Pratinjau = satu matriks warna di GPU (`ColorFiltered`) atas foto
 /// seukuran layar; Simpan me-render resolusi penuh di native dengan matriks
-/// yang sama. Hasil `pop` = salinan baru ([AssetEntity]) atau null.
+/// yang sama. Hasil `pop` = [PhotoEditorResult] atau null (dibatalkan).
 class PhotoEditorPage extends StatefulWidget {
   const PhotoEditorPage({super.key, required this.asset});
 
@@ -128,7 +147,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       }
     }
     if (saved != null) {
-      navigator.pop(saved);
+      navigator.pop(PhotoSavedCopy(saved));
       return;
     }
     if (!mounted) return;
@@ -137,6 +156,89 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(const SnackBar(content: Text('Gagal menyimpan salinan')));
+  }
+
+  /// Format file asli bila bisa ditimpa (JPEG/PNG/WebP); null = tidak bisa
+  /// (HEIC dan lainnya).
+  PhotoFormat? get _overwriteFormat =>
+      PhotoFormat.overwritable(widget.asset.mimeType, widget.asset.title);
+
+  /// "Timpa asli": konfirmasi → render dengan format asli → cadangkan file
+  /// asli → tulis ulang (dialog izin sistem bila perlu).
+  Future<void> _overwrite() async {
+    final format = _overwriteFormat;
+    if (format == null || _busy || _edit.isOriginal) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        final scheme = Theme.of(context).colorScheme;
+        return AlertDialog(
+          title: const Text('Timpa foto asli?'),
+          content: Text(
+            'Foto asli diganti hasil edit. Foto asli dicadangkan '
+            '${OriginalBackupStore.keep.inDays} hari dan bisa dikembalikan '
+            'lewat menu ⋮ "Kembalikan ke asli".',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Batal'),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: scheme.error),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Timpa'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+
+    final backups = OriginalBackupScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final asset = widget.asset;
+    final hadBackup = backups.has(asset.id);
+    final job = PhotoRenderer.render(
+      assetId: asset.id,
+      matrix: _edit.matrix,
+      geometry: _edit.geometry.isIdentity ? null : _edit.geometry.toArgs(),
+      format: format,
+    );
+    setState(() => _job = job);
+
+    final temp = await job.result;
+    MediaEditResult? result;
+    if (temp != null) {
+      try {
+        if (await backups.ensureBackup(asset)) {
+          result = await MediaEdit.writeFrom(asset, temp);
+          // Gagal menimpa: cadangan yang baru dibuat tidak diperlukan.
+          if (result != MediaEditResult.ok && !hadBackup) {
+            await backups.discard(asset.id);
+          }
+        } else {
+          result = MediaEditResult.failed;
+        }
+      } finally {
+        unawaited(PhotoRenderer.deleteTemp(temp));
+      }
+    }
+    if (result == MediaEditResult.ok) {
+      navigator.pop(const PhotoOverwritten());
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _job = null);
+    // Batal render / izin ditolak: tanpa pesan.
+    if (job.status == PhotoRenderResult.cancelled ||
+        result == MediaEditResult.denied) {
+      return;
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Gagal menimpa foto asli')));
   }
 
   Future<void> _onPopBlocked() async {
@@ -246,9 +348,11 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
             ),
             Padding(
               padding: const EdgeInsets.only(right: AppSpacing.sm),
-              child: FilledButton(
-                onPressed: _busy || !dirty ? null : _save,
-                child: const Text('Simpan'),
+              child: _SaveSplitButton(
+                enabled: !_busy && dirty,
+                canOverwrite: _overwriteFormat != null,
+                onSaveCopy: _save,
+                onOverwrite: _overwrite,
               ),
             ),
           ],
@@ -831,6 +935,100 @@ class _FilterTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Split button Simpan (MD3, docs/EDITOR.md): kiri "Simpan" = Simpan
+/// salinan (bawaan); kanan ▾ = menu "Simpan salinan" ✓ / "Timpa asli".
+class _SaveSplitButton extends StatelessWidget {
+  const _SaveSplitButton({
+    required this.enabled,
+    required this.canOverwrite,
+    required this.onSaveCopy,
+    required this.onOverwrite,
+  });
+
+  final bool enabled;
+
+  /// Format file asli bisa ditimpa (JPEG/PNG/WebP).
+  final bool canOverwrite;
+  final VoidCallback onSaveCopy;
+  final VoidCallback onOverwrite;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    const height = 40.0;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FilledButton(
+          onPressed: enabled ? onSaveCopy : null,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, height),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.horizontal(
+                left: Radius.circular(20),
+                right: Radius.circular(4),
+              ),
+            ),
+          ),
+          child: const Text('Simpan'),
+        ),
+        const SizedBox(width: 2),
+        MenuAnchor(
+          alignmentOffset: const Offset(-160, 4),
+          menuChildren: [
+            MenuItemButton(
+              leadingIcon: const Icon(Symbols.check_rounded),
+              onPressed: onSaveCopy,
+              child: const Text('Simpan salinan'),
+            ),
+            MenuItemButton(
+              leadingIcon: const Icon(Symbols.save_as_rounded),
+              onPressed: canOverwrite ? onOverwrite : null,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Timpa asli'),
+                  Text(
+                    canOverwrite
+                        ? 'Foto asli diganti'
+                        : 'Hanya untuk JPEG, PNG, WebP',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          builder: (context, controller, _) => FilledButton(
+            onPressed: enabled
+                ? () =>
+                      controller.isOpen ? controller.close() : controller.open()
+                : null,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(height, height),
+              padding: EdgeInsets.zero,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.horizontal(
+                  left: Radius.circular(4),
+                  right: Radius.circular(20),
+                ),
+              ),
+            ),
+            child: const Icon(
+              Symbols.expand_more_rounded,
+              semanticLabel: 'Pilihan simpan',
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

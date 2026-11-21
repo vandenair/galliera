@@ -9,7 +9,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/media_edit.dart';
 import '../../data/media_share.dart';
+import '../../data/original_backup_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
@@ -306,10 +308,104 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   Future<void> _openPhotoEditor() async {
     if (!_isEditablePhoto) return;
     final asset = _current;
-    final saved = await Navigator.of(context).push<AssetEntity>(
+    final result = await Navigator.of(context).push<PhotoEditorResult>(
       MaterialPageRoute(builder: (_) => PhotoEditorPage(asset: asset)),
     );
-    if (saved == null || !mounted) return;
+    if (!mounted) return;
+    switch (result) {
+      case null:
+        return;
+      case PhotoOverwritten():
+        await _afterRewrite(asset);
+        if (mounted) _showOverwrittenSnackBar(asset);
+        return;
+      case PhotoSavedCopy(asset: final saved):
+        await _showSavedCopy(asset, saved);
+    }
+  }
+
+  /// File [asset] ditulis ulang (timpa / kembalikan): buang gambar lama dari
+  /// cache (path sama) dan pakai entitas terbaru.
+  Future<void> _afterRewrite(AssetEntity asset) async {
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    final fresh = await asset.obtainForNewProperties();
+    if (!mounted || fresh == null) return;
+    final index = _assets.indexWhere((a) => a.id == asset.id);
+    if (index < 0) return;
+    setState(() => _assets = List.of(_assets)..[index] = fresh);
+  }
+
+  void _showOverwrittenSnackBar(AssetEntity asset) {
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Foto asli diganti'),
+          behavior: SnackBarBehavior.floating,
+          margin: margin,
+          action: SnackBarAction(
+            label: 'Urungkan',
+            onPressed: () => _restoreOriginal(asset),
+          ),
+        ),
+      );
+  }
+
+  /// Tulis kembali file asli dari cadangan (Urungkan / ⋮ Kembalikan ke
+  /// asli).
+  Future<void> _restoreOriginal(AssetEntity asset) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+    final result = await OriginalBackupScope.of(context).restore(asset);
+    if (!mounted) return;
+    if (result == MediaEditResult.ok) {
+      await _afterRewrite(asset);
+      return;
+    }
+    if (result == MediaEditResult.denied) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Gagal mengembalikan foto asli'),
+          behavior: SnackBarBehavior.floating,
+          margin: margin,
+        ),
+      );
+  }
+
+  Future<void> _confirmRestoreOriginal() async {
+    final asset = _current;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Kembalikan ke asli?'),
+        content: const Text(
+          'Hasil edit diganti foto asli sebelum diedit. Cadangannya lalu '
+          'dihapus.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Kembalikan'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _restoreOriginal(asset);
+  }
+
+  /// "Simpan salinan": salinan disisipkan sebelum foto asli dan langsung
+  /// ditampilkan, plus thumbnail konfirmasi kiri bawah.
+  Future<void> _showSavedCopy(AssetEntity asset, AssetEntity saved) async {
     final index = _assets.indexWhere((a) => a.id == asset.id);
     setState(() {
       // Salin: daftar ini bisa milik grid asal.
@@ -491,7 +587,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                     );
                   }
                   return GestureDetector(
-                    key: ValueKey(asset.id),
+                    // Waktu ubah ikut kunci: file ditimpa (editor foto) →
+                    // halaman dibuat ulang dan foto baru di-decode.
+                    key: ValueKey('${asset.id}@${asset.modifiedDateSecond}'),
                     onTap: _toggleBars,
                     child: _ImageView(
                       asset: asset,
@@ -530,7 +628,12 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                         _current.title ?? 'Media',
                         overflow: TextOverflow.ellipsis,
                       ),
-                      actions: [_PreviewMoreMenu(assetId: _current.id)],
+                      actions: [
+                        _PreviewMoreMenu(
+                          assetId: _current.id,
+                          onRestoreOriginal: _confirmRestoreOriginal,
+                        ),
+                      ],
                     ),
                     _PreviewBottomBar(
                       children: [
@@ -611,9 +714,15 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 /// Menu ⋮ bar atas preview: aksi sekunder (Tag, Tambah ke album). Ikon
 /// terisi warna primer bila item sudah punya tag / sudah ada di album.
 class _PreviewMoreMenu extends StatelessWidget {
-  const _PreviewMoreMenu({required this.assetId});
+  const _PreviewMoreMenu({
+    required this.assetId,
+    required this.onRestoreOriginal,
+  });
 
   final String assetId;
+
+  /// "Kembalikan ke asli" (tampil selama cadangan Timpa asli masih ada).
+  final VoidCallback onRestoreOriginal;
 
   @override
   Widget build(BuildContext context) {
@@ -654,6 +763,15 @@ class _PreviewMoreMenu extends StatelessWidget {
           'Tambah ke album',
           VirtualAlbumScope.of(context).inAnyAlbum(assetId),
         ),
+        if (OriginalBackupScope.of(context).has(assetId)) ...[
+          const PopupMenuDivider(),
+          item(
+            'restore',
+            Symbols.restore_page_rounded,
+            'Kembalikan ke asli',
+            false,
+          ),
+        ],
       ],
       onSelected: (value) {
         switch (value) {
@@ -661,6 +779,8 @@ class _PreviewMoreMenu extends StatelessWidget {
             showTagSheet(context, assetIds: [assetId]);
           case 'album':
             addToVirtualAlbum(context, assetIds: [assetId]);
+          case 'restore':
+            onRestoreOriginal();
         }
       },
     );

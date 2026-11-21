@@ -141,6 +141,18 @@ abstract final class MediaEdit {
         'millis': date.millisecondsSinceEpoch,
       });
 
+  /// Operasi yang mengubah file di galeri (memicu muat ulang).
+  static const _changesGallery = {'rename', 'setDate', 'writeFrom'};
+
+  /// Salin isi file asli [asset] ke [dest] (cadangan Timpa asli).
+  static Future<MediaEditResult> backup(AssetEntity asset, String dest) =>
+      _invoke('backup', {..._args(asset), 'dest': dest});
+
+  /// Tulis ulang isi file [asset] dari [source] (id tetap); dialog izin
+  /// sistem bila perlu.
+  static Future<MediaEditResult> writeFrom(AssetEntity asset, String source) =>
+      _invoke('writeFrom', {..._args(asset), 'source': source});
+
   static Future<MediaEditResult> _invoke(
     String method,
     Map<String, Object?> args,
@@ -150,7 +162,7 @@ abstract final class MediaEdit {
         await _channel.invokeMethod<String>(method, args),
       );
       debugPrint('[MediaEdit] $method: ${result.name}');
-      if (result == MediaEditResult.ok && method != 'getInfo') {
+      if (result == MediaEditResult.ok && _changesGallery.contains(method)) {
         changes.value++;
       }
       return result;

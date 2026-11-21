@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:galliera/editor/color_matrix.dart';
 import 'package:galliera/editor/photo_edit_state.dart';
+import 'package:galliera/editor/services/photo_renderer.dart';
 
 /// Terapkan matriks ke satu warna (r, g, b 0–255), sama seperti native.
 List<double> apply(List<double> m, double r, double g, double b) => [
@@ -105,5 +106,15 @@ void main() {
       );
       expect(edit.isOriginal, isFalse);
     });
+  });
+
+  test('Timpa asli hanya JPEG/PNG/WebP', () {
+    expect(PhotoFormat.overwritable('image/jpeg', 'a.jpg'), PhotoFormat.jpeg);
+    expect(PhotoFormat.overwritable(null, 'A.JPEG'), PhotoFormat.jpeg);
+    expect(PhotoFormat.overwritable('image/png', 'a.png'), PhotoFormat.png);
+    expect(PhotoFormat.overwritable('image/webp', 'a.webp'), PhotoFormat.webp);
+    expect(PhotoFormat.overwritable('image/heic', 'a.heic'), isNull);
+    expect(PhotoFormat.overwritable(null, 'a.heif'), isNull);
+    expect(PhotoFormat.overwritable('image/gif', 'a.gif'), isNull);
   });
 }

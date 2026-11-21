@@ -32,6 +32,12 @@ import java.util.concurrent.Executors
  *
  * Hasil `rename`/`setDate` berupa string: ok, denied, conflict, invalid,
  * notFound, unsupported, failed.
+ *
+ * Timpa asli (5a bagian 3):
+ * - `backup` {id, dest}: salin isi file asli ke [dest] (penyimpanan internal
+ *   aplikasi). Hanya baca, tanpa dialog izin.
+ * - `writeFrom` {id, source}: tulis ulang isi file asli dari [source]
+ *   (id tetap sama), lalu pindai ulang. Memakai alur izin di atas.
  */
 class MediaEditHandler(private val activity: Activity) : MethodChannel.MethodCallHandler {
 
@@ -68,8 +74,55 @@ class MediaEditHandler(private val activity: Activity) : MethodChannel.MethodCal
                 }
                 runEdit(uri, result) { doSetDate(uri, millis) }
             }
+            "backup" -> {
+                val dest = call.argument<String>("dest")
+                if (dest == null) {
+                    result.error("bad_args", "dest kosong", null)
+                    return
+                }
+                io.execute {
+                    val r = try {
+                        cr.openInputStream(uri)?.use { input ->
+                            File(dest).outputStream().use { input.copyTo(it) }
+                            "ok"
+                        } ?: "notFound"
+                    } catch (e: Exception) {
+                        Log.w(TAG, "cadangan gagal", e)
+                        File(dest).delete()
+                        "failed"
+                    }
+                    main.post { result.success(r) }
+                }
+            }
+            "writeFrom" -> {
+                val source = call.argument<String>("source")
+                if (source == null) {
+                    result.error("bad_args", "source kosong", null)
+                    return
+                }
+                runEdit(uri, result) { doWriteFrom(uri, File(source)) }
+            }
             else -> result.notImplemented()
         }
+    }
+
+    /**
+     * Tulis ulang isi [uri] dari [source] ("wt" = dipotong dulu), lalu pindai
+     * ulang agar ukuran/dimensi di MediaStore ikut berubah.
+     * SecurityException → dialog izin, lalu diulang.
+     */
+    private fun doWriteFrom(uri: Uri, source: File): String {
+        if (!source.exists()) return "failed"
+        val written = cr.openOutputStream(uri, "wt")?.use { out ->
+            source.inputStream().use { it.copyTo(out) }
+            true
+        } ?: return "notFound"
+        if (!written) return "failed"
+        val path = dataPath(uri)
+        val mime = cr.getType(uri) ?: "image/jpeg"
+        if (path != null) scanAndWait(path, mime)
+        Log.i(TAG, "writeFrom: ${source.length()} byte ($mime)")
+        return "ok"
     }
 
     /** Dipanggil dari [MainActivity.onActivityResult]. true = ditangani. */

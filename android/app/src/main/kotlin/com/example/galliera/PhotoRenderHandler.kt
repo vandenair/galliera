@@ -30,7 +30,8 @@ import kotlin.math.sqrt
  * resolusi penuh di thread latar.
  *
  * - `render` {id, matrix (20 angka, format `ColorFilter.matrix` Flutter),
- *   geometry (opsional: quarterTurns, flipH, angle, crop 0..1), output}:
+ *   geometry (opsional: quarterTurns, flipH, angle, crop 0..1), format
+ *   (jpeg | png | webp; bawaan jpeg), output}:
  *   decode foto (orientasi EXIF diterapkan; maks [MAX_PIXELS], atau
  *   [MAX_PIXELS_GEOMETRY] bila ada geometri karena butuh bitmap kedua),
  *   terapkan matriks warna per baris di tempat, lalu putar 90° → flip →
@@ -59,13 +60,14 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
                 val matrix = call.argument<List<Number>>("matrix")?.map { it.toFloat() }
                 val output = call.argument<String>("output")
                 val geometry = call.argument<Map<String, Any?>>("geometry")?.let(Geometry::from)
+                val format = call.argument<String>("format") ?: "jpeg"
                 if (id == null || matrix == null || matrix.size != 20 || output == null) {
                     return result.error("args", "argumen tidak lengkap", null)
                 }
                 io.execute {
                     // Throwable: OutOfMemoryError juga dilaporkan sebagai gagal.
                     val r = try {
-                        render(id, matrix.toFloatArray(), geometry, output)
+                        render(id, matrix.toFloatArray(), geometry, format, output)
                     } catch (t: Throwable) {
                         Log.w(TAG, "render foto gagal", t)
                         "failed"
@@ -100,7 +102,13 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
         }
     }
 
-    private fun render(id: Long, m: FloatArray, geometry: Geometry?, output: String): String {
+    private fun render(
+        id: Long,
+        m: FloatArray,
+        geometry: Geometry?,
+        format: String,
+        output: String,
+    ): String {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
         var bmp = decode(uri, if (geometry == null) MAX_PIXELS else MAX_PIXELS_GEOMETRY)
             ?: return "failed"
@@ -116,7 +124,18 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
                 bmp = out
             }
             progress = 95
-            FileOutputStream(output).use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            // Timpa asli memakai format file aslinya (JPEG/PNG/WebP).
+            val (compress, quality) = when (format) {
+                "png" -> Bitmap.CompressFormat.PNG to 100
+                "webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY to 95
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP to 95
+                }
+                else -> Bitmap.CompressFormat.JPEG to 95
+            }
+            FileOutputStream(output).use { bmp.compress(compress, quality, it) }
         } finally {
             bmp.recycle()
         }

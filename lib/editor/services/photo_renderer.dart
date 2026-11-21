@@ -7,6 +7,30 @@ import 'package:path_provider/path_provider.dart';
 
 enum PhotoRenderResult { ok, cancelled, failed }
 
+/// Format hasil render. Salinan selalu JPEG; Timpa asli memakai format file
+/// aslinya (hanya JPEG/PNG/WebP — HEIC & lainnya tidak bisa ditimpa).
+enum PhotoFormat {
+  jpeg('jpg'),
+  png('png'),
+  webp('webp');
+
+  const PhotoFormat(this.extension);
+
+  final String extension;
+
+  /// Format [mime] / nama file bila bisa ditimpa; null = tidak bisa.
+  static PhotoFormat? overwritable(String? mime, String? title) {
+    final m = mime?.toLowerCase() ?? '';
+    final name = title?.toLowerCase() ?? '';
+    if (m == 'image/jpeg' || (m.isEmpty && RegExp(r'\.jpe?g$').hasMatch(name))) {
+      return jpeg;
+    }
+    if (m == 'image/png' || (m.isEmpty && name.endsWith('.png'))) return png;
+    if (m == 'image/webp' || (m.isEmpty && name.endsWith('.webp'))) return webp;
+    return null;
+  }
+}
+
 /// Satu pekerjaan render foto. [result] selesai dengan path JPEG sementara
 /// (null bila batal/gagal; lihat [status]).
 class PhotoRenderJob {
@@ -38,9 +62,10 @@ abstract final class PhotoRenderer {
     required String assetId,
     required List<double> matrix,
     Map<String, Object>? geometry,
+    PhotoFormat format = PhotoFormat.jpeg,
   }) {
     final job = PhotoRenderJob._();
-    job.result = _run(job, assetId, matrix, geometry);
+    job.result = _run(job, assetId, matrix, geometry, format);
     return job;
   }
 
@@ -49,10 +74,11 @@ abstract final class PhotoRenderer {
     String assetId,
     List<double> matrix,
     Map<String, Object>? geometry,
+    PhotoFormat format,
   ) async {
     final dir = await getTemporaryDirectory();
     final output =
-        '${dir.path}/edit_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        '${dir.path}/edit_${DateTime.now().millisecondsSinceEpoch}.${format.extension}';
     final poll = Timer.periodic(const Duration(milliseconds: 200), (_) async {
       try {
         final p = await _channel.invokeMethod<int>('progress');
@@ -64,6 +90,7 @@ abstract final class PhotoRenderer {
         'id': assetId,
         'matrix': matrix,
         'geometry': geometry,
+        'format': format.name,
         'output': output,
       });
       job.status = PhotoRenderResult.values.firstWhere(

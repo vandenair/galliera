@@ -10,13 +10,13 @@ Pengguna utama: kreator konten yang mengumpulkan klip mentah untuk CapCut. Aksi 
 
 ## Ruang kerja inti
 
-Bagian aplikasi yang berupa **layar kerja penuh dengan banyak alat dan fitur** (bukan sekadar satu aksi). Masing-masing tumbuh bertahap dan menjadi pembeda utama Galliera; fitur baru untuk area ini masuk ke ruang kerjanya, bukan menjadi layar terpisah. Dicatat 20 Nov 2026 (arahan pemilik).
+Bagian aplikasi yang berupa **layar kerja penuh dengan banyak alat dan fitur** (bukan sekadar satu aksi). Masing-masing tumbuh bertahap dan menjadi pembeda utama Galliera; fitur baru untuk area ini masuk ke ruang kerjanya, bukan menjadi layar terpisah. Dicatat 20 Nov 2026 (arahan pemilik). Acuan mock tampilan editor foto, editor video, dan sheet Bagikan: `docs/EDITOR.md` (dari Claude chat; sebagian sudah diganti keputusan lebih baru — Bagikan = share sheet sistem, Presisi = Media3) — dipakai saat review R.
 
 | Ruang kerja | Arah / target | Isi sekarang | Kematangan |
 | --- | --- | --- | --- |
 | **Pemutar video** (viewer + pemutar) | Penonton video presisi untuk kreator | Preview → pemutar, gestur kecerahan/volume, scrub per frame, ambient, ukuran tampilan, screenshot frame, GIF, menu ⋮ (Putar ulang, Potong dari sini) | **Sudah matang** (acuan kualitas untuk ruang kerja lain) |
 | **Editor video** | Mirip **CapCut versi lite**: timeline, potong, alat & efek dalam satu layar | 5b Potong klip (trimmer + per frame, Presisi/Cepat) — tampilan masih sederhana, alur kurang (ISU-020) | Awal |
-| **Editor foto** | Editor foto lite: potong & putar, filter, atur, alat lain bertahap | Belum (5a) | Belum ada |
+| **Editor foto** | Editor foto lite: potong & putar, filter, atur, alat lain bertahap | 5a: Potong & Putar, Filter, Atur, undo/redo, Simpan salinan / Timpa asli — tampilan masih tahap awal | Awal |
 | **Pembuat GIF** | Bagian keluarga editor video (alat tangkap dari video) | Trim 6 dtk, 3 mode putar, preview instan | Cukup |
 | **Editor kolase** | Bagian keluarga editor foto | 2–12 foto, tata letak, bingkai | Cukup |
 
@@ -35,7 +35,7 @@ Catatan:
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; 5a bagian 2 (Potong & Putar: rasio, kotak potong, putar 90°, flip, luruskan ±45°) selesai, lolos uji HP; berikutnya 5a bagian 3 (Timpa asli) |
+| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; 5a bagian 2 (Potong & Putar: rasio, kotak potong, putar 90°, flip, luruskan ±45°) selesai, lolos uji HP; 5a bagian 3 (Timpa asli + cadangan 30 hari + Urungkan + ⋮ Kembalikan ke asli) selesai, lolos uji HP — **Fase 5 selesai** (ISU-018 Edit share sheet EMUI masih terbuka) |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
 ## Fase 1 — Tema dan video
@@ -219,6 +219,7 @@ Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
 - Keluar tanpa simpan = dialog "Buang perubahan?".
 - Implementasi bagian 1 (21 Nov 2026, lolos uji HP): `lib/editor/` (matriks warna, preset, `PhotoEdit` + riwayat), `PhotoRenderHandler.kt` (decode ≤48 MP, matriks per potongan baris di tempat, JPEG 95, salin EXIF, orientasi normal). Salinan disisipkan sebelum foto asli di viewer + thumbnail konfirmasi. Tampilan editor masih tahap awal (fungsi jalan) — dirapikan bersama review R / ruang kerja Editor foto.
 - Implementasi bagian 2 (21 Nov 2026, lolos uji HP): `PhotoGeometry` (putar 90° → flip → luruskan dengan perbesaran menutup bingkai → potong 0..1), urutan sama di pratinjau Flutter (`geometry_view.dart`) dan render native (`Matrix` + `Canvas`); dengan geometri batas decode 30 MP (bitmap kedua).
+- Implementasi bagian 3 (21 Nov 2026, lolos uji HP; keputusan pemilik): Timpa asli **hanya JPEG/PNG/WebP**, ditimpa dengan format yang sama (HEIC & lainnya tidak bisa ditimpa; menu nonaktif "Hanya untuk JPEG, PNG, WebP"; Simpan salinan tetap bisa); GIF tanpa tombol Edit. Split button Simpan sesuai `docs/EDITOR.md`. Cadangan = file paling asli (satu per foto) di `files/originals/`, tabel `original_backups` (DB v7), dibersihkan setelah 30 hari saat aplikasi dibuka. Tulis ulang lewat `MediaEditHandler.writeFrom` (alur izin sama dengan ganti nama/tanggal; id tetap).
 
 **5b — Potong klip (baru)**
 - Tombol Edit di preview video membuka Potong klip (foto → editor foto).

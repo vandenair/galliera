@@ -8,7 +8,7 @@ import 'package:sqflite/sqflite.dart';
 /// tambah entri baru + naikkan [version], jangan mengubah migrasi lama.
 class LocalDb {
   static const fileName = 'galliera.db';
-  static const version = 6;
+  static const version = 7;
 
   /// Migrasi ke versi N (kunci = versi tujuan).
   static final Map<int, Future<void> Function(Database db)> _migrations = {
@@ -100,6 +100,14 @@ class LocalDb {
         clip_id TEXT PRIMARY KEY,
         source_id TEXT NOT NULL,
         source_date INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    '''),
+    // Cadangan file asli sebelum "Timpa asli" (5a): disimpan 30 hari.
+    7: (db) => db.execute('''
+      CREATE TABLE IF NOT EXISTS original_backups(
+        asset_id TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
         created_at INTEGER NOT NULL
       )
     '''),
