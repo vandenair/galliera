@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:galliera/editor/color_matrix.dart';
@@ -50,5 +52,58 @@ void main() {
         .withAdjust(AdjustTool.contrast, 0);
     expect(edit, PhotoEdit.original);
     expect(edit.isOriginal, isTrue);
+  });
+
+  group('geometri', () {
+    const base = Size(4000, 3000);
+    const crop = Rect.fromLTRB(0.1, 0.2, 0.6, 0.9);
+
+    test('putar 4× kembali ke awal (kotak potong ikut)', () {
+      var g = const PhotoGeometry(crop: crop);
+      for (var i = 0; i < 4; i++) {
+        g = g.rotated();
+      }
+      expect(g.quarterTurns, 0);
+      expect(g.crop.left, closeTo(crop.left, 1e-9));
+      expect(g.crop.top, closeTo(crop.top, 1e-9));
+      expect(g.crop.right, closeTo(crop.right, 1e-9));
+      expect(g.crop.bottom, closeTo(crop.bottom, 1e-9));
+    });
+
+    test('flip 2× kembali ke awal', () {
+      final g = const PhotoGeometry(crop: crop).flipped().flipped();
+      expect(g, const PhotoGeometry(crop: crop));
+    });
+
+    test('putar 90° menukar bingkai', () {
+      final g = PhotoGeometry.none.rotated();
+      expect(g.frameOf(base), const Size(3000, 4000));
+    });
+
+    test('kunci rasio menghasilkan rasio piksel yang benar', () {
+      for (final ratio in [
+        CropRatio.square,
+        CropRatio.r9x16,
+        CropRatio.r16x9,
+      ]) {
+        final g = PhotoGeometry.none.withRatio(ratio, base);
+        final px = g.crop.width * base.width / (g.crop.height * base.height);
+        expect(px, closeTo(ratio.ratio!, 1e-9), reason: ratio.label);
+        expect(g.crop.left >= 0 && g.crop.right <= 1, isTrue);
+        expect(g.crop.top >= 0 && g.crop.bottom <= 1, isTrue);
+      }
+    });
+
+    test('luruskan 0° tanpa perbesaran; sudut lain menutup bingkai', () {
+      expect(PhotoGeometry.coverScale(base, 0), closeTo(1, 1e-12));
+      expect(PhotoGeometry.coverScale(base, 10), greaterThan(1));
+    });
+
+    test('geometri saja sudah membuat edit tidak asli', () {
+      final edit = PhotoEdit.original.withGeometry(
+        PhotoGeometry.none.rotated(),
+      );
+      expect(edit.isOriginal, isFalse);
+    });
   });
 }

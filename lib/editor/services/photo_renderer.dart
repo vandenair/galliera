@@ -32,12 +32,15 @@ class PhotoRenderJob {
 abstract final class PhotoRenderer {
   static const _channel = MethodChannel('galliera/photo_render');
 
+  /// [geometry] = argumen `PhotoGeometry.toArgs()`, null bila tanpa
+  /// putar/potong.
   static PhotoRenderJob render({
     required String assetId,
     required List<double> matrix,
+    Map<String, Object>? geometry,
   }) {
     final job = PhotoRenderJob._();
-    job.result = _run(job, assetId, matrix);
+    job.result = _run(job, assetId, matrix, geometry);
     return job;
   }
 
@@ -45,6 +48,7 @@ abstract final class PhotoRenderer {
     PhotoRenderJob job,
     String assetId,
     List<double> matrix,
+    Map<String, Object>? geometry,
   ) async {
     final dir = await getTemporaryDirectory();
     final output =
@@ -59,6 +63,7 @@ abstract final class PhotoRenderer {
       final status = await _channel.invokeMethod<String>('render', {
         'id': assetId,
         'matrix': matrix,
+        'geometry': geometry,
         'output': output,
       });
       job.status = PhotoRenderResult.values.firstWhere(

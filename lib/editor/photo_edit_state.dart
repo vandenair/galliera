@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+import 'dart:ui' show Offset, Rect, Size;
+
 import 'package:flutter/foundation.dart';
 
 import 'color_filters.dart';
@@ -15,6 +18,145 @@ enum AdjustTool {
   final String label;
 }
 
+/// Rasio potong. [ratio] = lebar/tinggi piksel hasil; null = bebas;
+/// [original] = rasio bingkai foto (setelah putar 90°).
+enum CropRatio {
+  free('Bebas', null),
+  original('Asli', null),
+  square('1:1', 1),
+  r4x5('4:5', 4 / 5),
+  r3x4('3:4', 3 / 4),
+  r9x16('9:16', 9 / 16),
+  r16x9('16:9', 16 / 9);
+
+  const CropRatio(this.label, this.ratio);
+
+  final String label;
+  final double? ratio;
+
+  /// Rasio piksel hasil untuk bingkai [frame]; null = bebas.
+  double? pixelRatio(Size frame) =>
+      this == original ? frame.width / frame.height : ratio;
+}
+
+/// Geometri: putar 90° ([quarterTurns], searah jarum jam), flip horizontal,
+/// luruskan ([angle] derajat, −45..45; foto otomatis diperbesar agar tidak
+/// ada sudut kosong), lalu potong ([crop], 0..1 terhadap bingkai setelah
+/// putar). Urutan sama persis dengan render native.
+@immutable
+class PhotoGeometry {
+  const PhotoGeometry({
+    this.quarterTurns = 0,
+    this.flipH = false,
+    this.angle = 0,
+    this.crop = const Rect.fromLTRB(0, 0, 1, 1),
+    this.ratio = CropRatio.free,
+  });
+
+  final int quarterTurns;
+  final bool flipH;
+  final double angle;
+  final Rect crop;
+  final CropRatio ratio;
+
+  static const none = PhotoGeometry();
+
+  static const _full = Rect.fromLTRB(0, 0, 1, 1);
+
+  bool get isIdentity =>
+      quarterTurns == 0 && !flipH && angle == 0 && _same(crop, _full);
+
+  static bool _same(Rect a, Rect b) =>
+      (a.left - b.left).abs() < 1e-4 &&
+      (a.top - b.top).abs() < 1e-4 &&
+      (a.right - b.right).abs() < 1e-4 &&
+      (a.bottom - b.bottom).abs() < 1e-4;
+
+  /// Ukuran bingkai (foto tegak [base] setelah putar 90°).
+  Size frameOf(Size base) => quarterTurns.isOdd ? base.flipped : base;
+
+  /// Faktor perbesaran agar foto yang diluruskan menutup seluruh bingkai.
+  static double coverScale(Size frame, double degrees) {
+    final t = degrees.abs() * math.pi / 180;
+    final c = math.cos(t), s = math.sin(t);
+    final w = frame.width, h = frame.height;
+    return math.max((w * c + h * s) / w, (w * s + h * c) / h);
+  }
+
+  PhotoGeometry copyWith({
+    int? quarterTurns,
+    bool? flipH,
+    double? angle,
+    Rect? crop,
+    CropRatio? ratio,
+  }) => PhotoGeometry(
+    quarterTurns: quarterTurns ?? this.quarterTurns,
+    flipH: flipH ?? this.flipH,
+    angle: angle ?? this.angle,
+    crop: crop ?? this.crop,
+    ratio: ratio ?? this.ratio,
+  );
+
+  /// Putar 90° searah jarum jam; kotak potong ikut berputar. Rasio terkunci
+  /// selain 1:1 / Asli jadi bebas (orientasinya tertukar).
+  PhotoGeometry rotated() {
+    final c = crop;
+    return copyWith(
+      quarterTurns: (quarterTurns + 1) % 4,
+      crop: Rect.fromLTRB(1 - c.bottom, c.left, 1 - c.top, c.right),
+      ratio: ratio == CropRatio.square || ratio == CropRatio.original
+          ? ratio
+          : CropRatio.free,
+    );
+  }
+
+  /// Flip horizontal; kotak potong ikut dicerminkan.
+  PhotoGeometry flipped() => copyWith(
+    flipH: !flipH,
+    crop: Rect.fromLTRB(1 - crop.right, crop.top, 1 - crop.left, crop.bottom),
+  );
+
+  /// Kunci rasio [r] untuk bingkai [frame]: kotak terbesar di tengah.
+  PhotoGeometry withRatio(CropRatio r, Size frame) {
+    final px = r.pixelRatio(frame);
+    if (px == null) return copyWith(ratio: r);
+    // Rasio dalam satuan 0..1 bingkai.
+    final norm = px * frame.height / frame.width;
+    var w = 1.0, h = 1 / norm;
+    if (h > 1) {
+      h = 1;
+      w = norm;
+    }
+    return copyWith(
+      ratio: r,
+      crop: Rect.fromCenter(
+        center: const Offset(0.5, 0.5),
+        width: w,
+        height: h,
+      ),
+    );
+  }
+
+  Map<String, Object> toArgs() => {
+    'quarterTurns': quarterTurns,
+    'flipH': flipH,
+    'angle': angle,
+    'crop': [crop.left, crop.top, crop.right, crop.bottom],
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhotoGeometry &&
+      other.quarterTurns == quarterTurns &&
+      other.flipH == flipH &&
+      other.angle == angle &&
+      other.ratio == ratio &&
+      _same(other.crop, crop);
+
+  @override
+  int get hashCode => Object.hash(quarterTurns, flipH, angle, ratio);
+}
+
 /// Keadaan edit foto (tidak berubah; setiap perubahan = objek baru, untuk
 /// undo/redo). Nilai Atur −100..100 (0 = tanpa perubahan).
 @immutable
@@ -23,8 +165,10 @@ class PhotoEdit {
     this.filterId = 'asli',
     this.intensity = 1,
     this.adjust = const {},
+    this.geometry = PhotoGeometry.none,
   });
 
+  final PhotoGeometry geometry;
   final String filterId;
 
   /// Kekuatan filter 0..1.
@@ -39,24 +183,29 @@ class PhotoEdit {
 
   bool get hasFilter => !filter.isNone && intensity > 0;
   bool get hasAdjust => adjust.values.any((v) => v != 0);
-  bool get isOriginal => !hasFilter && !hasAdjust;
+  bool get hasColor => hasFilter || hasAdjust;
+  bool get isOriginal => !hasColor && geometry.isIdentity;
 
-  PhotoEdit withFilter(String id) =>
-      PhotoEdit(filterId: id, intensity: 1, adjust: adjust);
-
-  PhotoEdit withIntensity(double value) =>
-      PhotoEdit(filterId: filterId, intensity: value, adjust: adjust);
-
-  PhotoEdit withAdjust(AdjustTool tool, double value) => PhotoEdit(
-    filterId: filterId,
-    intensity: intensity,
-    adjust: {...adjust, tool: value},
+  PhotoEdit _copy({
+    String? filterId,
+    double? intensity,
+    Map<AdjustTool, double>? adjust,
+    PhotoGeometry? geometry,
+  }) => PhotoEdit(
+    filterId: filterId ?? this.filterId,
+    intensity: intensity ?? this.intensity,
+    adjust: adjust ?? this.adjust,
+    geometry: geometry ?? this.geometry,
   );
 
-  PhotoEdit withoutFilter() => PhotoEdit(adjust: adjust);
+  PhotoEdit withFilter(String id) => _copy(filterId: id, intensity: 1);
 
-  PhotoEdit withoutAdjust() =>
-      PhotoEdit(filterId: filterId, intensity: intensity);
+  PhotoEdit withIntensity(double value) => _copy(intensity: value);
+
+  PhotoEdit withAdjust(AdjustTool tool, double value) =>
+      _copy(adjust: {...adjust, tool: value});
+
+  PhotoEdit withGeometry(PhotoGeometry value) => _copy(geometry: value);
 
   /// Satu matriks warna gabungan: filter (sesuai intensitas) lalu Atur.
   List<double> get matrix {
@@ -82,12 +231,14 @@ class PhotoEdit {
       other is PhotoEdit &&
       other.filterId == filterId &&
       other.intensity == intensity &&
+      other.geometry == geometry &&
       AdjustTool.values.every((t) => other.valueOf(t) == valueOf(t));
 
   @override
   int get hashCode => Object.hash(
     filterId,
     intensity,
+    geometry,
     Object.hashAll(AdjustTool.values.map(valueOf)),
   );
 }

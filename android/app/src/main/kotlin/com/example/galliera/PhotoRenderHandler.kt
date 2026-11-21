@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.ContentUris
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.net.Uri
@@ -28,10 +30,13 @@ import kotlin.math.sqrt
  * resolusi penuh di thread latar.
  *
  * - `render` {id, matrix (20 angka, format `ColorFilter.matrix` Flutter),
- *   output}: decode foto (orientasi EXIF diterapkan; maks [MAX_PIXELS]),
- *   terapkan matriks warna per baris di tempat (memori ≈ satu bitmap), tulis
- *   JPEG, lalu salin EXIF asli (tanggal ambil, kamera, lokasi) dengan
- *   orientasi normal. Hasil: ok, cancelled, failed.
+ *   geometry (opsional: quarterTurns, flipH, angle, crop 0..1), output}:
+ *   decode foto (orientasi EXIF diterapkan; maks [MAX_PIXELS], atau
+ *   [MAX_PIXELS_GEOMETRY] bila ada geometri karena butuh bitmap kedua),
+ *   terapkan matriks warna per baris di tempat, lalu putar 90° → flip →
+ *   luruskan (diperbesar menutup bingkai) → potong — urutan sama dengan
+ *   pratinjau Flutter. Tulis JPEG, salin EXIF asli (tanggal ambil, kamera,
+ *   lokasi) dengan orientasi normal. Hasil: ok, cancelled, failed.
  * - `progress`: 0–100. `cancel`: hentikan render (dicek per potongan baris).
  */
 class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodCallHandler {
@@ -53,13 +58,14 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
                 val id = call.argument<String>("id")?.toLongOrNull()
                 val matrix = call.argument<List<Number>>("matrix")?.map { it.toFloat() }
                 val output = call.argument<String>("output")
+                val geometry = call.argument<Map<String, Any?>>("geometry")?.let(Geometry::from)
                 if (id == null || matrix == null || matrix.size != 20 || output == null) {
                     return result.error("args", "argumen tidak lengkap", null)
                 }
                 io.execute {
                     // Throwable: OutOfMemoryError juga dilaporkan sebagai gagal.
                     val r = try {
-                        render(id, matrix.toFloatArray(), output)
+                        render(id, matrix.toFloatArray(), geometry, output)
                     } catch (t: Throwable) {
                         Log.w(TAG, "render foto gagal", t)
                         "failed"
@@ -76,13 +82,38 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
         }
     }
 
-    private fun render(id: Long, m: FloatArray, output: String): String {
+    /** Geometri edit (lihat `PhotoGeometry` di Dart). */
+    private class Geometry(
+        val quarterTurns: Int,
+        val flipH: Boolean,
+        val angle: Float,
+        val crop: FloatArray,
+    ) {
+        companion object {
+            fun from(m: Map<String, Any?>) = Geometry(
+                quarterTurns = ((m["quarterTurns"] as? Number)?.toInt() ?: 0) % 4,
+                flipH = m["flipH"] as? Boolean ?: false,
+                angle = (m["angle"] as? Number)?.toFloat() ?: 0f,
+                crop = (m["crop"] as? List<*>)?.map { (it as Number).toFloat() }?.toFloatArray()
+                    ?: floatArrayOf(0f, 0f, 1f, 1f),
+            )
+        }
+    }
+
+    private fun render(id: Long, m: FloatArray, geometry: Geometry?, output: String): String {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-        val bmp = decode(uri) ?: return "failed"
+        var bmp = decode(uri, if (geometry == null) MAX_PIXELS else MAX_PIXELS_GEOMETRY)
+            ?: return "failed"
         try {
             if (cancelled) return "cancelled"
             if (!isIdentity(m)) {
                 if (!applyMatrix(bmp, m)) return "cancelled"
+            }
+            if (geometry != null) {
+                if (cancelled) return "cancelled"
+                val out = transform(bmp, geometry)
+                bmp.recycle()
+                bmp = out
             }
             progress = 95
             FileOutputStream(output).use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
@@ -135,6 +166,42 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
         return true
     }
 
+    /**
+     * Putar 90° → flip → luruskan (diperbesar agar menutup bingkai) → potong.
+     * Koordinat: foto berpusat di titik asal, lalu dipindah ke bingkai dan
+     * digeser sebesar sudut kiri atas kotak potong.
+     */
+    private fun transform(src: Bitmap, g: Geometry): Bitmap {
+        val odd = g.quarterTurns % 2 == 1
+        val fw = (if (odd) src.height else src.width).toFloat()
+        val fh = (if (odd) src.width else src.height).toFloat()
+        val (l, t, r, b) = g.crop.toList()
+        val ow = max(1, ((r - l) * fw).roundToInt())
+        val oh = max(1, ((b - t) * fh).roundToInt())
+
+        val rad = Math.toRadians(kotlin.math.abs(g.angle).toDouble())
+        val c = kotlin.math.cos(rad).toFloat()
+        val s = kotlin.math.sin(rad).toFloat()
+        val cover = max((fw * c + fh * s) / fw, (fw * s + fh * c) / fh)
+
+        val matrix = Matrix().apply {
+            postTranslate(-src.width / 2f, -src.height / 2f)
+            postRotate(90f * g.quarterTurns)
+            if (g.flipH) postScale(-1f, 1f)
+            postRotate(g.angle)
+            postScale(cover, cover)
+            postTranslate(fw / 2f, fh / 2f)
+            postTranslate(-l * fw, -t * fh)
+        }
+        val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
+        Canvas(out).drawBitmap(
+            src,
+            matrix,
+            Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG),
+        )
+        return out
+    }
+
     private fun clamp(v: Float): Int = when {
         v <= 0f -> 0
         v >= 255f -> 255
@@ -145,23 +212,27 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
     // Decode (tegak, resolusi penuh sampai [MAX_PIXELS])
     // -------------------------------------------------------------------------
 
-    private fun decode(uri: Uri): Bitmap? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeP(uri) else decodeLegacy(uri)
+    private fun decode(uri: Uri, maxPixels: Long): Bitmap? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            decodeP(uri, maxPixels)
+        } else {
+            decodeLegacy(uri, maxPixels)
+        }
 
-    private fun capScale(w: Int, h: Int): Float {
+    private fun capScale(w: Int, h: Int, maxPixels: Long): Float {
         val pixels = w.toLong() * h
-        if (pixels <= MAX_PIXELS) return 1f
+        if (pixels <= maxPixels) return 1f
         Log.i(TAG, "foto ${w}x$h melebihi batas, diperkecil")
-        return sqrt(MAX_PIXELS.toFloat() / pixels)
+        return sqrt(maxPixels.toFloat() / pixels)
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun decodeP(uri: Uri): Bitmap {
+    private fun decodeP(uri: Uri, maxPixels: Long): Bitmap {
         val source = ImageDecoder.createSource(activity.contentResolver, uri)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = true
-            val f = capScale(info.size.width, info.size.height)
+            val f = capScale(info.size.width, info.size.height, maxPixels)
             if (f < 1f) {
                 decoder.setTargetSize(
                     max(1, (info.size.width * f).roundToInt()),
@@ -171,12 +242,12 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
         }
     }
 
-    private fun decodeLegacy(uri: Uri): Bitmap? {
+    private fun decodeLegacy(uri: Uri, maxPixels: Long): Bitmap? {
         val cr = activity.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val f = capScale(bounds.outWidth, bounds.outHeight)
+        val f = capScale(bounds.outWidth, bounds.outHeight, maxPixels)
         var sample = 1
         while (sample * 2 <= 1f / f) sample *= 2
         val opts = BitmapFactory.Options().apply {
@@ -242,6 +313,9 @@ class PhotoRenderHandler(private val activity: Activity) : MethodChannel.MethodC
 
         /** ±48 MP: bitmap ARGB ±190 MB. Foto lebih besar diperkecil. */
         const val MAX_PIXELS = 48_000_000L
+
+        /** Dengan geometri ada bitmap kedua (hasil): total ≤ ±240 MB. */
+        const val MAX_PIXELS_GEOMETRY = 30_000_000L
 
         val EXIF_TAGS = listOf(
             ExifInterface.TAG_DATETIME,

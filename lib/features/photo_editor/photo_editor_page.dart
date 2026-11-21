@@ -11,13 +11,13 @@ import '../../data/media_saver.dart';
 import '../../editor/color_filters.dart';
 import '../../editor/photo_edit_state.dart';
 import '../../editor/services/photo_renderer.dart';
+import 'geometry_view.dart';
 
 /// Tab alat editor foto.
 enum _EditorTab { crop, filter, adjust }
 
 /// Editor foto (Fase 5a) — ruang kerja inti: pratinjau di atas, panel alat,
-/// tab alat di bawah. Bagian 1: Filter + Atur + Simpan salinan; Potong &
-/// Putar menyusul (tab sudah ada, nonaktif).
+/// tab alat di bawah: Potong & Putar, Filter, Atur. Simpan = salinan.
 ///
 /// Pratinjau = satu matriks warna di GPU (`ColorFiltered`) atas foto
 /// seukuran layar; Simpan me-render resolusi penuh di native dengan matriks
@@ -45,6 +45,42 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
 
   bool get _busy => _job != null;
   PhotoEdit get _edit => _history.current;
+
+  /// Ukuran foto tegak (piksel) untuk bingkai potong; cadangan 3:4 bila
+  /// MediaStore tidak mencatat ukurannya.
+  Size get _baseSize {
+    final s = widget.asset.orientatedSize;
+    return s.width > 0 && s.height > 0 ? s : const Size(3, 4);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Potong & Putar
+  // ---------------------------------------------------------------------------
+
+  PhotoGeometry get _geometry => _edit.geometry;
+
+  void _commitGeometry(PhotoGeometry g) {
+    HapticFeedback.selectionClick();
+    _history.commit(_edit.withGeometry(g));
+  }
+
+  void _pickRatio(CropRatio ratio) {
+    final frame = _geometry.frameOf(_baseSize);
+    _commitGeometry(_geometry.withRatio(ratio, frame));
+  }
+
+  /// Slider luruskan: dekat 0° menempel ke 0 (haptic).
+  void _straighten(double value, {required bool end}) {
+    var v = (value * 10).roundToDouble() / 10;
+    if (v.abs() < 0.5) v = 0;
+    straightenHaptic(_geometry.angle, v);
+    final next = _edit.withGeometry(_geometry.copyWith(angle: v));
+    if (end) {
+      _history.commit(next);
+    } else {
+      _history.preview(next);
+    }
+  }
 
   @override
   void initState() {
@@ -76,6 +112,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
     final job = PhotoRenderer.render(
       assetId: widget.asset.id,
       matrix: _edit.matrix,
+      geometry: _edit.geometry.isIdentity ? null : _edit.geometry.toArgs(),
     );
     setState(() => _job = job);
 
@@ -278,35 +315,56 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
           height: screen.height.round(),
           policy: ResizeImagePolicy.fit,
         );
-        final matrix = _comparing ? null : _edit.matrix;
+        final edit = _edit;
+        final cropping = _tab == _EditorTab.crop && !_busy;
+        final Widget photo;
+        if (_comparing) {
+          photo = Image(
+            image: image,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+          );
+        } else if (cropping) {
+          photo = CropEditor(
+            image: image,
+            base: _baseSize,
+            geometry: edit.geometry,
+            matrix: edit.matrix,
+            onChanged: (g) => _history.preview(_edit.withGeometry(g)),
+            onChangeEnd: (g) => _history.commit(_edit.withGeometry(g)),
+          );
+        } else {
+          photo = CroppedPhoto(
+            image: image,
+            base: _baseSize,
+            geometry: edit.geometry,
+            matrix: edit.matrix,
+          );
+        }
         return Semantics(
-          label: 'Pratinjau. Tekan lama untuk melihat foto asli',
+          label: cropping
+              ? 'Kotak potong. Geser sudut untuk mengubah ukuran'
+              : 'Pratinjau. Tekan lama untuk melihat foto asli',
           child: GestureDetector(
-            onLongPressStart: (_) {
-              HapticFeedback.lightImpact();
-              setState(() => _comparing = true);
-            },
-            onLongPressEnd: (_) => setState(() => _comparing = false),
-            onLongPressCancel: () => setState(() => _comparing = false),
+            // Di tab Potong, geser = kotak potong (tanpa bandingkan).
+            onLongPressStart: cropping
+                ? null
+                : (_) {
+                    HapticFeedback.lightImpact();
+                    setState(() => _comparing = true);
+                  },
+            onLongPressEnd: cropping
+                ? null
+                : (_) => setState(() => _comparing = false),
+            onLongPressCancel: cropping
+                ? null
+                : () => setState(() => _comparing = false),
             child: Stack(
               fit: StackFit.expand,
               children: [
                 Padding(
                   padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: matrix == null
-                      ? Image(
-                          image: image,
-                          fit: BoxFit.contain,
-                          gaplessPlayback: true,
-                        )
-                      : ColorFiltered(
-                          colorFilter: ColorFilter.matrix(matrix),
-                          child: Image(
-                            image: image,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                          ),
-                        ),
+                  child: photo,
                 ),
                 if (_comparing)
                   Align(
@@ -352,8 +410,6 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
         NavigationDestination(
           icon: Icon(Symbols.crop_rotate_rounded),
           label: 'Potong & Putar',
-          tooltip: 'Potong & Putar (segera)',
-          enabled: false,
         ),
         NavigationDestination(
           icon: Icon(Symbols.photo_filter_rounded),
@@ -371,8 +427,100 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       child: switch (_tab) {
         _EditorTab.filter => _buildFilterPanel(context),
         _EditorTab.adjust => _buildAdjustPanel(context),
-        _EditorTab.crop => const SizedBox.shrink(),
+        _EditorTab.crop => _buildCropPanel(context),
       },
+    );
+  }
+
+  Widget _buildCropPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final g = _geometry;
+    final angle = g.angle;
+    final angleText =
+        '${angle.toStringAsFixed(angle.truncateToDouble() == angle ? 0 : 1).replaceAll('.', ',')}°';
+    return Column(
+      children: [
+        const SizedBox(height: AppSpacing.sm),
+        SizedBox(
+          height: 48,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            children: [
+              for (final ratio in CropRatio.values)
+                Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.sm),
+                  child: ChoiceChip(
+                    label: Text(ratio.label),
+                    selected: g.ratio == ratio,
+                    showCheckmark: false,
+                    onSelected: (_) => _pickRatio(ratio),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Putar 90°',
+                icon: const Icon(Symbols.rotate_90_degrees_cw_rounded),
+                onPressed: () => _commitGeometry(g.rotated()),
+              ),
+              IconButton(
+                tooltip: 'Balik horizontal',
+                icon: const Icon(Symbols.flip_rounded),
+                onPressed: () => _commitGeometry(g.flipped()),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  // Ketuk dua kali = kembali lurus (0°).
+                  onDoubleTap: angle == 0
+                      ? null
+                      : () => _commitGeometry(g.copyWith(angle: 0)),
+                  child: Slider(
+                    value: angle,
+                    min: -45,
+                    max: 45,
+                    label: angleText,
+                    semanticFormatterCallback: (v) => 'Luruskan $angleText',
+                    onChanged: (v) => _straighten(v, end: false),
+                    onChangeEnd: (v) => _straighten(v, end: true),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 48,
+                child: Text(
+                  angleText,
+                  textAlign: TextAlign.end,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: angle == 0
+                        ? theme.colorScheme.onSurfaceVariant
+                        : Colors.white,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+            ],
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: TextButton(
+              onPressed: g.isIdentity && g.ratio == CropRatio.free
+                  ? null
+                  : () => _commitGeometry(PhotoGeometry.none),
+              child: const Text('Reset potong & putar'),
+            ),
+          ),
+        ),
+      ],
     );
   }
 

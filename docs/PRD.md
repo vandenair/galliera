@@ -35,7 +35,7 @@ Catatan:
 | 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; berikutnya 5a bagian 2 (Potong & Putar) → bagian 3 (Timpa asli) |
+| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; 5a bagian 2 (Potong & Putar: rasio, kotak potong, putar 90°, flip, luruskan ±45°) selesai, lolos uji HP; berikutnya 5a bagian 3 (Timpa asli) |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
 
 ## Fase 1 — Tema dan video
@@ -218,6 +218,7 @@ Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
 - Salinan: EXIF (tanggal ambil) ikut disalin; nama `NAMA_edit.jpg`; setelah simpan buka salinan + thumbnail kiri bawah.
 - Keluar tanpa simpan = dialog "Buang perubahan?".
 - Implementasi bagian 1 (21 Nov 2026, lolos uji HP): `lib/editor/` (matriks warna, preset, `PhotoEdit` + riwayat), `PhotoRenderHandler.kt` (decode ≤48 MP, matriks per potongan baris di tempat, JPEG 95, salin EXIF, orientasi normal). Salinan disisipkan sebelum foto asli di viewer + thumbnail konfirmasi. Tampilan editor masih tahap awal (fungsi jalan) — dirapikan bersama review R / ruang kerja Editor foto.
+- Implementasi bagian 2 (21 Nov 2026, lolos uji HP): `PhotoGeometry` (putar 90° → flip → luruskan dengan perbesaran menutup bingkai → potong 0..1), urutan sama di pratinjau Flutter (`geometry_view.dart`) dan render native (`Matrix` + `Canvas`); dengan geometri batas decode 30 MP (bitmap kedua).
 
 **5b — Potong klip (baru)**
 - Tombol Edit di preview video membuka Potong klip (foto → editor foto).
