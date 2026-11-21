@@ -16,6 +16,7 @@ import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../clip/clip_editor_page.dart';
+import '../photo_editor/photo_editor_page.dart';
 import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
@@ -149,6 +150,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   @override
   void dispose() {
+    _savedThumbTimer?.cancel();
     _controlsVisible.removeListener(_syncSystemUi);
     _barsVisible.removeListener(_syncSystemUi);
     _controlsVisible.dispose();
@@ -171,6 +173,19 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   AssetEntity get _current => _assets[_index];
   bool get _isVideo => _current.type == AssetType.video;
+
+  /// GIF tidak bisa diedit (animasi akan hilang).
+  bool get _isEditablePhoto {
+    final a = _current;
+    if (a.type != AssetType.image) return false;
+    final mime = a.mimeType?.toLowerCase();
+    if (mime != null && mime.isNotEmpty) return mime != 'image/gif';
+    return !(a.title?.toLowerCase().endsWith('.gif') ?? false);
+  }
+
+  /// Thumbnail konfirmasi simpan (kiri bawah, di atas bar bawah).
+  Uint8List? _savedThumb;
+  Timer? _savedThumbTimer;
 
   bool get _landscape => _paddingOrientation == Orientation.landscape;
 
@@ -285,6 +300,34 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     AppSpacing.lg,
     64 + MediaQuery.paddingOf(context).bottom + AppSpacing.sm,
   );
+
+  /// Buka editor foto. Tersimpan → salinan disisipkan tepat sebelum foto
+  /// asli dan langsung ditampilkan, plus thumbnail konfirmasi kiri bawah.
+  Future<void> _openPhotoEditor() async {
+    if (!_isEditablePhoto) return;
+    final asset = _current;
+    final saved = await Navigator.of(context).push<AssetEntity>(
+      MaterialPageRoute(builder: (_) => PhotoEditorPage(asset: asset)),
+    );
+    if (saved == null || !mounted) return;
+    final index = _assets.indexWhere((a) => a.id == asset.id);
+    setState(() {
+      // Salin: daftar ini bisa milik grid asal.
+      _assets = List.of(_assets)..insert(index < 0 ? _index : index, saved);
+      if (index >= 0) _index = index;
+    });
+    if (_pages.hasClients) _pages.jumpToPage(_index);
+    final thumb = await saved.thumbnailDataWithSize(
+      const ThumbnailSize.square(200),
+      quality: 85,
+    );
+    if (thumb == null || !mounted) return;
+    _savedThumbTimer?.cancel();
+    setState(() => _savedThumb = thumb);
+    _savedThumbTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) setState(() => _savedThumb = null);
+    });
+  }
 
   /// Buka Potong klip untuk video yang tampil; [start] = awal rentang
   /// ("Potong dari sini" di pemutar). Kembali = item yang sama.
@@ -506,12 +549,16 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           icon: const Icon(Symbols.info_rounded),
                           onPressed: _openInfo,
                         ),
-                        // Video → Potong klip (5b); editor foto menyusul
-                        // di 5a.
+                        // Video → Potong klip (5b); foto → editor foto
+                        // (5a). GIF tidak bisa diedit.
                         IconButton(
                           tooltip: _isVideo ? 'Potong klip' : 'Edit',
                           icon: const Icon(Symbols.edit_rounded),
-                          onPressed: _isVideo ? () => _openClipEditor() : null,
+                          onPressed: _isVideo
+                              ? () => _openClipEditor()
+                              : _isEditablePhoto
+                              ? _openPhotoEditor
+                              : null,
                         ),
                         IconButton(
                           tooltip: 'Hapus',
@@ -521,6 +568,29 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       ],
                     ),
                   ],
+                ),
+              ),
+            ),
+          // Konfirmasi simpan editor foto: thumbnail berborder putih di kiri
+          // bawah, di atas bar bawah.
+          if (_savedThumb case final thumb?)
+            Positioned(
+              left: AppSpacing.lg,
+              bottom: 64 + MediaQuery.paddingOf(context).bottom + AppSpacing.md,
+              child: IgnorePointer(
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white, width: 2),
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.memory(
+                    thumb,
+                    fit: BoxFit.cover,
+                    semanticLabel: 'Salinan tersimpan',
+                  ),
                 ),
               ),
             ),

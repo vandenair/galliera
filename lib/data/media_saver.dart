@@ -113,6 +113,27 @@ abstract final class MediaSaver {
     );
   }
 
+  /// Salinan hasil editor foto (5a): folder & tanggal sama dengan [source]
+  /// (salinan berada di samping aslinya), nama `<nama asli>_edit.jpg`
+  /// (MediaStore menambah nomor bila sudah ada).
+  static Future<AssetEntity> saveEditedCopy(
+    String filePath,
+    AssetEntity source,
+  ) async {
+    var base = source.title ?? 'IMG_${DateTime.now().millisecondsSinceEpoch}';
+    final dot = base.lastIndexOf('.');
+    if (dot > 0) base = base.substring(0, dot);
+    final relative = source.relativePath;
+    return PhotoManager.editor.saveImageWithPath(
+      filePath,
+      title: '${base}_edit.jpg',
+      relativePath: relative != null && isImageSavePath(relative)
+          ? (relative.endsWith('/') ? relative : '$relative/')
+          : 'Pictures/',
+      creationDate: source.createDateTime,
+    );
+  }
+
   /// Android 10+ hanya mengizinkan gambar baru di bawah `DCIM/` atau
   /// `Pictures/` (folder utama lain → IllegalArgumentException).
   @visibleForTesting

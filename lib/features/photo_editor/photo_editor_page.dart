@@ -1,0 +1,688 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../../core/theme/app_theme.dart';
+import '../../data/media_saver.dart';
+import '../../editor/color_filters.dart';
+import '../../editor/photo_edit_state.dart';
+import '../../editor/services/photo_renderer.dart';
+
+/// Tab alat editor foto.
+enum _EditorTab { crop, filter, adjust }
+
+/// Editor foto (Fase 5a) — ruang kerja inti: pratinjau di atas, panel alat,
+/// tab alat di bawah. Bagian 1: Filter + Atur + Simpan salinan; Potong &
+/// Putar menyusul (tab sudah ada, nonaktif).
+///
+/// Pratinjau = satu matriks warna di GPU (`ColorFiltered`) atas foto
+/// seukuran layar; Simpan me-render resolusi penuh di native dengan matriks
+/// yang sama. Hasil `pop` = salinan baru ([AssetEntity]) atau null.
+class PhotoEditorPage extends StatefulWidget {
+  const PhotoEditorPage({super.key, required this.asset});
+
+  final AssetEntity asset;
+
+  @override
+  State<PhotoEditorPage> createState() => _PhotoEditorPageState();
+}
+
+class _PhotoEditorPageState extends State<PhotoEditorPage> {
+  final PhotoEditHistory _history = PhotoEditHistory();
+  late final Future<File?> _file = widget.asset.file;
+
+  _EditorTab _tab = _EditorTab.filter;
+  AdjustTool _tool = AdjustTool.brightness;
+
+  /// Tekan lama pratinjau = lihat foto asli.
+  bool _comparing = false;
+
+  PhotoRenderJob? _job;
+
+  bool get _busy => _job != null;
+  PhotoEdit get _edit => _history.current;
+
+  @override
+  void initState() {
+    super.initState();
+    _history.addListener(_onHistory);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_job?.cancel());
+    _history
+      ..removeListener(_onHistory)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _onHistory() {
+    if (mounted) setState(() {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Simpan
+  // ---------------------------------------------------------------------------
+
+  Future<void> _save() async {
+    if (_busy || _edit.isOriginal) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final job = PhotoRenderer.render(
+      assetId: widget.asset.id,
+      matrix: _edit.matrix,
+    );
+    setState(() => _job = job);
+
+    final temp = await job.result;
+    AssetEntity? saved;
+    if (temp != null) {
+      try {
+        saved = await MediaSaver.saveEditedCopy(temp, widget.asset);
+      } catch (e) {
+        debugPrint('[Editor foto] simpan gagal: $e');
+      } finally {
+        unawaited(PhotoRenderer.deleteTemp(temp));
+      }
+    }
+    if (saved != null) {
+      navigator.pop(saved);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _job = null);
+    if (job.status == PhotoRenderResult.cancelled) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Gagal menyimpan salinan')));
+  }
+
+  Future<void> _onPopBlocked() async {
+    final busy = _busy;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(busy ? 'Batalkan penyimpanan?' : 'Buang perubahan?'),
+        content: Text(
+          busy
+              ? 'Salinan yang sedang dibuat tidak akan disimpan.'
+              : 'Hasil edit belum disimpan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(busy ? 'Lanjutkan' : 'Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(busy ? 'Batalkan' : 'Buang'),
+          ),
+        ],
+      ),
+    );
+    if (leave != true || !mounted) return;
+    await _job?.cancel();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Edit
+  // ---------------------------------------------------------------------------
+
+  void _pickFilter(PhotoFilter filter) {
+    if (filter.id == _edit.filterId) return;
+    HapticFeedback.selectionClick();
+    _history.commit(_edit.withFilter(filter.id));
+  }
+
+  void _resetTool(AdjustTool tool) {
+    if (_edit.valueOf(tool) == 0) return;
+    HapticFeedback.lightImpact();
+    _history.commit(_edit.withAdjust(tool, 0));
+  }
+
+  void _resetAll() {
+    if (_edit.isOriginal) return;
+    HapticFeedback.lightImpact();
+    _history.commit(PhotoEdit.original);
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: AppTheme.dark(),
+      child: Builder(builder: _buildScaffold),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
+    final dirty = !_edit.isOriginal;
+    return PopScope(
+      canPop: !dirty && !_busy,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onPopBlocked();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          leading: IconButton(
+            icon: const Icon(Symbols.close_rounded),
+            tooltip: 'Batal',
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          actions: [
+            IconButton(
+              tooltip: 'Urungkan',
+              icon: const Icon(Symbols.undo_rounded),
+              onPressed: _busy || !_history.canUndo ? null : _history.undo,
+            ),
+            IconButton(
+              tooltip: 'Ulangi',
+              icon: const Icon(Symbols.redo_rounded),
+              onPressed: _busy || !_history.canRedo ? null : _history.redo,
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Lainnya',
+              icon: const Icon(Symbols.more_vert_rounded),
+              enabled: !_busy,
+              onSelected: (value) {
+                if (value == 'reset') _resetAll();
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'reset',
+                  enabled: dirty,
+                  child: const Text('Reset semua'),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
+              child: FilledButton(
+                onPressed: _busy || !dirty ? null : _save,
+                child: const Text('Simpan'),
+              ),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final preview = _buildPreview(context);
+              final controls = Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _busy ? _buildRenderPanel(context) : _buildToolPanel(context),
+                  _buildTabs(context),
+                ],
+              );
+              if (constraints.maxWidth > constraints.maxHeight) {
+                return Row(
+                  children: [
+                    Expanded(child: preview),
+                    SizedBox(
+                      width: 360,
+                      child: Center(
+                        child: SingleChildScrollView(child: controls),
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return Column(
+                children: [
+                  Expanded(child: preview),
+                  controls,
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Foto seukuran layar (aturan performa #4) dengan matriks warna GPU.
+  Widget _buildPreview(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final screen = media.size * media.devicePixelRatio;
+    return FutureBuilder<File?>(
+      future: _file,
+      builder: (context, snapshot) {
+        final file = snapshot.data;
+        if (file == null) {
+          return snapshot.connectionState == ConnectionState.done
+              ? const Center(
+                  child: Text(
+                    'Foto tidak bisa dibuka',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                )
+              : const Center(child: CircularProgressIndicator());
+        }
+        final image = ResizeImage(
+          FileImage(file),
+          width: screen.width.round(),
+          height: screen.height.round(),
+          policy: ResizeImagePolicy.fit,
+        );
+        final matrix = _comparing ? null : _edit.matrix;
+        return Semantics(
+          label: 'Pratinjau. Tekan lama untuk melihat foto asli',
+          child: GestureDetector(
+            onLongPressStart: (_) {
+              HapticFeedback.lightImpact();
+              setState(() => _comparing = true);
+            },
+            onLongPressEnd: (_) => setState(() => _comparing = false),
+            onLongPressCancel: () => setState(() => _comparing = false),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: matrix == null
+                      ? Image(
+                          image: image,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                        )
+                      : ColorFiltered(
+                          colorFilter: ColorFilter.matrix(matrix),
+                          child: Image(
+                            image: image,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          ),
+                        ),
+                ),
+                if (_comparing)
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.lg),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0x99000000),
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.xs,
+                          ),
+                          child: Text(
+                            'Asli',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildTabs(BuildContext context) {
+    return NavigationBar(
+      backgroundColor: Colors.black,
+      height: 64,
+      selectedIndex: _tab.index,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      onDestinationSelected: _busy
+          ? null
+          : (i) => setState(() => _tab = _EditorTab.values[i]),
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Symbols.crop_rotate_rounded),
+          label: 'Potong & Putar',
+          tooltip: 'Potong & Putar (segera)',
+          enabled: false,
+        ),
+        NavigationDestination(
+          icon: Icon(Symbols.photo_filter_rounded),
+          label: 'Filter',
+        ),
+        NavigationDestination(icon: Icon(Symbols.tune_rounded), label: 'Atur'),
+      ],
+    );
+  }
+
+  /// Panel alat setinggi tetap agar pratinjau tidak melompat antar tab.
+  Widget _buildToolPanel(BuildContext context) {
+    return SizedBox(
+      height: 168,
+      child: switch (_tab) {
+        _EditorTab.filter => _buildFilterPanel(context),
+        _EditorTab.adjust => _buildAdjustPanel(context),
+        _EditorTab.crop => const SizedBox.shrink(),
+      },
+    );
+  }
+
+  Widget _buildFilterPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final edit = _edit;
+    return Column(
+      children: [
+        SizedBox(
+          height: 56,
+          child: edit.filter.isNone
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                  ),
+                  child: Row(
+                    children: [
+                      Text('Intensitas', style: theme.textTheme.bodyMedium),
+                      Expanded(
+                        child: Slider(
+                          value: edit.intensity * 100,
+                          max: 100,
+                          label: '${(edit.intensity * 100).round()}',
+                          onChanged: (v) => _history.preview(
+                            edit.withIntensity((v.roundToDouble()) / 100),
+                          ),
+                          onChangeEnd: (v) => _history.commit(
+                            _edit.withIntensity(v.roundToDouble() / 100),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 36,
+                        child: Text(
+                          '${(edit.intensity * 100).round()}',
+                          textAlign: TextAlign.end,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+        Expanded(
+          child: _FilterStrip(file: _file, edit: edit, onPick: _pickFilter),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAdjustPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final edit = _edit;
+    final value = edit.valueOf(_tool);
+    return Column(
+      children: [
+        const SizedBox(height: AppSpacing.sm),
+        SizedBox(
+          height: 48,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            children: [
+              for (final tool in AdjustTool.values)
+                Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.sm),
+                  child: GestureDetector(
+                    // Ketuk dua kali = reset alat ini.
+                    onDoubleTap: () => _resetTool(tool),
+                    child: ChoiceChip(
+                      label: Text(
+                        edit.valueOf(tool) == 0
+                            ? tool.label
+                            : '${tool.label} ${_signed(edit.valueOf(tool))}',
+                      ),
+                      selected: tool == _tool,
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => _tool = tool),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  // Ketuk dua kali slider = kembali ke 0.
+                  onDoubleTap: () => _resetTool(_tool),
+                  child: Slider(
+                    value: value,
+                    min: -100,
+                    max: 100,
+                    divisions: 200,
+                    label: _signed(value),
+                    onChanged: (v) => _history.preview(
+                      _edit.withAdjust(_tool, v.roundToDouble()),
+                    ),
+                    onChangeEnd: (v) => _history.commit(
+                      _edit.withAdjust(_tool, v.roundToDouble()),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 44,
+                child: Text(
+                  _signed(value),
+                  textAlign: TextAlign.end,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: value == 0 ? scheme.onSurfaceVariant : Colors.white,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+            ],
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: TextButton(
+              onPressed: value == 0 ? null : () => _resetTool(_tool),
+              child: Text('Reset ${_tool.label.toLowerCase()}'),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _signed(double v) {
+    final n = v.round();
+    return n > 0 ? '+$n' : '$n';
+  }
+
+  /// Progres + Batal saat menyimpan (menggantikan panel alat).
+  Widget _buildRenderPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final job = _job!;
+    return SizedBox(
+      height: 168,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        child: Row(
+          children: [
+            Expanded(
+              child: ValueListenableBuilder<double?>(
+                valueListenable: job.progress,
+                builder: (context, progress, _) => Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      progress == null
+                          ? 'Menyimpan salinan…'
+                          : 'Menyimpan salinan… ${(progress * 100).round()}%',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    LinearProgressIndicator(
+                      value: progress,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.lg),
+            OutlinedButton(onPressed: job.cancel, child: const Text('Batal')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Deretan pratinjau filter: foto kecil (satu decode, dipakai bersama)
+/// dengan matriks tiap preset.
+class _FilterStrip extends StatelessWidget {
+  const _FilterStrip({
+    required this.file,
+    required this.edit,
+    required this.onPick,
+  });
+
+  final Future<File?> file;
+  final PhotoEdit edit;
+  final ValueChanged<PhotoFilter> onPick;
+
+  static const _size = 64.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return FutureBuilder<File?>(
+      future: file,
+      builder: (context, snapshot) {
+        final f = snapshot.data;
+        final image = f == null
+            ? null
+            : ResizeImage(
+                FileImage(f),
+                width: (_size * dpr).round(),
+                height: (_size * dpr).round(),
+                policy: ResizeImagePolicy.fit,
+              );
+        return ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          children: [
+            for (final filter in PhotoFilter.all)
+              _FilterTile(
+                filter: filter,
+                image: image,
+                selected: filter.id == edit.filterId,
+                onTap: () => onPick(filter),
+                size: _size,
+                scheme: scheme,
+                style: theme.textTheme.labelSmall,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _FilterTile extends StatelessWidget {
+  const _FilterTile({
+    required this.filter,
+    required this.image,
+    required this.selected,
+    required this.onTap,
+    required this.size,
+    required this.scheme,
+    required this.style,
+  });
+
+  final PhotoFilter filter;
+  final ImageProvider? image;
+  final bool selected;
+  final VoidCallback onTap;
+  final double size;
+  final ColorScheme scheme;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final picture = image == null
+        ? const ColoredBox(color: Color(0xFF222222))
+        : Image(image: image!, fit: BoxFit.cover, gaplessPlayback: true);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Filter ${filter.name}',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xs,
+            vertical: AppSpacing.xs,
+          ),
+          child: Column(
+            children: [
+              Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(
+                    color: selected ? scheme.primary : Colors.transparent,
+                    width: 2,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: filter.isNone
+                    ? picture
+                    : ColorFiltered(
+                        colorFilter: ColorFilter.matrix(filter.matrix),
+                        child: picture,
+                      ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                filter.name,
+                style: style?.copyWith(
+                  color: selected ? scheme.primary : Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
