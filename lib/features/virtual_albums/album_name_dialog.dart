@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/album_group_store.dart';
+import '../../data/media_folder.dart';
 import '../../data/virtual_album_store.dart';
 
 /// Dialog nama album virtual (buat baru / ganti nama). Mengembalikan nama
@@ -12,11 +13,26 @@ Future<String?> showAlbumNameDialog(
 }) {
   return showNameDialog(
     context,
-    title: album == null ? 'Album baru' : 'Ganti nama album',
+    title: album == null ? 'Album virtual baru' : 'Ganti nama album',
     label: 'Nama album',
     initial: album?.name,
     maxLength: VirtualAlbumStore.maxNameLength,
     validate: (name) => store.validateName(name, exceptId: album?.id),
+  );
+}
+
+/// Dialog nama album asli (folder perangkat di `DCIM/<Nama>/`).
+Future<String?> showRealAlbumNameDialog(
+  BuildContext context, {
+  Iterable<String> existingNames = const [],
+}) {
+  return showNameDialog(
+    context,
+    title: 'Album baru',
+    label: 'Nama folder album',
+    maxLength: MediaFolder.maxNameLength,
+    validate: (name) =>
+        MediaFolder.validateName(name, existingNames: existingNames),
   );
 }
 

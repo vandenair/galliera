@@ -70,8 +70,21 @@ class _GroupMemberPickerPageState extends State<GroupMemberPickerPage> {
         e,
   ]);
 
-  void _toggle(AlbumEntry entry) {
+  /// Jenis grup yang terkunci dari pilihan saat ini; null bila belum ada
+  /// yang dipilih (bebas memilih album asli atau virtual).
+  AlbumGroupKind? _lockedKind(Set<String> selected, Set<String> visible) {
+    for (final key in selected) {
+      if (!visible.contains(key)) continue;
+      final kind = AlbumGroupStore.kindOfKey(key);
+      if (kind != null) return kind;
+    }
+    return null;
+  }
+
+  void _toggle(AlbumEntry entry, AlbumGroupKind? locked) {
     final key = entry.groupKey!;
+    final kind = AlbumGroupStore.kindOfKey(key);
+    if (locked != null && kind != null && kind != locked) return;
     setState(() {
       final selected = _selected!;
       if (!selected.remove(key)) selected.add(key);
@@ -106,6 +119,7 @@ class _GroupMemberPickerPageState extends State<GroupMemberPickerPage> {
         };
         final visible = {for (final e in candidates) e.groupKey!};
         final n = selected.where(visible.contains).length;
+        final locked = _lockedKind(selected, visible);
         final groupName = _groups.byId(widget.groupId)?.name ?? '';
 
         return Scaffold(
@@ -164,6 +178,37 @@ class _GroupMemberPickerPageState extends State<GroupMemberPickerPage> {
               : CustomScrollView(
                   cacheExtent: 1000,
                   slivers: [
+                    if (locked != null)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.lg,
+                          AppSpacing.sm,
+                          AppSpacing.lg,
+                          AppSpacing.xs,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surfaceContainer,
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                            ),
+                            child: Text(
+                              locked == AlbumGroupKind.folder
+                                  ? 'Grup ini khusus album asli. Hapus semua '
+                                        'pilihan untuk mengganti ke album virtual.'
+                                  : 'Grup ini khusus album virtual. Hapus semua '
+                                        'pilihan untuk mengganti ke album asli.',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(
                         AppSpacing.lg,
@@ -173,8 +218,13 @@ class _GroupMemberPickerPageState extends State<GroupMemberPickerPage> {
                       ),
                       sliver: AlbumGrid(
                         entries: candidates,
-                        onOpen: (_, entry) => _toggle(entry),
+                        onOpen: (_, entry) => _toggle(entry, locked),
                         isSelected: (e) => selected.contains(e.groupKey),
+                        isDisabled: (e) {
+                          if (locked == null) return false;
+                          final kind = AlbumGroupStore.kindOfKey(e.groupKey!);
+                          return kind != null && kind != locked;
+                        },
                       ),
                     ),
                   ],

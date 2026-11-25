@@ -54,6 +54,7 @@ class AlbumGrid extends StatelessWidget {
     required this.entries,
     required this.onOpen,
     this.isSelected,
+    this.isDisabled,
     this.onReorder,
   });
 
@@ -64,6 +65,10 @@ class AlbumGrid extends StatelessWidget {
 
   /// Bila diberikan, kartu menampilkan tanda centang (pemilih album).
   final bool Function(AlbumEntry entry)? isSelected;
+
+  /// Bila diberikan dan bernilai true, kartu diredupkan dan tidak bisa diketuk
+  /// (mis. penguncian jenis grup di pemilih anggota grup).
+  final bool Function(AlbumEntry entry)? isDisabled;
 
   /// Bila diberikan, tekan lama mengangkat kartu untuk dipindah (drag);
   /// dipanggil dengan index asal dan index akhir.
@@ -91,14 +96,20 @@ class AlbumGrid extends StatelessWidget {
 
         Widget card(BuildContext context, int index, {Key? key}) {
           final entry = entries[index];
-          return AlbumCard(
-            key: key,
+          final disabled = isDisabled?.call(entry) ?? false;
+          final child = AlbumCard(
+            key: disabled ? null : key,
             name: entry.name,
             summary: entry.summary,
             icon: entry.icon,
             isGroup: entry.isGroup,
             selected: isSelected?.call(entry),
-            onOpen: () => onOpen(context, entry),
+            onOpen: disabled ? () {} : () => onOpen(context, entry),
+          );
+          if (!disabled) return child;
+          return IgnorePointer(
+            key: key,
+            child: Opacity(opacity: 0.38, child: child),
           );
         }
 

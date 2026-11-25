@@ -8,6 +8,7 @@ import 'data/album_group_store.dart';
 import 'data/clip_origin_store.dart';
 import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
+import 'data/gallery_controller_scope.dart';
 import 'data/local_db.dart';
 import 'data/media_trash.dart';
 import 'data/original_backup_store.dart';
@@ -98,31 +99,35 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return OriginalBackupScope(
-      store: _backups,
-      child: ClipOriginScope(
-        store: _clips,
-        child: TagScope(
-          store: _tags,
-          child: VirtualAlbumScope(
-            store: _virtualAlbums,
-            child: AlbumGroupScope(
-              store: _groups,
-              child: TrashScope(
-                store: _trash,
-                child: MaterialApp(
-                  title: 'Galliera',
-                  debugShowCheckedModeBanner: false,
-                  theme: AppTheme.light(),
-                  darkTheme: AppTheme.dark(),
-                  themeMode: ThemeMode.system,
-                  // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                  locale: const Locale('id'),
-                  supportedLocales: const [Locale('id')],
-                  localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                  home: GalleryShell(
-                    controller: _controller,
-                    favorites: _favorites,
+    return GalleryControllerScope(
+      controller: _controller,
+      child: OriginalBackupScope(
+        store: _backups,
+        child: ClipOriginScope(
+          store: _clips,
+          child: TagScope(
+            store: _tags,
+            child: VirtualAlbumScope(
+              store: _virtualAlbums,
+              child: AlbumGroupScope(
+                store: _groups,
+                child: TrashScope(
+                  store: _trash,
+                  child: MaterialApp(
+                    title: 'Galliera',
+                    debugShowCheckedModeBanner: false,
+                    theme: AppTheme.light(),
+                    darkTheme: AppTheme.dark(),
+                    themeMode: ThemeMode.system,
+                    // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                    locale: const Locale('id'),
+                    supportedLocales: const [Locale('id')],
+                    localizationsDelegates:
+                        GlobalMaterialLocalizations.delegates,
+                    home: GalleryShell(
+                      controller: _controller,
+                      favorites: _favorites,
+                    ),
                   ),
                 ),
               ),

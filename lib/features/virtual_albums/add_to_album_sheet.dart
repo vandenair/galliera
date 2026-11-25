@@ -21,10 +21,11 @@ class AddToAlbumResult {
 }
 
 /// Pilih album virtual tujuan untuk [assetIds] (sheet daftar album +
-/// "Album baru"), lalu tambahkan. null = dibatalkan.
+/// opsional "Album baru"), lalu tambahkan. null = dibatalkan.
 Future<AddToAlbumResult?> addToVirtualAlbum(
   BuildContext context, {
   required List<String> assetIds,
+  bool showCreateOption = true,
 }) async {
   final store = VirtualAlbumScope.of(context);
   store.refreshCoversIfStale();
@@ -33,7 +34,11 @@ Future<AddToAlbumResult?> addToVirtualAlbum(
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
-    builder: (_) => _AddToAlbumSheet(store: store, assetIds: assetIds),
+    builder: (_) => _AddToAlbumSheet(
+      store: store,
+      assetIds: assetIds,
+      showCreateOption: showCreateOption,
+    ),
   );
   if (picked == null || !context.mounted) return null;
 
@@ -54,10 +59,15 @@ Future<AddToAlbumResult?> addToVirtualAlbum(
 const _newAlbum = -1;
 
 class _AddToAlbumSheet extends StatelessWidget {
-  const _AddToAlbumSheet({required this.store, required this.assetIds});
+  const _AddToAlbumSheet({
+    required this.store,
+    required this.assetIds,
+    required this.showCreateOption,
+  });
 
   final VirtualAlbumStore store;
   final List<String> assetIds;
+  final bool showCreateOption;
 
   @override
   Widget build(BuildContext context) {
@@ -84,27 +94,41 @@ class _AddToAlbumSheet extends StatelessWidget {
                   AppSpacing.sm,
                 ),
                 child: Text(
-                  'Tambah ke album',
+                  showCreateOption ? 'Tambah ke album' : 'Pilih album virtual',
                   style: theme.textTheme.titleLarge,
                 ),
               ),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.xl,
+              if (showCreateOption)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xl,
+                  ),
+                  leading: _Leading(
+                    child: Material(
+                      color: scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      child: Icon(
+                        Symbols.add_rounded,
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                  title: const Text('Album virtual baru'),
+                  onTap: () => Navigator.pop(context, _newAlbum),
                 ),
-                leading: _Leading(
-                  child: Material(
-                    color: scheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
-                    child: Icon(
-                      Symbols.add_rounded,
-                      color: scheme.onPrimaryContainer,
+              if (!showCreateOption && albums.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xl,
+                    vertical: AppSpacing.xl,
+                  ),
+                  child: Text(
+                    'Belum ada album virtual',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-                title: const Text('Album baru'),
-                onTap: () => Navigator.pop(context, _newAlbum),
-              ),
               for (final album in albums)
                 _AlbumTile(store: store, album: album, assetIds: assetIds),
             ],

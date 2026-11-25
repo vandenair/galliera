@@ -10,7 +10,9 @@ void main() {
 
   final folderA = AlbumGroupStore.folderKey('111');
   final folderB = AlbumGroupStore.folderKey('222');
+  final folderC = AlbumGroupStore.folderKey('333');
   final valbum = AlbumGroupStore.virtualAlbumKey(5);
+  final valbum2 = AlbumGroupStore.virtualAlbumKey(6);
 
   test('buat grup: terbaru dulu, nama dirapikan', () {
     final store = make();
@@ -35,16 +37,40 @@ void main() {
     final g = store.create('G');
     store.setMembers(
       g.id,
-      visibleKeys: {folderA, folderB, valbum},
-      selected: {folderA, valbum},
+      visibleKeys: {folderA, folderB, folderC},
+      selected: {folderA, folderC},
     );
     expect(store.groupOf(folderA), g.id);
-    expect(store.groupOf(valbum), g.id);
+    expect(store.groupOf(folderC), g.id);
     expect(store.groupOf(folderB), isNull);
 
     // folderA tidak tampil (folder hilang) → tetap anggota.
-    store.setMembers(g.id, visibleKeys: {folderB, valbum}, selected: {folderB});
+    store.setMembers(g.id, visibleKeys: {folderB, folderC}, selected: {folderB});
     expect(store.keysOf(g.id), {folderA, folderB});
+  });
+
+  test('grup homogen (R2): tidak boleh mencampur album asli dan virtual', () {
+    final store = make();
+    final g = store.create('G');
+    store.setMembers(
+      g.id,
+      visibleKeys: {folderA, valbum, valbum2},
+      selected: {folderA, valbum},
+    );
+    expect(store.kindOfGroup(g.id), AlbumGroupKind.folder);
+    expect(store.groupOf(folderA), g.id);
+    expect(store.groupOf(valbum), isNull);
+
+    // Kosongkan grup → bebas ganti ke album virtual.
+    store.setMembers(g.id, visibleKeys: {folderA, valbum, valbum2}, selected: {});
+    expect(store.kindOfGroup(g.id), isNull);
+    store.setMembers(
+      g.id,
+      visibleKeys: {folderA, valbum, valbum2},
+      selected: {valbum, valbum2},
+    );
+    expect(store.kindOfGroup(g.id), AlbumGroupKind.virtual);
+    expect(store.keysOf(g.id), {valbum, valbum2});
   });
 
   test('satu album hanya di satu grup', () {

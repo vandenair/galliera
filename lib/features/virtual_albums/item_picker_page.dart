@@ -127,7 +127,7 @@ class _ItemPickerPageState extends State<ItemPickerPage> {
   void _submit() {
     final ids = _newSelection;
     if (ids.isNotEmpty) widget.onSubmit(ids);
-    Navigator.pop(context);
+    Navigator.pop(context, ids);
   }
 
   @override

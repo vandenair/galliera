@@ -6,10 +6,10 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/media_share.dart';
 import '../../data/favorites_store.dart';
+import '../albums/add_to_album_flow.dart';
 import '../collage/collage_page.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
-import '../virtual_albums/add_to_album_sheet.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 import 'selection_controller.dart';
 
@@ -208,20 +208,25 @@ class SelectionToolbar extends StatelessWidget {
     if (ids.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
     final store = VirtualAlbumScope.of(context);
-    final result = await addToVirtualAlbum(context, assetIds: ids);
+    final outcome = await showAddToAlbumFlow(context, assetIds: ids);
     // Dibatalkan: tetap di mode pilih.
-    if (result == null) return;
-    selection.exit();
-    final album = result.album;
-    if (result.added == 0) {
-      _showUndo(messenger, 'Semua item sudah ada di "${album.name}"', null);
-      return;
+    if (outcome == null) return;
+    switch (outcome) {
+      case VirtualAlbumOutcome(:final result):
+        selection.exit();
+        final album = result.album;
+        if (result.added == 0) {
+          _showUndo(messenger, 'Semua item sudah ada di "${album.name}"', null);
+          return;
+        }
+        _showUndo(
+          messenger,
+          '${result.added} item ditambahkan ke "${album.name}"',
+          () => store.restoreItems(album.id, result.previous),
+        );
+      case RealAlbumOutcome(:final result):
+        if (result.ok) selection.exit();
     }
-    _showUndo(
-      messenger,
-      '${result.added} item ditambahkan ke "${album.name}"',
-      () => store.restoreItems(album.id, result.previous),
-    );
   }
 
   /// Hapus (ke Sampah). Dibatalkan / ditolak: tetap di mode pilih.
@@ -268,8 +273,8 @@ class SelectionToolbar extends StatelessWidget {
               ),
               ToolbarAction(
                 icon: Symbols.library_add_rounded,
-                label: 'Ke album',
-                tooltip: 'Tambah ke album',
+                label: 'Tambah ke',
+                tooltip: 'Tambahkan ke album',
                 onPressed: enabled ? () => _addToAlbum(context) : null,
               ),
               ToolbarAction(

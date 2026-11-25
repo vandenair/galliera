@@ -23,7 +23,7 @@ Bagian aplikasi yang berupa **layar kerja penuh dengan banyak alat dan fitur** (
 Catatan:
 - Kandidat fitur per ruang kerja sudah ada di backlog: kecepatan putar, mode kunci, efek tampilan (filter warna, cinematic bars) → **Pemutar video**; Keranjang klip, momen sinematik, Ambil audio → **Editor video**; filter bersama 5a → **Editor foto**. Ide dari diskusi lain (claude.ai) yang termasuk salah satu ruang kerja dicatat di baris yang sama.
 - Pembuat GIF dan Editor kolase dipertimbangkan bergabung ke editor induknya saat editor itu dirancang ulang (review R).
-- Rancangan ulang tampilan Editor video ke arah "CapCut lite" dibahas di review R (lihat ISU-020), bukan di tengah Fase 5.
+- Rancangan ulang tampilan Editor video ke arah "CapCut lite" (`ISU-020`) diputuskan pemilik (25 Nov 2026) digeser ke **Fase 6**; di review R cukup polesan kecil.
 
 ## Status per fase
 
@@ -36,7 +36,7 @@ Catatan:
 | 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
 | 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; 5a bagian 2 (Potong & Putar: rasio, kotak potong, putar 90°, flip, luruskan ±45°) selesai, lolos uji HP; 5a bagian 3 (Timpa asli + cadangan 30 hari + Urungkan + ⋮ Kembalikan ke asli) selesai, lolos uji HP — **Fase 5 selesai** (ISU-018 Edit share sheet EMUI masih terbuka) |
-| R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Setelah Fase 5 |
+| R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Sedang berjalan — R1–R3 (Album asli, grup homogen, "Tambahkan ke ›") selesai, lolos uji HP |
 | 6 | Kandidat: mode kunci, cinematic, maraton (urut nama alami, lanjut tonton), alat clipper | Belum dirancang — lihat "Fase 6 — kandidat" |
 
 ## Fase 1 — Tema dan video
@@ -239,6 +239,16 @@ Ruang lingkup diperbarui dari hasil diskusi UX 17 Nov 2026.
 - Uji di HP: aplikasi rekomendasi tampil di depan; CapCut menerima banyak file dan urutannya benar.
 - Nanti: editor/aplikasi lain milik pengguna di luar daftar rekomendasi.
 
+## Fase R — Review tampilan & alur (mulai 25 Nov 2026)
+
+Keputusan cakupan: rombakan Editor video ke arah "CapCut lite" (`ISU-020`) digeser ke **Fase 6**; di Fase R Editor video cukup dipoles kecil (seperti `ISU-019`). Pengerjaan dilakukan bertahap per kelompok temuan review agar kualitas terjaga.
+
+| ID | Area | Masukan / masalah | Solusi | Prioritas | Status |
+| --- | --- | --- | --- | --- | --- |
+| R1 | Album | Baru ada album virtual; pengguna juga ingin bisa membuat **album asli** yang tersimpan sebagai folder di perangkat | Menu `+` Album → *Album baru* (folder `DCIM/<Nama>/`), *Album virtual baru*, *Grup baru*. Menambah item ke album asli selalu menanyakan **Salin** atau **Pindah** (`MediaFolderHandler.kt`: API 29+ Pindah via update `RELATIVE_PATH` sehingga ID/favorit/tag utuh; Salin via insert MediaStore) | Tinggi | Selesai (lolos uji HP) |
+| R2 | Album (Grup) | Grup album sebelumnya boleh mencampur album asli (folder) dan album virtual | Grup homogen: hanya boleh berisi **album asli saja** ATAU **album virtual saja**. Di pemilih anggota grup, jenis grup **otomatis mengunci** mengikuti album pertama yang dipilih (terbuka lagi bila semua pilihan dihapus); guard defensif di `AlbumGroupStore` | Tinggi | Selesai (lolos uji HP) |
+| R3 | Viewer ⋮ & Mode pilih | "Tambah ke album" / "Ke album" sebelumnya hanya menuju album virtual | Dimodifikasi menjadi **"Tambahkan ke ›"** (menu ⋮ preview) dan **"Tambah ke"** (toolbar mode pilih) yang membuka 4 opsi: *Album yang sudah ada (asli)*, *Album virtual*, *Album baru (asli)*, *Album virtual baru* (`add_to_album_flow.dart`) | Tinggi | Selesai (lolos uji HP) |
+
 ## Fase 6 — kandidat (belum dirancang; dicatat 21 Nov 2026)
 
 Arah branding (diskusi pemilik 21 Nov 2026): *galeri untuk penonton dan kreator — tonton nyaman, tangkap momen per frame, rapikan tanpa duplikat, kirim ke editor berurutan.* Fase 6 menutup celah antara klaim itu dan isi aplikasi. Belum ada sub-fase, kriteria selesai, atau urutan; dirumuskan bersama pemilik setelah review R.
@@ -250,7 +260,7 @@ Arah branding (diskusi pemilik 21 Nov 2026): *galeri untuk penonton dan kreator 
   - **Lanjut tonton**: ingat posisi terakhir per video, tawarkan lanjut saat dibuka; penanda sudah ditonton/progres di thumbnail (opsional).
   - Pertimbangkan: putar otomatis video berikutnya di album.
 - **Alat clipper** (memudahkan editor/clipper): Keranjang klip, Info klip "Dipotong dari", Ambil audio, kecepatan putar, info teknis video — lihat backlog. Perlu diskusi alur kerja clipper (tonton → tandai → kumpulkan → kirim ke CapCut) sebelum dirumuskan.
-- **Keputusan terbuka**: rancangan ulang Editor video "CapCut lite" (ISU-020) dikerjakan di review R atau di awal Fase 6 bersama alat clipper (usulan: Fase 6, agar layar tidak dirombak dua kali).
+- **Keputusan pemilik (25 Nov 2026)**: rancangan ulang Editor video "CapCut lite" (ISU-020) dikerjakan di **Fase 6** bersama alat clipper (di review R cukup polesan kecil).
 
 ## Menu ⋮ — rencana isi (diskusi UX 17 Nov 2026)
 
@@ -281,7 +291,7 @@ Item diaktifkan saat fiturnya dikerjakan; `|` = pemisah grup.
 ## Asumsi (konfirmasi ke pemilik bila ragu)
 
 - "Keduanya" pada reverse = ping-pong.
-- Album buatan pengguna = virtual.
+- Album buatan pengguna: bisa **album asli** (folder di `DCIM/<Nama>/`) atau **album virtual** (lokal Galliera).
 - Tag tidak ikut terbawa bersama file.
 
 ## Metrik

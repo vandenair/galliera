@@ -17,12 +17,12 @@ import '../../data/video_thumbs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
+import '../albums/add_to_album_flow.dart';
 import '../clip/clip_editor_page.dart';
 import '../photo_editor/photo_editor_page.dart';
 import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
-import '../virtual_albums/add_to_album_sheet.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/asset_tile.dart' show ThumbnailCache;
@@ -631,6 +631,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       actions: [
                         _PreviewMoreMenu(
                           assetId: _current.id,
+                          snackBarMargin: _snackBarMargin(),
                           onRestoreOriginal: _confirmRestoreOriginal,
                         ),
                       ],
@@ -711,15 +712,17 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   }
 }
 
-/// Menu ⋮ bar atas preview: aksi sekunder (Tag, Tambah ke album). Ikon
-/// terisi warna primer bila item sudah punya tag / sudah ada di album.
+/// Menu ⋮ bar atas preview: aksi sekunder (Tag, Tambahkan ke ›). Ikon
+/// terisi warna primer bila item sudah punya tag / sudah ada di album virtual.
 class _PreviewMoreMenu extends StatelessWidget {
   const _PreviewMoreMenu({
     required this.assetId,
+    required this.snackBarMargin,
     required this.onRestoreOriginal,
   });
 
   final String assetId;
+  final EdgeInsets snackBarMargin;
 
   /// "Kembalikan ke asli" (tampil selama cadangan Timpa asli masih ada).
   final VoidCallback onRestoreOriginal;
@@ -731,8 +734,9 @@ class _PreviewMoreMenu extends StatelessWidget {
       String value,
       IconData icon,
       String label,
-      bool active,
-    ) => PopupMenuItem(
+      bool active, {
+      bool hasSubmenu = false,
+    }) => PopupMenuItem(
       value: value,
       child: Row(
         children: [
@@ -742,7 +746,13 @@ class _PreviewMoreMenu extends StatelessWidget {
             color: active ? scheme.primary : scheme.onSurfaceVariant,
           ),
           const SizedBox(width: AppSpacing.md),
-          Text(label),
+          Expanded(child: Text(label)),
+          if (hasSubmenu)
+            Icon(
+              Symbols.chevron_right_rounded,
+              size: 20,
+              color: scheme.onSurfaceVariant,
+            ),
         ],
       ),
     );
@@ -760,8 +770,9 @@ class _PreviewMoreMenu extends StatelessWidget {
         item(
           'album',
           Symbols.library_add_rounded,
-          'Tambah ke album',
+          'Tambahkan ke',
           VirtualAlbumScope.of(context).inAnyAlbum(assetId),
+          hasSubmenu: true,
         ),
         if (OriginalBackupScope.of(context).has(assetId)) ...[
           const PopupMenuDivider(),
@@ -778,7 +789,11 @@ class _PreviewMoreMenu extends StatelessWidget {
           case 'tag':
             showTagSheet(context, assetIds: [assetId]);
           case 'album':
-            addToVirtualAlbum(context, assetIds: [assetId]);
+            showAddToAlbumFlow(
+              context,
+              assetIds: [assetId],
+              snackBarMargin: snackBarMargin,
+            );
           case 'restore':
             onRestoreOriginal();
         }

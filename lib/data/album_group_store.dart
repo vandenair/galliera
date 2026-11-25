@@ -3,8 +3,12 @@ import 'package:sqflite/sqflite.dart';
 
 import 'local_db.dart';
 
-/// Grup album di "Album saya": wadah berisi folder perangkat dan/atau album
-/// virtual. Hanya pengelompokan tampilan — tidak ada file/album yang
+/// Jenis isi satu grup album (R2): grup hanya boleh berisi kumpulan album
+/// asli (folder perangkat) saja ATAU album virtual saja, tidak boleh campur.
+enum AlbumGroupKind { folder, virtual }
+
+/// Grup album di "Album saya": wadah berisi folder perangkat saja atau album
+/// virtual saja. Hanya pengelompokan tampilan — tidak ada file/album yang
 /// dipindah atau dihapus.
 @immutable
 class AlbumGroup {
@@ -63,6 +67,27 @@ class AlbumGroupStore extends ChangeNotifier {
 
   static String folderKey(String bucketId) => 'folder:$bucketId';
   static String virtualAlbumKey(int albumId) => 'valbum:$albumId';
+
+  static bool isFolderKey(String key) => key.startsWith('folder:');
+  static bool isVirtualAlbumKey(String key) => key.startsWith('valbum:');
+
+  /// Jenis album dari member key; null bila bukan kunci album.
+  static AlbumGroupKind? kindOfKey(String key) {
+    if (isFolderKey(key)) return AlbumGroupKind.folder;
+    if (isVirtualAlbumKey(key)) return AlbumGroupKind.virtual;
+    return null;
+  }
+
+  /// Jenis grup berdasarkan anggotanya saat ini; null bila kosong.
+  AlbumGroupKind? kindOfGroup(int groupId) {
+    for (final e in _members.entries) {
+      if (e.value.groupId == groupId) {
+        final kind = kindOfKey(e.key);
+        if (kind != null) return kind;
+      }
+    }
+    return null;
+  }
 
   /// Kunci urutan kartu grup di "Album saya".
   static String groupKey(int groupId) => 'group:$groupId';
@@ -306,21 +331,32 @@ class AlbumGroupStore extends ChangeNotifier {
   /// Atur isi grup dari pemilih album: [visibleKeys] = album yang tampil di
   /// pemilih, [selected] = yang dicentang. Album tampil yang tidak dicentang
   /// dikeluarkan; anggota yang tidak tampil (folder hilang) dibiarkan.
+  ///
+  /// Menjaga aturan R2: semua anggota terpilih harus satu jenis (asli saja
+  /// atau virtual saja); jenis yang berbeda diabaikan.
   void setMembers(
     int groupId, {
     required Set<String> visibleKeys,
     required Set<String> selected,
   }) {
     if (!_groups.containsKey(groupId)) return;
+    AlbumGroupKind? allowedKind;
+    for (final key in selected) {
+      allowedKind = kindOfKey(key);
+      if (allowedKind != null) break;
+    }
+    final filtered = allowedKind == null
+        ? const <String>{}
+        : {for (final k in selected) if (kindOfKey(k) == allowedKind) k};
     final now = DateTime.now().millisecondsSinceEpoch;
     final changes = <String, GroupMembership?>{};
     var i = 0;
-    for (final key in selected) {
+    for (final key in filtered) {
       if (_members[key]?.groupId == groupId) continue;
       changes[key] = GroupMembership(groupId, now - i++);
     }
     for (final key in visibleKeys) {
-      if (selected.contains(key)) continue;
+      if (filtered.contains(key)) continue;
       if (_members[key]?.groupId == groupId) changes[key] = null;
     }
     // Album yang pindah daftar tampil paling depan di daftar barunya.
@@ -380,9 +416,14 @@ class AlbumGroupStore extends ChangeNotifier {
   }
 
   /// Kembalikan keanggotaan dari [takeMember]; diabaikan bila grupnya sudah
-  /// tidak ada atau album sudah masuk grup lain.
+  /// tidak ada, album sudah masuk grup lain, atau jenis grup sudah berubah.
   void restoreMember(String key, GroupMembership membership) {
     if (!_groups.containsKey(membership.groupId) || _members[key] != null) {
+      return;
+    }
+    final groupKind = kindOfGroup(membership.groupId);
+    final keyKind = kindOfKey(key);
+    if (groupKind != null && keyKind != null && groupKind != keyKind) {
       return;
     }
     _apply({key: membership});

@@ -6,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
+import '../../data/media_folder.dart';
 import '../../widgets/permission_view.dart';
 import '../album_groups/album_group_scope.dart';
 import '../album_groups/group_member_picker_page.dart';
@@ -14,6 +15,7 @@ import '../trash/trash_page.dart';
 import '../virtual_albums/album_name_dialog.dart';
 import '../virtual_albums/item_picker_page.dart';
 import '../virtual_albums/virtual_album_scope.dart';
+import 'add_to_album_flow.dart';
 import 'album_card.dart';
 import 'album_entries.dart';
 import 'all_albums_page.dart';
@@ -55,9 +57,50 @@ class AlbumsPage extends StatelessWidget {
     ];
   }
 
-  /// Tombol +: dialog nama → buat album → buka isinya, dengan pemilih item
-  /// langsung di atasnya (Batal = album kosong tetap ada).
-  Future<void> _createAlbum(BuildContext context, AlbumEntries make) async {
+  /// Album asli baru (folder perangkat di `DCIM/<Nama>/`): dialog nama →
+  /// pemilih item → tanya Salin / Pindah → pindahkan/salin ke folder baru.
+  Future<void> _createRealAlbum(BuildContext context) async {
+    final existing = [
+      for (final a in controller.albums)
+        if (!a.isAll) a.name,
+    ];
+    final name = await showRealAlbumNameDialog(
+      context,
+      existingNames: existing,
+    );
+    if (name == null || !context.mounted) return;
+    final ids = await Navigator.of(context).push<List<String>>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => ItemPickerPage(
+          controller: controller,
+          albumName: name,
+          onSubmit: (_) {},
+        ),
+      ),
+    );
+    if (ids == null || ids.isEmpty || !context.mounted) return;
+    final mode = await askFolderTransferMode(
+      context,
+      folderName: name,
+      count: ids.length,
+    );
+    if (mode == null || !context.mounted) return;
+    await transferIdsToFolder(
+      context,
+      assetIds: ids,
+      folderName: name,
+      targetRelativePath: MediaFolder.newAlbumRelativePath(name),
+      mode: mode,
+    );
+  }
+
+  /// Album virtual baru: dialog nama → buat album → buka isinya, dengan
+  /// pemilih item langsung di atasnya (Batal = album kosong tetap ada).
+  Future<void> _createVirtualAlbum(
+    BuildContext context,
+    AlbumEntries make,
+  ) async {
     final store = make.virtualAlbums!;
     final name = await showAlbumNameDialog(context, store: store);
     if (name == null || !context.mounted) return;
@@ -171,12 +214,20 @@ class AlbumsPage extends StatelessWidget {
                   tooltip: 'Buat',
                   icon: const Icon(Symbols.add_rounded),
                   onSelected: (value) => switch (value) {
-                    'album' => _createAlbum(context, make),
+                    'real_album' => _createRealAlbum(context),
+                    'virtual_album' => _createVirtualAlbum(context, make),
                     'group' => _createGroup(context, make),
                     _ => null,
                   },
                   itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'album', child: Text('Album baru')),
+                    PopupMenuItem(
+                      value: 'real_album',
+                      child: Text('Album baru'),
+                    ),
+                    PopupMenuItem(
+                      value: 'virtual_album',
+                      child: Text('Album virtual baru'),
+                    ),
                     PopupMenuItem(value: 'group', child: Text('Grup baru')),
                   ],
                 ),
