@@ -60,6 +60,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Halaman aktif (video) sedang di pemutar. false = mode preview.
   bool _playerMode = false;
 
+  /// Foto aktif sedang di-zoom (> 1×): kunci swipe PageView agar geser jari
+  /// menggeser area foto, bukan berpindah ke foto sebelah (R4).
+  bool _photoZoomed = false;
+
   /// Bar atas/bawah mode preview tampil/tersembunyi (tap gambar).
   final ValueNotifier<bool> _barsVisible = ValueNotifier(true);
 
@@ -255,6 +259,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
       _index = value;
       // Item tujuan swipe selalu tampil sebagai preview.
       _playerMode = false;
+      _photoZoomed = false;
     });
     _controlsVisible.value = false;
     if (wasPlayer) _barsVisible.value = true;
@@ -496,6 +501,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
       _assets = assets;
       _index = index;
       _playerMode = false;
+      _photoZoomed = false;
     });
     _controlsVisible.value = false;
     _barsVisible.value = true;
@@ -566,6 +572,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
               style: TextStyle(color: foreground),
               child: PageView.builder(
                 controller: _pages,
+                physics: _photoZoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : null,
                 itemCount: _assets.length,
                 onPageChanged: _onPageChanged,
                 itemBuilder: (context, index) {
@@ -586,16 +595,19 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       onTrimFrom: _openClipEditor,
                     );
                   }
-                  return GestureDetector(
+                  return _ImageView(
                     // Waktu ubah ikut kunci: file ditimpa (editor foto) →
                     // halaman dibuat ulang dan foto baru di-decode.
                     key: ValueKey('${asset.id}@${asset.modifiedDateSecond}'),
+                    asset: asset,
+                    active: current,
+                    onImage: _decodedImages.add,
                     onTap: _toggleBars,
-                    child: _ImageView(
-                      asset: asset,
-                      active: current,
-                      onImage: _decodedImages.add,
-                    ),
+                    onZoomChanged: (zoomed) {
+                      if (current && zoomed != _photoZoomed) {
+                        setState(() => _photoZoomed = zoomed);
+                      }
+                    },
                   );
                 },
                 // Halaman ±1 dibangun di luar layar: file + decode foto
@@ -853,9 +865,12 @@ Widget? _cachedThumb(AssetEntity asset) {
 /// ±190 MB RGBA, seukuran layar ±11 MB.
 class _ImageView extends StatefulWidget {
   const _ImageView({
+    super.key,
     required this.asset,
     required this.active,
     required this.onImage,
+    required this.onTap,
+    required this.onZoomChanged,
   });
 
   final AssetEntity asset;
@@ -867,21 +882,37 @@ class _ImageView extends StatefulWidget {
   /// Halaman sedang tampil; false = tetangga yang disiapkan di luar layar.
   final bool active;
 
+  /// Ketuk tunggal: sembunyikan/tampilkan bar preview.
+  final VoidCallback onTap;
+
+  /// Berubah saat foto masuk/keluar zoom (> 1×) untuk mengunci swipe PageView.
+  final ValueChanged<bool> onZoomChanged;
+
   @override
   State<_ImageView> createState() => _ImageViewState();
 }
 
-class _ImageViewState extends State<_ImageView> {
+class _ImageViewState extends State<_ImageView>
+    with SingleTickerProviderStateMixin {
   /// Sisi panjang maksimal versi zoom (batas tekstur GPU umum).
   static const _hiResLongest = 4096;
-  static const _zoomInScale = 1.5;
+  static const _zoomInScale = 1.4;
   static const _zoomOutScale = 1.05;
+  static const _doubleTapScale = 1.5;
+  static const _panLockScale = 1.02;
 
   late final Future<File?> _file = widget.asset.file;
   late final Widget? _thumb = _cachedThumb(widget.asset);
   final TransformationController _transform = TransformationController();
+  late final AnimationController _zoomAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  Animation<Matrix4>? _matrixAnim;
+  Offset _doubleTapLocal = Offset.zero;
 
   bool _zoomed = false;
+  bool _panLocked = false;
 
   /// Sudah pernah ada frame foto; setelah itu placeholder tidak dipakai lagi
   /// (saat ganti ke versi zoom, foto lama tetap tampil — gaplessPlayback).
@@ -891,6 +922,7 @@ class _ImageViewState extends State<_ImageView> {
   void initState() {
     super.initState();
     _transform.addListener(_onTransform);
+    _zoomAnim.addListener(_onZoomAnimTick);
   }
 
   @override
@@ -898,15 +930,23 @@ class _ImageViewState extends State<_ImageView> {
     super.didUpdateWidget(oldWidget);
     // Halaman ditinggalkan (swipe): kembali ke 1×.
     if (!widget.active && oldWidget.active) {
+      _zoomAnim.stop();
       _transform.value = Matrix4.identity();
     }
   }
 
   @override
   void dispose() {
+    _zoomAnim.removeListener(_onZoomAnimTick);
+    _zoomAnim.dispose();
     _transform.removeListener(_onTransform);
     _transform.dispose();
     super.dispose();
+  }
+
+  void _onZoomAnimTick() {
+    final anim = _matrixAnim;
+    if (anim != null) _transform.value = anim.value;
   }
 
   void _onTransform() {
@@ -914,6 +954,42 @@ class _ImageViewState extends State<_ImageView> {
     // Histeresis: naik di > 1,5×, turun lagi baru di ±1×.
     final zoomed = _zoomed ? scale > _zoomOutScale : scale > _zoomInScale;
     if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
+
+    final locked = scale > _panLockScale;
+    if (locked != _panLocked) {
+      _panLocked = locked;
+      widget.onZoomChanged(locked);
+    }
+  }
+
+  /// Double-tap cepat (R4): saat 1× → zoom in ke titik sentuh; saat sedang
+  /// zoom-in → kembali ke 1×.
+  void _handleDoubleTap(Size viewport) {
+    final currentScale = _transform.value.getMaxScaleOnAxis();
+    final Matrix4 target;
+    if (currentScale > _zoomOutScale) {
+      target = Matrix4.identity();
+    } else {
+      const s = _doubleTapScale;
+      final tx = ((1 - s) * _doubleTapLocal.dx).clamp(
+        -(s - 1) * viewport.width,
+        0.0,
+      );
+      final ty = ((1 - s) * _doubleTapLocal.dy).clamp(
+        -(s - 1) * viewport.height,
+        0.0,
+      );
+      target = Matrix4.identity()
+        ..setEntry(0, 0, s)
+        ..setEntry(1, 1, s)
+        ..setEntry(0, 3, tx)
+        ..setEntry(1, 3, ty);
+    }
+    _matrixAnim = Matrix4Tween(
+      begin: _transform.value.clone(),
+      end: target,
+    ).animate(CurvedAnimation(parent: _zoomAnim, curve: Curves.easeOutCubic));
+    _zoomAnim.forward(from: 0);
   }
 
   Widget _placeholder() =>
@@ -929,7 +1005,11 @@ class _ImageViewState extends State<_ImageView> {
           // Selesai tapi tanpa file = sudah dihapus (mis. oleh aplikasi lain
           // selagi Galliera di latar belakang).
           if (snapshot.connectionState == ConnectionState.done) {
-            return const _MissingFileView();
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onTap,
+              child: const _MissingFileView(),
+            );
           }
           return _placeholder();
         }
@@ -946,26 +1026,35 @@ class _ImageViewState extends State<_ImageView> {
           policy: ResizeImagePolicy.fit,
         );
         widget.onImage(image);
-        return InteractiveViewer(
-          transformationController: _transform,
-          minScale: 1,
-          maxScale: 5,
-          child: SizedBox.expand(
-            child: Image(
-              image: image,
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              frameBuilder: (context, child, frame, _) {
-                if (frame != null) _shown = true;
-                return _shown ? child : _placeholder();
-              },
-              // Rusak / format tidak didukung decoder.
-              errorBuilder: (context, error, _) {
-                debugPrint('[Viewer] foto gagal: $error');
-                return const _MissingFileView(
-                  message: 'Foto ini tidak bisa ditampilkan',
-                );
-              },
+        return LayoutBuilder(
+          builder: (context, constraints) => GestureDetector(
+            onTap: widget.onTap,
+            onDoubleTapDown: (details) =>
+                _doubleTapLocal = details.localPosition,
+            onDoubleTap: () => _handleDoubleTap(constraints.biggest),
+            child: InteractiveViewer(
+              transformationController: _transform,
+              minScale: 1,
+              maxScale: 5,
+              onInteractionStart: (_) => _zoomAnim.stop(),
+              child: SizedBox.expand(
+                child: Image(
+                  image: image,
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
+                  frameBuilder: (context, child, frame, _) {
+                    if (frame != null) _shown = true;
+                    return _shown ? child : _placeholder();
+                  },
+                  // Rusak / format tidak didukung decoder.
+                  errorBuilder: (context, error, _) {
+                    debugPrint('[Viewer] foto gagal: $error');
+                    return const _MissingFileView(
+                      message: 'Foto ini tidak bisa ditampilkan',
+                    );
+                  },
+                ),
+              ),
             ),
           ),
         );
