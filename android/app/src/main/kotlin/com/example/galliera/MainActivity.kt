@@ -7,9 +7,11 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.OrientationEventListener
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
@@ -61,6 +63,40 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/physical_orientation")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                private var listener: OrientationEventListener? = null
+                private var lastSent: String? = null
+
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    lastSent = null
+                    val l = object : OrientationEventListener(this@MainActivity) {
+                        override fun onOrientationChanged(orientation: Int) {
+                            if (orientation == ORIENTATION_UNKNOWN) return
+                            // Histeresis ±30° agar tidak berkedip di sudut miring tanggung.
+                            val next = when {
+                                orientation <= 30 || orientation >= 330 || orientation in 150..210 -> "portrait"
+                                orientation in 60..120 || orientation in 240..300 -> "landscape"
+                                else -> null
+                            }
+                            if (next != null && next != lastSent) {
+                                lastSent = next
+                                events?.success(next)
+                            }
+                        }
+                    }
+                    if (l.canDetectOrientation()) {
+                        l.enable()
+                        listener = l
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    listener?.disable()
+                    listener = null
+                    lastSent = null
+                }
+            })
         val mediaEdit = MediaEditHandler(this)
         mediaEditHandler = mediaEdit
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_edit")

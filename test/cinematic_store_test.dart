@@ -8,7 +8,10 @@ void main() {
 
   test('konstanta default Mode Sinematik', () {
     expect(kCinematicBarPct, 0.10);
-    expect(kCinematicTransitionMs, 350);
+    expect(kCinematicEnterMs, 500);
+    expect(kCinematicExitMs, 350);
+    expect(kCinematicResumeFadeMs, 150);
+    expect(kCinematicTransitionMs, kCinematicEnterMs);
   });
 
   test('replaceSegments mengurutkan & membuang segmen tidak valid', () {

@@ -8,8 +8,17 @@ import 'local_db.dart';
 /// Mode Sinematik (satu konstanta agar mudah diganti saat uji).
 const double kCinematicBarPct = 0.10;
 
-/// Durasi baku animasi masuk/keluar Mode Sinematik (ms).
-const int kCinematicTransitionMs = 350;
+/// Durasi animasi masuk saat tap tombol Mode Sinematik (MATI → AKTIF), ms.
+const int kCinematicEnterMs = 500;
+
+/// Durasi animasi keluar saat tap tombol Mode Sinematik (AKTIF → MATI), ms.
+const int kCinematicExitMs = 350;
+
+/// Durasi fade-in bar saat kembali AKTIF dari DITANGGUHKAN setelah rotasi, ms.
+const int kCinematicResumeFadeMs = 150;
+
+/// Durasi baku transisi untuk segmen otomatis di DB.
+const int kCinematicTransitionMs = kCinematicEnterMs;
 
 /// Satu segmen Mode Sinematik otomatis pada sebuah video (Fase 6a).
 @immutable
@@ -177,9 +186,13 @@ abstract final class CinematicPrefs {
 }
 
 /// Pembaca pengaturan sistem Android kecil untuk auto-rotate
-/// (`Settings.System.ACCELEROMETER_ROTATION`).
+/// (`Settings.System.ACCELEROMETER_ROTATION`) dan sensor orientasi fisik HP
+/// (hanya aktif selama ada subscriber di Flutter).
 abstract final class SystemRotationSettings {
   static const _channel = MethodChannel('galliera/system_settings');
+  static const _orientationEvents = EventChannel(
+    'galliera/physical_orientation',
+  );
 
   static Future<bool> isAutoRotateEnabled() async {
     try {
@@ -190,4 +203,13 @@ abstract final class SystemRotationSettings {
       return false;
     }
   }
+
+  /// Stream orientasi fisik perangkat (`portrait` / `landscape`) dari
+  /// `OrientationEventListener` Android. Otomatis dimatikan saat subscription
+  /// dibatalkan.
+  static Stream<Orientation> get physicalOrientationStream =>
+      _orientationEvents.receiveBroadcastStream().map(
+        (event) =>
+            event == 'landscape' ? Orientation.landscape : Orientation.portrait,
+      );
 }

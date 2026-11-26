@@ -33,8 +33,14 @@ class CustomVideoControls extends StatefulWidget {
   /// Mode sinematik: status visual + tombol (Fase 6a).
   final ValueListenable<CinematicVisualState> cinematic;
 
+  /// Orientasi asli video (untuk tooltip saat status DITANGGUHKAN).
+  final bool portraitVideo;
+
   /// Chip sekali pakai 2 detik "Layar diputar mengikuti video" (poin 10).
   final ValueListenable<String?> rotateHint;
+
+  /// Saran putar layar (~3 dtk) saat HP diputar berlawanan selama sinematik.
+  final ValueListenable<Orientation?> rotateSuggestion;
 
   /// Toggle "Kunci orientasi" di menu ⋮ (poin 14).
   final bool orientationLocked;
@@ -43,6 +49,7 @@ class CustomVideoControls extends StatefulWidget {
   final VoidCallback onOverrideCinematicByFit;
   final VoidCallback onToggleOrientationLock;
   final VoidCallback onManualRotateScreen;
+  final VoidCallback onApplyRotateSuggestion;
 
   /// Jarak aman yang stabil dari viewer (tidak menyusut saat imersif),
   /// dipakai sebagai ganti SafeArea agar kontrol tidak melompat.
@@ -71,12 +78,15 @@ class CustomVideoControls extends StatefulWidget {
     required this.fit,
     required this.ambient,
     required this.cinematic,
+    this.portraitVideo = false,
     required this.rotateHint,
+    required this.rotateSuggestion,
     required this.orientationLocked,
     required this.onToggleCinematic,
     required this.onOverrideCinematicByFit,
     required this.onToggleOrientationLock,
     required this.onManualRotateScreen,
+    required this.onApplyRotateSuggestion,
     required this.safePadding,
     required this.adjust,
     required this.frameKey,
@@ -386,8 +396,16 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   void _toggleCinematic() {
     HapticFeedback.lightImpact();
+    final state = widget.cinematic.value.buttonState;
+    final entering =
+        state == CinematicButtonState.off || state == CinematicButtonState.auto;
+    if (entering) {
+      _hideTimer?.cancel();
+      widget.visible.value = false;
+    } else {
+      _scheduleAutoHide();
+    }
     widget.onToggleCinematic();
-    _scheduleAutoHide();
   }
 
   /// Ganti portrait ↔ landscape atas permintaan pengguna (tidak otomatis).
@@ -714,6 +732,40 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               ),
             ),
 
+            // Tombol putar layar melayang 48dp (~3 dtk) saat HP diputar
+            // berlawanan selama Mode Sinematik terkunci.
+            ValueListenableBuilder<Orientation?>(
+              valueListenable: widget.rotateSuggestion,
+              builder: (context, target, _) => Positioned(
+                right: 16 + safe.right,
+                bottom: 24 + safe.bottom,
+                child: IgnorePointer(
+                  ignoring: target == null,
+                  child: AnimatedOpacity(
+                    opacity: target == null ? 0 : 1,
+                    duration: const Duration(milliseconds: 180),
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: IconButton(
+                        tooltip: target == Orientation.landscape
+                            ? 'Putar ke landscape'
+                            : 'Putar ke portrait',
+                        constraints: const BoxConstraints.tightFor(
+                          width: 48,
+                          height: 48,
+                        ),
+                        color: Colors.white,
+                        icon: const Icon(Symbols.screen_rotation_rounded),
+                        onPressed: widget.onApplyRotateSuggestion,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
             // Overlay scrub: waktu presisi ms + selisih frame
             if (_scrubbing)
               Center(
@@ -853,6 +905,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 valueListenable: widget.cinematic,
                 builder: (context, cState, _) => _CinematicIconButton(
                   state: cState.buttonState,
+                  portraitVideo: widget.portraitVideo,
                   onPressed: _toggleCinematic,
                 ),
               ),
@@ -879,9 +932,13 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   Widget _buildMoreMenu({required bool landscape}) {
     final loop = widget.player.state.playlistMode == PlaylistMode.single;
     final cState = widget.cinematic.value;
-    final cinematicLabel = cState.buttonState == CinematicButtonState.auto
-        ? 'Mode sinematik (otomatis)'
-        : 'Mode sinematik';
+    final cinematicLabel = switch (cState.buttonState) {
+      CinematicButtonState.suspended => widget.portraitVideo
+          ? 'Mode sinematik (putar ke portrait)'
+          : 'Mode sinematik (putar ke landscape)',
+      CinematicButtonState.auto => 'Mode sinematik (otomatis)',
+      _ => 'Mode sinematik',
+    };
     return PopupMenuButton<String>(
       tooltip: 'Lainnya',
       icon: const Icon(Symbols.more_vert_rounded),
@@ -1199,35 +1256,49 @@ class _SeekFlash extends StatelessWidget {
   }
 }
 
-/// Tombol ikon Mode Sinematik 3 status (poin 17):
-/// - `off`: outlined putih
-/// - `manualOn`: filled warna primer
-/// - `auto`: outlined putih + badge titik primer di kanan atas
+/// Tombol ikon Mode Sinematik 3 status:
+/// - `off` (MATI): outlined putih
+/// - `active` (AKTIF): filled warna primer
+/// - `suspended` (DITANGGUHKAN): outlined putih + badge titik primer + tooltip
+///   arahan rotasi
+/// - `auto`: outlined putih + badge titik primer
 class _CinematicIconButton extends StatelessWidget {
-  const _CinematicIconButton({required this.state, required this.onPressed});
+  const _CinematicIconButton({
+    required this.state,
+    required this.portraitVideo,
+    required this.onPressed,
+  });
 
   final CinematicButtonState state;
+  final bool portraitVideo;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final manualOn = state == CinematicButtonState.manualOn;
-    final auto = state == CinematicButtonState.auto;
+    final active = state == CinematicButtonState.active;
+    final hasBadge =
+        state == CinematicButtonState.suspended ||
+        state == CinematicButtonState.auto;
+    final tooltip = switch (state) {
+      CinematicButtonState.active => 'Matikan mode sinematik',
+      CinematicButtonState.suspended =>
+        portraitVideo
+            ? 'Putar ke portrait untuk sinematik'
+            : 'Putar ke landscape untuk sinematik',
+      CinematicButtonState.auto => 'Mode sinematik (otomatis)',
+      CinematicButtonState.off => 'Mode sinematik',
+    };
     final icon = Icon(
       Symbols.theaters_rounded,
-      fill: manualOn ? 1 : 0,
-      color: manualOn ? primary : Colors.white,
+      fill: active ? 1 : 0,
+      color: active ? primary : Colors.white,
     );
     return IconButton(
-      tooltip: manualOn
-          ? 'Matikan mode sinematik'
-          : auto
-          ? 'Mode sinematik (otomatis)'
-          : 'Mode sinematik',
-      isSelected: manualOn,
+      tooltip: tooltip,
+      isSelected: active,
       onPressed: onPressed,
-      icon: auto
+      icon: hasBadge
           ? Stack(
               clipBehavior: Clip.none,
               children: [

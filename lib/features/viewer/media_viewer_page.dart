@@ -1201,15 +1201,27 @@ class _VideoPageState extends State<_VideoPage> {
   Timer? _openTimeout;
   String? _videoPath;
 
-  // --- Mode Sinematik per sesi video (poin 8–17) ---
+  // --- Mode Sinematik per sesi video (MATI / AKTIF / DITANGGUHKAN) ---
   bool _manualCinematic = false;
   bool _manualOverride = false;
   bool _orientationLocked = false;
   bool _transitionBusy = false;
+  Orientation? _lastOrientation;
   Orientation? _orientationBeforeCinematic;
-  bool _rotatedByCinematic = false;
+  bool _rotatedOnEnter = false;
+  bool _autoRotateAtEnter = false;
+  bool _awaitingSensorRelease = false;
   Completer<void>? _rotationWaiter;
   Orientation? _waitingOrientation;
+  Timer? _resumeAfterRotateTimer;
+
+  /// Sensor rotasi fisik HP (hanya aktif selama Mode Sinematik menyala).
+  StreamSubscription<Orientation>? _physicalOrientationSub;
+
+  /// Tombol putar layar melayang (~3 dtk) saat auto-rotate sistem mati dan HP
+  /// diputar berlawanan selama sinematik.
+  final ValueNotifier<Orientation?> _rotateSuggestion = ValueNotifier(null);
+  Timer? _rotateSuggestionTimer;
 
   /// Pesan chip 2 detik sekali pakai saat pertama kali rotasi otomatis.
   final ValueNotifier<String?> _rotateHint = ValueNotifier(null);
@@ -1233,15 +1245,25 @@ class _VideoPageState extends State<_VideoPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _poster ??= _loadPoster();
-    // Cek apakah rotasi layar yang ditunggu sudah selesai (poin 9).
+    final orientation = MediaQuery.orientationOf(context);
+    final prevOrientation = _lastOrientation;
+    _lastOrientation = orientation;
+
+    // Cek apakah rotasi layar yang ditunggu sudah selesai.
     final waiter = _rotationWaiter;
     final target = _waitingOrientation;
-    if (waiter != null &&
-        !waiter.isCompleted &&
-        target != null &&
-        MediaQuery.orientationOf(context) == target) {
+    if (waiter != null && !waiter.isCompleted && target == orientation) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!waiter.isCompleted) waiter.complete();
+      });
+    }
+
+    // Reaksi saat orientasi layar berubah (lewat sensor atau tombol putar).
+    if (prevOrientation != null &&
+        prevOrientation != orientation &&
+        widget.playing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onScreenOrientationChanged(orientation);
       });
     }
   }
@@ -1278,10 +1300,13 @@ class _VideoPageState extends State<_VideoPage> {
     // sinematik agar segmen otomatis aktif lagi bila video dibuka ulang.
     if (!widget.playing && oldWidget.playing) {
       _player?.pause();
+      _stopPhysicalOrientationWatch();
+      _resumeAfterRotateTimer?.cancel();
       _manualCinematic = false;
       _manualOverride = false;
       _orientationBeforeCinematic = null;
-      _rotatedByCinematic = false;
+      _rotatedOnEnter = false;
+      _awaitingSensorRelease = false;
     }
   }
 
@@ -1367,10 +1392,132 @@ class _VideoPageState extends State<_VideoPage> {
     _openTimeout?.cancel();
     _rotateHintTimer?.cancel();
     _rotateHint.dispose();
+    _resumeAfterRotateTimer?.cancel();
+    _stopPhysicalOrientationWatch();
+    _rotateSuggestion.dispose();
     _positionSub?.cancel();
     _errorSub?.cancel();
     _player?.dispose();
     super.dispose();
+  }
+
+  void _startPhysicalOrientationWatch() {
+    if (_physicalOrientationSub != null) return;
+    _physicalOrientationSub = SystemRotationSettings.physicalOrientationStream
+        .listen(_onPhysicalOrientation, onError: (_) {});
+  }
+
+  void _stopPhysicalOrientationWatch() {
+    _rotateSuggestionTimer?.cancel();
+    _rotateSuggestionTimer = null;
+    if (_rotateSuggestion.value != null) _rotateSuggestion.value = null;
+    unawaited(_physicalOrientationSub?.cancel());
+    _physicalOrientationSub = null;
+  }
+
+  void _onPhysicalOrientation(Orientation physical) {
+    if (!mounted || !widget.playing || !_manualCinematic) return;
+    if (_orientationLocked) {
+      _rotateSuggestionTimer?.cancel();
+      if (_rotateSuggestion.value != null) _rotateSuggestion.value = null;
+      return;
+    }
+    final current = MediaQuery.orientationOf(context);
+
+    // Saat auto-rotate sistem NYALA: jangan tampilkan tombol putar. Jika
+    // sebelumnya layar diputar paksa saat masuk, lepas kunci begitu orientasi
+    // fisik HP sudah selaras dengan layar sehingga sensor bebas bekerja.
+    if (_autoRotateAtEnter) {
+      if (_awaitingSensorRelease && physical == current) {
+        _awaitingSensorRelease = false;
+        unawaited(SystemChrome.setPreferredOrientations(const []));
+      }
+      return;
+    }
+
+    // Auto-rotate sistem MATI: tampilkan ikon putar 48dp ~3 dtk bila HP
+    // diputar ke orientasi berlawanan.
+    if (physical == current) {
+      _rotateSuggestionTimer?.cancel();
+      if (_rotateSuggestion.value != null) _rotateSuggestion.value = null;
+      return;
+    }
+    _rotateSuggestionTimer?.cancel();
+    _rotateSuggestion.value = physical;
+    _rotateSuggestionTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) _rotateSuggestion.value = null;
+    });
+  }
+
+  /// Menangani perpindahan otomatis AKTIF ↔ DITANGGUHKAN saat orientasi layar
+  /// berubah (lewat sensor maupun tombol putar).
+  void _onScreenOrientationChanged(Orientation orientation) {
+    if (!_manualOverride) {
+      _syncAutoCinematic(force: true);
+    }
+    if (!_manualCinematic || _transitionBusy) return;
+    final player = _player;
+    final videoPortrait = player != null
+        ? _isPortraitVideo(player, _controller?.rect.value)
+        : widget.asset.orientatedHeight > widget.asset.orientatedWidth;
+    final matches = videoPortrait == (orientation == Orientation.portrait);
+    _resumeAfterRotateTimer?.cancel();
+
+    if (!matches) {
+      // Rotasi → DITANGGUHKAN: tanpa animasi, langsung ke ukuran tampilan
+      // pilihan pengguna.
+      widget.cinematic.value = const CinematicVisualState(
+        active: false,
+        transitionMs: 0,
+        transition: CinematicTransitionKind.instant,
+        buttonState: CinematicButtonState.suspended,
+      );
+      return;
+    }
+
+    // Rotasi → AKTIF lagi (dari DITANGGUHKAN): tunggu rotasi selesai dulu,
+    // lalu zoom langsung ke posisi akhir + bar fade-in 150 ms.
+    if (widget.cinematic.value.buttonState == CinematicButtonState.suspended) {
+      final disableAnim = MediaQuery.disableAnimationsOf(context);
+      void activate() {
+        if (!mounted || !_manualCinematic) return;
+        widget.cinematic.value = CinematicVisualState(
+          active: true,
+          barPct: kCinematicBarPct,
+          transitionMs: disableAnim ? 0 : kCinematicResumeFadeMs,
+          transition: disableAnim
+              ? CinematicTransitionKind.instant
+              : CinematicTransitionKind.resumeFade,
+          buttonState: CinematicButtonState.active,
+        );
+      }
+
+      if (disableAnim) {
+        activate();
+      } else {
+        _resumeAfterRotateTimer = Timer(
+          const Duration(milliseconds: 320),
+          activate,
+        );
+      }
+    }
+  }
+
+  /// Ketuk tombol putar melayang (~3 dtk, saat auto-rotate mati): putar layar
+  /// ke orientasi fisik; status otomatis pindah ke DITANGGUHKAN / AKTIF.
+  Future<void> _applyRotateSuggestion() async {
+    final target = _rotateSuggestion.value;
+    if (target == null || _transitionBusy || !mounted) return;
+    _rotateSuggestionTimer?.cancel();
+    _rotateSuggestion.value = null;
+    await SystemChrome.setPreferredOrientations(
+      target == Orientation.portrait
+          ? const [DeviceOrientation.portraitUp]
+          : const [
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ],
+    );
   }
 
   /// Ukuran asli video yang sudah memperhitungkan rotasi metadata MediaStore.
@@ -1389,29 +1536,41 @@ class _VideoPageState extends State<_VideoPage> {
     return s.height > s.width;
   }
 
-  /// Evaluasi segmen sinematik otomatis saat pemutaran berjalan (poin 16–17).
-  /// Segmen otomatis TIDAK PERNAH memutar layar.
+  /// Evaluasi segmen sinematik otomatis saat pemutaran berjalan.
+  /// Segmen otomatis TIDAK PERNAH memutar layar, dan hanya dijalankan saat
+  /// orientasi layar cocok dengan video (jika tidak cocok, dilewati tanpa efek).
   void _syncAutoCinematic({bool force = false}) {
     if (!mounted || !widget.playing || _manualOverride) return;
     final store = CinematicScope.of(context);
     final hasSegments = store.hasSegments(widget.asset.id);
     if (!hasSegments) {
-      if (force && widget.cinematic.value.buttonState != CinematicButtonState.off) {
+      if (force &&
+          widget.cinematic.value.buttonState != CinematicButtonState.off) {
         widget.cinematic.value = const CinematicVisualState();
       }
       return;
     }
-    final pos = _player?.state.position ?? Duration.zero;
-    final seg = store.segmentAt(widget.asset.id, pos);
+    final player = _player;
+    final videoPortrait = player != null
+        ? _isPortraitVideo(player, _controller?.rect.value)
+        : widget.asset.orientatedHeight > widget.asset.orientatedWidth;
+    final screenPortrait =
+        MediaQuery.orientationOf(context) == Orientation.portrait;
+    final matches = videoPortrait == screenPortrait;
+    final pos = player?.state.position ?? Duration.zero;
+    final seg = matches ? store.segmentAt(widget.asset.id, pos) : null;
     final next = seg != null
         ? CinematicVisualState(
             active: true,
             barPct: seg.barPct,
             transitionMs: seg.transitionMs,
+            transition: CinematicTransitionKind.toggle,
             buttonState: CinematicButtonState.auto,
           )
         : const CinematicVisualState(
             active: false,
+            transitionMs: 0,
+            transition: CinematicTransitionKind.instant,
             buttonState: CinematicButtonState.auto,
           );
     if (widget.cinematic.value != next) {
@@ -1432,14 +1591,16 @@ class _VideoPageState extends State<_VideoPage> {
     );
   }
 
-  /// Toggle manual Mode Sinematik (poin 8–12, 14, 16).
+  /// Toggle manual Mode Sinematik:
+  /// - Dari MATI → putar ke orientasi video (bila perlu & tidak dikunci) → AKTIF
+  /// - Dari AKTIF → animasi keluar 350 ms → MATI (+ pulihkan orientasi)
+  /// - Dari DITANGGUHKAN → langsung MATI (tanpa memutar layar)
   Future<void> _toggleManualCinematic() async {
     if (_transitionBusy || !mounted) return;
     _transitionBusy = true;
     try {
-      final entering = !widget.cinematic.value.active;
       _manualOverride = true;
-      if (entering) {
+      if (!_manualCinematic) {
         await _enterManualCinematic();
       } else {
         await _exitManualCinematic();
@@ -1451,19 +1612,26 @@ class _VideoPageState extends State<_VideoPage> {
 
   Future<void> _enterManualCinematic() async {
     _manualCinematic = true;
+    _resumeAfterRotateTimer?.cancel();
+    // Langsung sembunyikan kontrol agar transisi sinematik tampil bersih.
+    widget.controlsVisible.value = false;
     final player = _player;
     final videoPortrait = player != null
         ? _isPortraitVideo(player, _controller?.rect.value)
         : widget.asset.orientatedHeight > widget.asset.orientatedWidth;
     final screenOrientation = MediaQuery.orientationOf(context);
     final screenPortrait = screenOrientation == Orientation.portrait;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final autoRotate = await SystemRotationSettings.isAutoRotateEnabled();
+    if (!mounted) return;
 
-    _rotatedByCinematic = false;
-    // Poin 8 & 14: rotasi hanya bila orientasi belum sesuai dan Kunci
-    // orientasi tidak aktif.
+    _autoRotateAtEnter = autoRotate;
+    _orientationBeforeCinematic = screenOrientation;
+    _rotatedOnEnter = false;
+    _awaitingSensorRelease = false;
+
     if (!_orientationLocked && videoPortrait != screenPortrait) {
-      _orientationBeforeCinematic = screenOrientation;
-      _rotatedByCinematic = true;
+      _rotatedOnEnter = true;
       final target = videoPortrait
           ? Orientation.portrait
           : Orientation.landscape;
@@ -1478,37 +1646,100 @@ class _VideoPageState extends State<_VideoPage> {
                 DeviceOrientation.landscapeRight,
               ],
       );
-      // Poin 9: tunggu rotasi selesai DULU, baru animasi zoom + bar berjalan.
+      // Tunggu orientasi berubah + animasi rotasi jendela Android selesai
+      // DULU, baru animasi zoom + bar berjalan.
       await waiter.future.timeout(
         const Duration(milliseconds: 600),
         onTimeout: () {},
       );
       _rotationWaiter = null;
       _waitingOrientation = null;
+      if (!disableAnim) {
+        await Future<void>.delayed(const Duration(milliseconds: 320));
+      }
+      if (!mounted) return;
+      // Bila auto-rotate sistem NYALA, lepas kunci begitu orientasi fisik HP
+      // sudah sesuai agar layar ikut sensor bebas.
+      if (autoRotate) _awaitingSensorRelease = true;
+    } else if (_orientationLocked) {
+      // Kunci orientasi aktif: pertahankan orientasi saat ini.
+      await SystemChrome.setPreferredOrientations(
+        screenPortrait
+            ? const [DeviceOrientation.portraitUp]
+            : const [
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ],
+      );
+      if (!mounted) return;
+      if (videoPortrait != screenPortrait) {
+        widget.cinematic.value = const CinematicVisualState(
+          active: false,
+          transitionMs: 0,
+          transition: CinematicTransitionKind.instant,
+          buttonState: CinematicButtonState.suspended,
+        );
+        return;
+      }
+    } else if (autoRotate) {
+      // Orientasi sudah cocok & auto-rotate NYALA: biarkan bebas ikut sensor.
+      await SystemChrome.setPreferredOrientations(const []);
+      if (!mounted) return;
+    } else {
+      // Orientasi sudah cocok & auto-rotate MATI: pertahankan orientasi.
+      await SystemChrome.setPreferredOrientations(
+        screenPortrait
+            ? const [DeviceOrientation.portraitUp]
+            : const [
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ],
+      );
       if (!mounted) return;
     }
 
-    widget.cinematic.value = const CinematicVisualState(
+    widget.cinematic.value = CinematicVisualState(
       active: true,
       barPct: kCinematicBarPct,
-      transitionMs: kCinematicTransitionMs,
-      buttonState: CinematicButtonState.manualOn,
+      transitionMs: disableAnim ? 0 : kCinematicEnterMs,
+      transition: disableAnim
+          ? CinematicTransitionKind.instant
+          : CinematicTransitionKind.toggle,
+      buttonState: CinematicButtonState.active,
     );
-    if (_rotatedByCinematic) _showRotateHintOnce();
+    _startPhysicalOrientationWatch();
+    if (_rotatedOnEnter) _showRotateHintOnce();
   }
 
   Future<void> _exitManualCinematic({bool restoreOrientation = true}) async {
+    final wasSuspended =
+        widget.cinematic.value.buttonState == CinematicButtonState.suspended;
     _manualCinematic = false;
+    _resumeAfterRotateTimer?.cancel();
+    _stopPhysicalOrientationWatch();
+    _awaitingSensorRelease = false;
+
+    if (wasSuspended) {
+      // Tap saat DITANGGUHKAN → langsung MATI tanpa memutar layar.
+      widget.cinematic.value = const CinematicVisualState();
+      _orientationBeforeCinematic = null;
+      _rotatedOnEnter = false;
+      return;
+    }
+
     final disableAnim = mounted && MediaQuery.disableAnimationsOf(context);
-    final waitMs = disableAnim ? 0 : widget.cinematic.value.transitionMs;
-    // Poin 12: animasi zoom + bar keluar DULU (350 ms)...
+    final waitMs = disableAnim ? 0 : kCinematicExitMs;
+    // Animasi bar + zoom keluar DULU (350 ms)...
     widget.cinematic.value = CinematicVisualState(
       active: false,
       barPct: widget.cinematic.value.barPct,
       transitionMs: waitMs,
+      transition: disableAnim
+          ? CinematicTransitionKind.instant
+          : CinematicTransitionKind.toggle,
       buttonState: CinematicButtonState.off,
     );
-    if (restoreOrientation && _rotatedByCinematic) {
+    if (restoreOrientation && !_orientationLocked && _rotatedOnEnter) {
       if (waitMs > 0) {
         await Future<void>.delayed(Duration(milliseconds: waitMs));
       }
@@ -1516,7 +1747,7 @@ class _VideoPageState extends State<_VideoPage> {
       // ...BARU kembalikan orientasi berdasarkan ACCELEROMETER_ROTATION.
       final saved = _orientationBeforeCinematic;
       _orientationBeforeCinematic = null;
-      _rotatedByCinematic = false;
+      _rotatedOnEnter = false;
       final autoRotate = await SystemRotationSettings.isAutoRotateEnabled();
       if (!mounted) return;
       if (autoRotate) {
@@ -1533,12 +1764,12 @@ class _VideoPageState extends State<_VideoPage> {
       }
     } else {
       _orientationBeforeCinematic = null;
-      _rotatedByCinematic = false;
+      _rotatedOnEnter = false;
     }
   }
 
-  /// Dipanggil saat pengguna memilih ukuran tampilan lain (poin 3 & 16):
-  /// matikan sinematik & tandai override manual untuk sesi ini.
+  /// Dipanggil saat pengguna memilih ukuran tampilan lain: matikan sinematik
+  /// & tandai override manual untuk sesi ini.
   void _overrideCinematicByFit() {
     _manualOverride = true;
     if (widget.cinematic.value.active || _manualCinematic) {
@@ -1548,15 +1779,42 @@ class _VideoPageState extends State<_VideoPage> {
     }
   }
 
-  /// Pengguna memutar layar secara manual → hapus catatan rotasi sinematik
-  /// agar tidak menimpa pilihan manual saat keluar.
+  /// Pengguna memutar layar secara manual → hapus catatan rotasi masuk
+  /// sinematik agar tidak menimpa pilihan manual saat keluar.
   void _onManualRotateScreen() {
     _orientationBeforeCinematic = null;
-    _rotatedByCinematic = false;
+    _rotatedOnEnter = false;
+    _awaitingSensorRelease = false;
   }
 
   void _toggleOrientationLock() {
-    setState(() => _orientationLocked = !_orientationLocked);
+    final next = !_orientationLocked;
+    setState(() => _orientationLocked = next);
+    if (next) {
+      _rotateSuggestionTimer?.cancel();
+      _rotateSuggestion.value = null;
+      _awaitingSensorRelease = false;
+      final portrait =
+          MediaQuery.orientationOf(context) == Orientation.portrait;
+      unawaited(
+        SystemChrome.setPreferredOrientations(
+          portrait
+              ? const [DeviceOrientation.portraitUp]
+              : const [
+                  DeviceOrientation.landscapeLeft,
+                  DeviceOrientation.landscapeRight,
+                ],
+        ),
+      );
+    } else {
+      unawaited(
+        SystemRotationSettings.isAutoRotateEnabled().then((enabled) {
+          if (enabled && mounted) {
+            SystemChrome.setPreferredOrientations(const []);
+          }
+        }),
+      );
+    }
   }
 
   Widget _buildPoster() {
@@ -1603,17 +1861,17 @@ class _VideoPageState extends State<_VideoPage> {
       fit: StackFit.expand,
       children: [
         if (player != null && controller != null && _ready) ...[
-          // Cahaya ambient di belakang video (hanya di pemutar, nonaktif
-          // sementara selama Mode Sinematik aktif).
+          // Cahaya ambient di belakang video (hanya mode "Pas + Ambient",
+          // nonaktif sementara saat Mode Sinematik AKTIF).
           ValueListenableBuilder<CinematicVisualState>(
             valueListenable: widget.cinematic,
-            builder: (context, cinematicState, _) => AmbientBackdrop(
+            builder: (context, cState, _) => AmbientBackdrop(
               player: player,
               frameKey: _frameKey,
               videoRect: controller.rect,
               fit: widget.fit,
               ambient: widget.ambient,
-              active: playing && !cinematicState.active,
+              active: playing && !cState.active,
             ),
           ),
           RepaintBoundary(
@@ -1632,6 +1890,7 @@ class _VideoPageState extends State<_VideoPage> {
                   active: active,
                   barPct: cState.barPct,
                   transitionMs: cState.transitionMs,
+                  transition: cState.transition,
                   userFit: playing ? widget.fit.value : BoxFit.contain,
                   videoSize: videoSize,
                   videoBuilder: (fit) => Video(
@@ -1649,25 +1908,30 @@ class _VideoPageState extends State<_VideoPage> {
         ] else
           _buildPoster(),
         if (playing && player != null && controller != null && _ready)
-          CustomVideoControls(
-            player: player,
-            videoPath: _videoPath ?? '',
-            title: widget.asset.title ?? 'Video',
-            visible: widget.controlsVisible,
-            fit: widget.fit,
-            ambient: widget.ambient,
-            cinematic: widget.cinematic,
-            rotateHint: _rotateHint,
-            orientationLocked: _orientationLocked,
-            onToggleCinematic: _toggleManualCinematic,
-            onOverrideCinematicByFit: _overrideCinematicByFit,
-            onToggleOrientationLock: _toggleOrientationLock,
-            onManualRotateScreen: _onManualRotateScreen,
-            safePadding: widget.safePadding,
-            adjust: widget.adjust,
-            frameKey: _frameKey,
-            videoRect: controller.rect,
-            onTrimFrom: widget.onTrimFrom,
+          RepaintBoundary(
+            child: CustomVideoControls(
+              player: player,
+              videoPath: _videoPath ?? '',
+              title: widget.asset.title ?? 'Video',
+              visible: widget.controlsVisible,
+              fit: widget.fit,
+              ambient: widget.ambient,
+              cinematic: widget.cinematic,
+              portraitVideo: _isPortraitVideo(player, controller.rect.value),
+              rotateHint: _rotateHint,
+              rotateSuggestion: _rotateSuggestion,
+              orientationLocked: _orientationLocked,
+              onToggleCinematic: _toggleManualCinematic,
+              onOverrideCinematicByFit: _overrideCinematicByFit,
+              onToggleOrientationLock: _toggleOrientationLock,
+              onManualRotateScreen: _onManualRotateScreen,
+              onApplyRotateSuggestion: _applyRotateSuggestion,
+              safePadding: widget.safePadding,
+              adjust: widget.adjust,
+              frameKey: _frameKey,
+              videoRect: controller.rect,
+              onTrimFrom: widget.onTrimFrom,
+            ),
           )
         else if (playing)
           // ▶ sudah diketuk, pemutar sedang membuka file.
