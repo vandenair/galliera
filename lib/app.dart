@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/theme/app_theme.dart';
 import 'data/album_group_store.dart';
+import 'data/backup_service.dart';
 import 'data/cinematic_store.dart';
 import 'data/clip_origin_store.dart';
 import 'data/favorites_store.dart';
@@ -39,6 +40,14 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final VirtualAlbumStore _virtualAlbums = VirtualAlbumStore(_db, _clips);
   late final AlbumGroupStore _groups = AlbumGroupStore(_db);
   late final TrashStore _trash = TrashStore(_controller);
+  late final BackupService _backup = BackupService(
+    db: _db,
+    favorites: _favorites,
+    tags: _tags,
+    virtualAlbums: _virtualAlbums,
+    groups: _groups,
+    cinematic: _cinematic,
+  );
 
   @override
   void initState() {
@@ -46,13 +55,24 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Favorit dimuat sekali (paralel dengan galeri); cover kartu Favorit
     // dimuat ulang setelah izin galeri pasti ada.
-    unawaited(_favorites.load());
-    unawaited(_tags.load());
-    unawaited(_groups.load());
+    final favoritesLoaded = _favorites.load();
+    final tagsLoaded = _tags.load();
+    final groupsLoaded = _groups.load();
     unawaited(_clips.load());
     unawaited(_backups.load());
-    unawaited(_cinematic.load());
+    final cinematicLoaded = _cinematic.load();
     _virtualAlbumsLoaded = _virtualAlbums.load();
+    unawaited(
+      _backup.load(
+        storesLoaded: Future.wait([
+          favoritesLoaded,
+          tagsLoaded,
+          groupsLoaded,
+          cinematicLoaded,
+          _virtualAlbumsLoaded,
+        ]),
+      ),
+    );
     // Cover Favorit & album virtual butuh izin galeri + daftar album. Dimuat
     // saat galeri pertama kali siap — langsung setelah bootstrap, atau nanti
     // setelah izin diberikan lewat Pengaturan.
@@ -97,6 +117,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _cinematic.dispose();
     _groups.dispose();
     _trash.dispose();
+    _backup.dispose();
     unawaited(_db.close());
     super.dispose();
   }
@@ -105,7 +126,9 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return GalleryControllerScope(
       controller: _controller,
-      child: CinematicScope(
+      child: BackupScope(
+        service: _backup,
+        child: CinematicScope(
         store: _cinematic,
         child: OriginalBackupScope(
           store: _backups,
@@ -141,6 +164,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
             ),
           ),
         ),
+      ),
       ),
     );
   }

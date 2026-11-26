@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Sertakan database kurasi lokal dan preferensi aplikasi -->
+    <include domain="database" path="galliera.db" />
+    <include domain="database" path="galliera.db-wal" />
+    <include domain="database" path="galliera.db-shm" />
+    <include domain="database" path="galliera.db-journal" />
+    <include domain="sharedpref" path="." />
+    <!-- Kecualikan cache dan cadangan foto asli (besar, sementara 30 hari) -->
+    <exclude domain="file" path="originals" />
+    <exclude domain="root" path="cache" />
+    <exclude domain="external" path="." />
+</full-backup-content>

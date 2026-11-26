@@ -3,6 +3,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/backup_service.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/media_trash.dart';
@@ -15,6 +16,8 @@ import '../albums/albums_page.dart';
 import '../selection/drag_select_region.dart';
 import '../selection/selection_bars.dart';
 import '../selection/selection_controller.dart';
+import '../settings/backup_flow.dart';
+import '../settings/settings_page.dart';
 import '../tags/tag_sheet.dart';
 import '../viewer/media_viewer_page.dart';
 
@@ -438,6 +441,16 @@ class _PicturesPageState extends State<PicturesPage>
                                 ),
                               ),
                               StartSelectionButton(selection: selection),
+                              if (!_searching)
+                                IconButton(
+                                  tooltip: 'Pengaturan',
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const SettingsPage(),
+                                    ),
+                                  ),
+                                  icon: const Icon(Symbols.settings_rounded),
+                                ),
                             ],
                           ),
                   ),
@@ -486,6 +499,7 @@ class _PicturesPageState extends State<PicturesPage>
                         ),
                       ),
                     ),
+                  const _RestoreBackupCardSliver(),
                   // Isi grid memudar masuk saat ganti chip.
                   SliverFadeTransition(
                     opacity: _fadeCurve,
@@ -680,6 +694,88 @@ class _FilterChips extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// Kartu tawaran pulihkan cadangan saat instal baru & DB lokal kosong (I1).
+class _RestoreBackupCardSliver extends StatelessWidget {
+  const _RestoreBackupCardSliver();
+
+  @override
+  Widget build(BuildContext context) {
+    final backup = BackupScope.of(context);
+    return ListenableBuilder(
+      listenable: backup,
+      builder: (context, _) {
+        if (!backup.shouldShowRestorePrompt) {
+          return const SliverToBoxAdapter(child: SizedBox.shrink());
+        }
+        return SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.xs,
+              AppSpacing.lg,
+              AppSpacing.sm,
+            ),
+            child: Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Symbols.restore_rounded),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Text(
+                            'Punya cadangan Galliera?',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      'Pulihkan album virtual, grup, tag, dan favorit dari file cadangan.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: backup.isRestoring
+                              ? null
+                              : () => backup.dismissRestorePrompt(),
+                          child: const Text('Nanti'),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        FilledButton.tonal(
+                          onPressed: backup.isRestoring
+                              ? null
+                              : () => runBackupRestoreFlow(context),
+                          child: const Text('Pulihkan'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -109,6 +109,10 @@ class MainActivity : FlutterActivity() {
         mediaFolderHandler = mediaFolder
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_folder")
             .setMethodCallHandler(mediaFolder)
+        val backupSaf = BackupSafHandler(this)
+        backupSafHandler = backupSaf
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/backup_saf")
+            .setMethodCallHandler(backupSaf)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_share")
             .setMethodCallHandler(MediaShareHandler(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/collage")
@@ -122,12 +126,14 @@ class MainActivity : FlutterActivity() {
     private var mediaEditHandler: MediaEditHandler? = null
     private var mediaTrashHandler: MediaTrashHandler? = null
     private var mediaFolderHandler: MediaFolderHandler? = null
+    private var backupSafHandler: BackupSafHandler? = null
 
     @Deprecated("Diteruskan ke FlutterActivity; dipakai untuk dialog izin MediaStore.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (mediaEditHandler?.onActivityResult(requestCode, resultCode) == true) return
         if (mediaTrashHandler?.onActivityResult(requestCode, resultCode) == true) return
         if (mediaFolderHandler?.onActivityResult(requestCode, resultCode) == true) return
+        if (backupSafHandler?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 

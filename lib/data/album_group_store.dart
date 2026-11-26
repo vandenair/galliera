@@ -148,6 +148,27 @@ class AlbumGroupStore extends ChangeNotifier {
 
   int? positionOf(String key) => _positions[key];
 
+  int get orderCount => _positions.length;
+
+  /// Salinan keanggotaan & urutan manual untuk ekspor cadangan.
+  Map<String, GroupMembership> get membersSnapshot =>
+      Map.unmodifiable(_members);
+  Map<String, int> get positionsSnapshot => Map.unmodifiable(_positions);
+
+  /// Muat ulang grup & urutan album dari DB (dipakai setelah pemulihan
+  /// cadangan).
+  Future<void> reload() async {
+    await _writes;
+    _groups.clear();
+    _members.clear();
+    _positions.clear();
+    _deletedBeforeLoad.clear();
+    _touchedBeforeLoad.clear();
+    _orderTouchedBeforeLoad.clear();
+    _loaded = false;
+    await load();
+  }
+
   /// Urutkan [items] menurut urutan manual. Item tanpa posisi (baru dibuat /
   /// baru pindah daftar / belum pernah di-drag) di depan dengan urutan
   /// bawaannya; sisanya menurut posisi. Stabil.

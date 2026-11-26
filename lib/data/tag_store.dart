@@ -62,6 +62,21 @@ class TagStore extends ChangeNotifier {
 
   int countOf(String tag) => _byTag[tag]?.length ?? 0;
 
+  /// Salinan tag → himpunan asset id untuk ekspor cadangan.
+  Map<String, Set<String>> get byTagSnapshot => {
+    for (final e in _byTag.entries) e.key: Set.unmodifiable(e.value),
+  };
+
+  /// Muat ulang seluruh tag dari DB (dipakai setelah pemulihan cadangan).
+  Future<void> reload() async {
+    await _writes;
+    _byAsset.clear();
+    _byTag.clear();
+    _touchedBeforeLoad.clear();
+    _loaded = false;
+    await load();
+  }
+
   bool exists(String tag) => countOf(tag) > 0;
 
   /// Semua tag yang dipakai, paling sering dulu (lalu abjad).

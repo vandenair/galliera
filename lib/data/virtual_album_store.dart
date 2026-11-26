@@ -87,6 +87,25 @@ class VirtualAlbumStore extends ChangeNotifier {
 
   VirtualAlbum? byId(int id) => _albums[id];
 
+  /// Salinan asset id → addedAt untuk ekspor cadangan.
+  Map<String, int> itemsOf(int albumId) =>
+      Map.unmodifiable(_items[albumId] ?? const {});
+
+  /// Muat ulang seluruh album virtual dari DB (dipakai setelah pemulihan
+  /// cadangan).
+  Future<void> reload() async {
+    await _writes;
+    _albums.clear();
+    _items.clear();
+    _covers.clear();
+    _staleCovers.clear();
+    _deletedBeforeLoad.clear();
+    _touchedBeforeLoad.clear();
+    _loaded = false;
+    await load();
+    refreshCoversIfStale();
+  }
+
   /// Jumlah item di luar Sampah (item di Sampah tetap tercatat agar
   /// kembali saat dipulihkan).
   int countOf(int albumId) {

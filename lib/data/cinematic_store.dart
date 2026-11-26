@@ -102,6 +102,20 @@ class CinematicStore extends ChangeNotifier {
 
   bool hasSegments(String assetId) => (_byAsset[assetId]?.isNotEmpty) ?? false;
 
+  bool get hasAny => _byAsset.isNotEmpty;
+
+  /// Salinan seluruh segmen sinematik per video untuk ekspor cadangan.
+  Map<String, List<CinematicSegment>> get allSegments => {
+    for (final e in _byAsset.entries) e.key: List.unmodifiable(e.value),
+  };
+
+  /// Muat ulang seluruh segmen dari DB (dipakai setelah pemulihan cadangan).
+  Future<void> reload() async {
+    await _writes;
+    _loaded = false;
+    await load();
+  }
+
   /// Segmen yang sedang mencakup [position], atau null bila di luar segmen.
   CinematicSegment? segmentAt(String assetId, Duration position) {
     final list = _byAsset[assetId];

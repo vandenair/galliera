@@ -37,6 +37,19 @@ class FavoritesStore extends ChangeNotifier {
 
   int get count => _addedAt.length;
 
+  /// Salinan id → addedAt untuk ekspor cadangan.
+  Map<String, int> get entriesSnapshot => Map.unmodifiable(_addedAt);
+
+  /// Muat ulang seluruh favorit dari DB (dipakai setelah pemulihan cadangan).
+  Future<void> reload() async {
+    await _writes;
+    _addedAt.clear();
+    _touchedBeforeLoad.clear();
+    _loaded = false;
+    await load();
+    unawaited(refreshCover());
+  }
+
   /// id favorit, terbaru ditambahkan lebih dulu.
   List<String> get idsNewestFirst {
     final entries = _addedAt.entries.toList()

@@ -20,7 +20,11 @@
         android:label="Galliera"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:requestLegacyExternalStorage="true">
+        android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:requestLegacyExternalStorage="true"
+        tools:targetApi="s">
         <activity
             android:name=".MainActivity"
             android:exported="true"
