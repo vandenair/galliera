@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/theme/app_theme.dart';
 import 'data/album_group_store.dart';
+import 'data/cinematic_store.dart';
 import 'data/clip_origin_store.dart';
 import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
@@ -34,6 +35,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final TagStore _tags = TagStore(_db);
   late final ClipOriginStore _clips = ClipOriginStore(_db);
   late final OriginalBackupStore _backups = OriginalBackupStore(_db);
+  late final CinematicStore _cinematic = CinematicStore(_db);
   late final VirtualAlbumStore _virtualAlbums = VirtualAlbumStore(_db, _clips);
   late final AlbumGroupStore _groups = AlbumGroupStore(_db);
   late final TrashStore _trash = TrashStore(_controller);
@@ -49,6 +51,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     unawaited(_groups.load());
     unawaited(_clips.load());
     unawaited(_backups.load());
+    unawaited(_cinematic.load());
     _virtualAlbumsLoaded = _virtualAlbums.load();
     // Cover Favorit & album virtual butuh izin galeri + daftar album. Dimuat
     // saat galeri pertama kali siap — langsung setelah bootstrap, atau nanti
@@ -91,6 +94,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _virtualAlbums.dispose();
     _clips.dispose();
     _backups.dispose();
+    _cinematic.dispose();
     _groups.dispose();
     _trash.dispose();
     unawaited(_db.close());
@@ -101,32 +105,35 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return GalleryControllerScope(
       controller: _controller,
-      child: OriginalBackupScope(
-        store: _backups,
-        child: ClipOriginScope(
-          store: _clips,
-          child: TagScope(
-            store: _tags,
-            child: VirtualAlbumScope(
-              store: _virtualAlbums,
-              child: AlbumGroupScope(
-                store: _groups,
-                child: TrashScope(
-                  store: _trash,
-                  child: MaterialApp(
-                    title: 'Galliera',
-                    debugShowCheckedModeBanner: false,
-                    theme: AppTheme.light(),
-                    darkTheme: AppTheme.dark(),
-                    themeMode: ThemeMode.system,
-                    // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                    locale: const Locale('id'),
-                    supportedLocales: const [Locale('id')],
-                    localizationsDelegates:
-                        GlobalMaterialLocalizations.delegates,
-                    home: GalleryShell(
-                      controller: _controller,
-                      favorites: _favorites,
+      child: CinematicScope(
+        store: _cinematic,
+        child: OriginalBackupScope(
+          store: _backups,
+          child: ClipOriginScope(
+            store: _clips,
+            child: TagScope(
+              store: _tags,
+              child: VirtualAlbumScope(
+                store: _virtualAlbums,
+                child: AlbumGroupScope(
+                  store: _groups,
+                  child: TrashScope(
+                    store: _trash,
+                    child: MaterialApp(
+                      title: 'Galliera',
+                      debugShowCheckedModeBanner: false,
+                      theme: AppTheme.light(),
+                      darkTheme: AppTheme.dark(),
+                      themeMode: ThemeMode.system,
+                      // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                      locale: const Locale('id'),
+                      supportedLocales: const [Locale('id')],
+                      localizationsDelegates:
+                          GlobalMaterialLocalizations.delegates,
+                      home: GalleryShell(
+                        controller: _controller,
+                        favorites: _favorites,
+                      ),
                     ),
                   ),
                 ),

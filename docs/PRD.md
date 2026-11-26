@@ -37,7 +37,7 @@ Catatan:
 | 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
 | 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; 5a bagian 2 (Potong & Putar: rasio, kotak potong, putar 90°, flip, luruskan ±45°) selesai, lolos uji HP; 5a bagian 3 (Timpa asli + cadangan 30 hari + Urungkan + ⋮ Kembalikan ke asli) selesai, lolos uji HP — **Fase 5 selesai** (ISU-018 Edit share sheet EMUI masih terbuka) |
 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Sedang berjalan — R1–R4 lolos uji HP |
-| 6 | Kandidat: mode kunci, cinematic, maraton (urut nama alami, lanjut tonton), alat clipper | Belum dirancang — lihat "Fase 6 — kandidat" |
+| 6 | Kandidat: mode kunci, cinematic, maraton (urut nama alami, lanjut tonton), alat clipper | Sedang berjalan — 6a Bagian 1 (Mode Sinematik di pemutar: bar 10% + zoom cover 350 ms emphasized decelerate, rotasi terurut, Kunci orientasi, DB v8 `cinematic_segments` + logika otomatis) selesai diimplementasikan, menunggu uji HP |
 
 ## Fase 1 — Tema dan video
 
@@ -255,7 +255,17 @@ Keputusan cakupan: rombakan Editor video ke arah "CapCut lite" (`ISU-020`) diges
 Arah branding (diskusi pemilik 21 Nov 2026): *galeri untuk penonton dan kreator — tonton nyaman, tangkap momen per frame, rapikan tanpa duplikat, kirim ke editor berurutan.* Fase 6 menutup celah antara klaim itu dan isi aplikasi. Belum ada sub-fase, kriteria selesai, atau urutan; dirumuskan bersama pemilik setelah review R.
 
 - **Mode kunci video** — rancangan sudah ada (lihat "Mode kunci video" di Fase 1): Screenshot, GIF, Play/Pause, dan scrub tetap aktif saat terkunci.
-- **Cinematic mode** — lihat "Efek tampilan pemutar" di backlog (pita atas-bawah 2.39:1, hasil uji coba 20 Nov 2026).
+- **Cinematic mode (6a)** — Mode Sinematik di pemutar video + persiapan timeline otomatis:
+  - **6a Bagian 1 (selesai 26 Nov 2026, menunggu uji HP):**
+    - Posisi tombol terpisah dari ukuran tampilan: saat **landscape** di bar atas pemutar (`theaters_rounded`), saat **portrait** tetap di menu **⋮** (*Mode sinematik*). Menimpa ukuran tampilan saat aktif & kembali ke pilihan pengguna saat mati; memilih ukuran tampilan saat sinematik aktif mematikan sinematik (override manual sesi).
+    - Tampilan: `BoxFit.cover` + bar hitam `#000000` atas & bawah masing-masing `kCinematicBarPct = 0.10` tinggi layar (portrait & landscape); kontrol duduk di area bar; mode immersive penuh selama sinematik.
+    - Rotasi & animasi: masuk manual → simpan orientasi → bila perlu & *"Kunci orientasi"* (menu ⋮) tidak aktif, putar layar **dulu** → setelah rotasi selesai baru **zoom cover + bar masuk bersamaan** `350 ms` (MD3 emphasized decelerate `Cubic(0.05, 0.7, 0.1, 1.0)`; instan bila `disableAnimations` aktif); chip 2 dtk `"Layar diputar mengikuti video"` sekali saja (`SharedPreferences`).
+    - Keluar manual: animasi zoom + bar keluar `350 ms` **dulu**, baru pulihkan orientasi berdasarkan `Settings.System.ACCELEROMETER_ROTATION` (`galliera/system_settings`: nyala = lepas kunci sensor, mati = kembali ke orientasi tersimpan). Back ke galeri selalu kembali ke portrait + pulihkan system UI.
+    - Persiapan timeline otomatis: DB v8 tabel `cinematic_segments(id, asset_id, start_ms, end_ms, bar_pct, transition_ms)` + `CinematicStore`/`CinematicScope`; pemutar otomatis masuk/keluar segmen tanpa memutar layar; override manual sesi; 3 status ikon (outlined / filled / outlined + badge titik).
+  - **Backlog 6a (belum dikerjakan):**
+    - Tab **"Sinematik"** di editor video: tandai segmen di filmstrip (memakai trimmer yang sama dengan Potong), `barPct` per segmen, pratinjau langsung.
+    - Keputusan terbuka: saat ekspor/kirim ke editor, sinematik dibakar ke video atau dikirim polos (usul: pilihan di menu Simpan, default polos).
+    - Uji banding: `kCinematicBarPct = 0.10` vs rasio target `2.39:1` untuk video landscape.
 - **Maraton (anime/serial)** — dua celah yang membuat klaim ini belum benar:
   - **Urut nama alami** di isi album (Ep 2 sebelum Ep 10), sebagai pilihan selain urut tanggal (Hari/Bulan/Tahun).
   - **Lanjut tonton**: ingat posisi terakhir per video, tawarkan lanjut saat dibuka; penanda sudah ditonton/progres di thumbnail (opsional).

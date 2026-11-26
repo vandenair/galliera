@@ -8,7 +8,7 @@ import 'package:sqflite/sqflite.dart';
 /// tambah entri baru + naikkan [version], jangan mengubah migrasi lama.
 class LocalDb {
   static const fileName = 'galliera.db';
-  static const version = 7;
+  static const version = 8;
 
   /// Migrasi ke versi N (kunci = versi tujuan).
   static final Map<int, Future<void> Function(Database db)> _migrations = {
@@ -111,6 +111,23 @@ class LocalDb {
         created_at INTEGER NOT NULL
       )
     '''),
+    // Segmen Mode Sinematik otomatis per video (Fase 6a).
+    8: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS cinematic_segments(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_id TEXT NOT NULL,
+          start_ms INTEGER NOT NULL,
+          end_ms INTEGER NOT NULL,
+          bar_pct REAL NOT NULL,
+          transition_ms INTEGER NOT NULL
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_cinematic_segments_asset '
+        'ON cinematic_segments(asset_id)',
+      );
+    },
   };
 
   Future<Database>? _opening;

@@ -58,6 +58,7 @@ Tab:
 | Kecepatan | `speed` | Judul "Kecepatan 1×" + "Durasi hasil 15,45 dtk"; chip 0,25× · 0,5× · 1× · 1,5× · 2×; switch "Pertahankan nada suara" (default on) | Usulan, boleh backlog |
 | Audio | `volume_up` | Switch "Bisukan audio"; slider Volume 0–200% (nonaktif bila bisu); tombol outlined "Ambil audio (.m4a)" (`music_note`) | Usulan, boleh backlog |
 | Putar | `crop_rotate` | Chip rasio: Asli, 9:16, 1:1, 4:5, 16:9; tombol Putar 90°, Balik, Atur ulang | Usulan, boleh backlog |
+| Sinematik | `theaters` | Tandai segmen sinematik di filmstrip (trimmer sama dengan Potong), atur `barPct` per segmen, pratinjau langsung; disimpan ke `cinematic_segments` (DB v8). Ekspor dibakar vs polos = keputusan terbuka (usul: pilihan di menu Simpan, default polos) | Backlog Fase 6 (model data & logika pemutar sudah siap di 6a Bagian 1) |
 
 Bila hanya Potong yang dikerjakan di Fase 5, sembunyikan bar tab dan tampilkan panel Potong saja.
 

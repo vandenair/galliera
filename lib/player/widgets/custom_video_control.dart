@@ -13,6 +13,7 @@ import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
 import '../../features/gif/gif_editor_page.dart';
 import 'ambient_backdrop.dart';
+import 'cinematic_bars.dart';
 import 'video_gesture_layer.dart';
 
 /// Kontrol video layar penuh.
@@ -28,6 +29,20 @@ class CustomVideoControls extends StatefulWidget {
 
   /// Mode ambient; bagian dari siklus ukuran tampilan (Pas + Ambient).
   final ValueNotifier<bool> ambient;
+
+  /// Mode sinematik: status visual + tombol (Fase 6a).
+  final ValueListenable<CinematicVisualState> cinematic;
+
+  /// Chip sekali pakai 2 detik "Layar diputar mengikuti video" (poin 10).
+  final ValueListenable<String?> rotateHint;
+
+  /// Toggle "Kunci orientasi" di menu ⋮ (poin 14).
+  final bool orientationLocked;
+
+  final VoidCallback onToggleCinematic;
+  final VoidCallback onOverrideCinematicByFit;
+  final VoidCallback onToggleOrientationLock;
+  final VoidCallback onManualRotateScreen;
 
   /// Jarak aman yang stabil dari viewer (tidak menyusut saat imersif),
   /// dipakai sebagai ganti SafeArea agar kontrol tidak melompat.
@@ -55,6 +70,13 @@ class CustomVideoControls extends StatefulWidget {
     required this.visible,
     required this.fit,
     required this.ambient,
+    required this.cinematic,
+    required this.rotateHint,
+    required this.orientationLocked,
+    required this.onToggleCinematic,
+    required this.onOverrideCinematicByFit,
+    required this.onToggleOrientationLock,
+    required this.onManualRotateScreen,
     required this.safePadding,
     required this.adjust,
     required this.frameKey,
@@ -107,9 +129,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   bool _dragWasPlaying = false;
   Timer? _hideTimer;
 
-  // Label singkat di tengah saat ukuran tampilan diganti.
-  _FitMode? _fitToast;
-  Timer? _fitToastTimer;
+  // Label singkat di tengah saat ukuran tampilan / Mode Sinematik diganti.
+  (IconData, String)? _modeToast;
+  Timer? _modeToastTimer;
 
   // Penanda lompat double-tap: -1 = mundur (kiri), 1 = maju (kanan).
   // Arah disimpan terpisah dari status tampil: selama memudar keluar,
@@ -170,7 +192,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     widget.visible.removeListener(_onVisibilityChanged);
     _warmUpTimer?.cancel();
     _hideTimer?.cancel();
-    _fitToastTimer?.cancel();
+    _modeToastTimer?.cancel();
     _seekFlashTimer?.cancel();
     _savedPreviewTimer?.cancel();
     _previewAnimController?.dispose();
@@ -339,7 +361,18 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _setVisible(false);
   }
 
+  void _showModeToast(IconData icon, String label) {
+    _modeToastTimer?.cancel();
+    setState(() => _modeToast = (icon, label));
+    _modeToastTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _modeToast = null);
+    });
+  }
+
   void _cycleFit() {
+    // Poin 3 & 16: pilih ukuran tampilan saat sinematik aktif → sinematik mati
+    // (override manual untuk sesi ini), ukuran baru langsung dipakai.
+    widget.onOverrideCinematicByFit();
     final next = _FitMode.of(widget.fit.value, widget.ambient.value).next;
     widget.fit.value = next.fit;
     // Pilihan ambient hanya berubah di dua mode "Pas"; diingat antar sesi.
@@ -347,17 +380,20 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       widget.ambient.value = next.ambient;
       AmbientPrefs.save(next.ambient);
     }
-    _fitToastTimer?.cancel();
-    setState(() => _fitToast = next);
-    _fitToastTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (mounted) setState(() => _fitToast = null);
-    });
+    _showModeToast(next.icon, next.label);
+    _scheduleAutoHide();
+  }
+
+  void _toggleCinematic() {
+    HapticFeedback.lightImpact();
+    widget.onToggleCinematic();
     _scheduleAutoHide();
   }
 
   /// Ganti portrait ↔ landscape atas permintaan pengguna (tidak otomatis).
   /// Viewer mengembalikan orientasi bebas saat ditutup.
   void _toggleOrientation() {
+    widget.onManualRotateScreen();
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
     SystemChrome.setPreferredOrientations(
@@ -451,7 +487,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       final box = boundary.size;
       var crop = Offset.zero & box;
       final video = widget.videoRect.value;
-      if (widget.fit.value == BoxFit.contain &&
+      if (!widget.cinematic.value.active &&
+          widget.fit.value == BoxFit.contain &&
           video != null &&
           video.width > 0 &&
           video.height > 0) {
@@ -618,21 +655,60 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               duration: const Duration(milliseconds: 250),
               child: IgnorePointer(
                 ignoring: !_visible,
-                child: Container(
-                  color: Colors.black.withValues(alpha: 0.4),
-                  child: Stack(
-                    children: [
-                      // Tengah layar penuh (= tengah video), bukan tengah
-                      // ruang di antara bilah atas dan seek bar.
-                      Center(child: _buildCenterControls()),
-                      Padding(
-                        padding: safe,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [_buildTopBar(context), _buildSeekBar()],
-                        ),
+                child: ValueListenableBuilder<CinematicVisualState>(
+                  valueListenable: widget.cinematic,
+                  builder: (context, cState, _) {
+                    // Poin 6: saat Mode Sinematik aktif, bar atas & seek bar
+                    // duduk di dalam area bar hitam tanpa padding status/nav
+                    // yang mendorongnya masuk ke atas gambar.
+                    final pad = cState.active
+                        ? EdgeInsets.only(left: safe.left, right: safe.right)
+                        : safe;
+                    return Container(
+                      color: Colors.black.withValues(
+                        alpha: cState.active ? 0.25 : 0.4,
                       ),
-                    ],
+                      child: Stack(
+                        children: [
+                          // Tengah layar penuh (= tengah video), bukan tengah
+                          // ruang di antara bilah atas dan seek bar.
+                          Center(child: _buildCenterControls()),
+                          Padding(
+                            padding: pad,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _buildTopBar(context),
+                                _buildSeekBar(compact: cState.active),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+
+            // Chip 2 detik "Layar diputar mengikuti video" sekali pakai (poin 10)
+            ValueListenableBuilder<String?>(
+              valueListenable: widget.rotateHint,
+              builder: (context, text, _) => Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: EdgeInsets.only(top: safe.top + 16),
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: text == null ? 0 : 1,
+                      duration: const Duration(milliseconds: 180),
+                      child: text == null
+                          ? const SizedBox.shrink()
+                          : _ModeToast(
+                              icon: Symbols.screen_rotation_rounded,
+                              label: text,
+                            ),
+                    ),
                   ),
                 ),
               ),
@@ -664,15 +740,15 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               ),
             ),
 
-            // Label ukuran tampilan (sebentar, di tengah)
+            // Label ukuran tampilan / Mode Sinematik (sebentar, di tengah)
             Center(
               child: IgnorePointer(
                 child: AnimatedOpacity(
-                  opacity: _fitToast == null ? 0 : 1,
+                  opacity: _modeToast == null ? 0 : 1,
                   duration: const Duration(milliseconds: 150),
-                  child: _fitToast == null
+                  child: _modeToast == null
                       ? const SizedBox.shrink()
-                      : _FitToast(mode: _fitToast!),
+                      : _ModeToast(icon: _modeToast!.$1, label: _modeToast!.$2),
                 ),
               ),
             ),
@@ -772,6 +848,14 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               tooltip: landscape ? 'Putar ke portrait' : 'Putar ke landscape',
               onPressed: _toggleOrientation,
             ),
+            if (landscape)
+              ValueListenableBuilder<CinematicVisualState>(
+                valueListenable: widget.cinematic,
+                builder: (context, cState, _) => _CinematicIconButton(
+                  state: cState.buttonState,
+                  onPressed: _toggleCinematic,
+                ),
+              ),
             IconButton(
               icon: const Icon(Symbols.gif_box_rounded),
               tooltip: 'Buat GIF',
@@ -782,17 +866,22 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               tooltip: 'Screenshot frame',
               onPressed: _takeScreenshot,
             ),
-            _buildMoreMenu(),
+            _buildMoreMenu(landscape: landscape),
           ],
         ),
       ),
     );
   }
 
-  /// Menu ⋮ pemutar: "Putar ulang" (video berulang otomatis setelah
-  /// selesai, untuk video ini) | "Potong dari sini" (Fase 5b).
-  Widget _buildMoreMenu() {
+  /// Menu ⋮ pemutar: "Putar ulang", "Mode sinematik" (saat portrait; saat
+  /// landscape tampil sebagai ikon di bilah atas), "Kunci orientasi" (poin 14)
+  /// | "Potong dari sini".
+  Widget _buildMoreMenu({required bool landscape}) {
     final loop = widget.player.state.playlistMode == PlaylistMode.single;
+    final cState = widget.cinematic.value;
+    final cinematicLabel = cState.buttonState == CinematicButtonState.auto
+        ? 'Mode sinematik (otomatis)'
+        : 'Mode sinematik';
     return PopupMenuButton<String>(
       tooltip: 'Lainnya',
       icon: const Icon(Symbols.more_vert_rounded),
@@ -805,6 +894,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             loop ? PlaylistMode.none : PlaylistMode.single,
           );
           if (mounted) setState(() {});
+        } else if (value == 'cinematic') {
+          _toggleCinematic();
+          return;
+        } else if (value == 'lock_orientation') {
+          widget.onToggleOrientationLock();
         } else if (value == 'trim') {
           await widget.player.pause();
           widget.onTrimFrom?.call(widget.player.state.position);
@@ -817,6 +911,17 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           value: 'loop',
           checked: loop,
           child: const Text('Putar ulang'),
+        ),
+        if (!landscape)
+          CheckedPopupMenuItem(
+            value: 'cinematic',
+            checked: cState.active,
+            child: Text(cinematicLabel),
+          ),
+        CheckedPopupMenuItem(
+          value: 'lock_orientation',
+          checked: widget.orientationLocked,
+          child: const Text('Kunci orientasi'),
         ),
         if (widget.onTrimFrom != null) ...[
           const PopupMenuDivider(),
@@ -887,9 +992,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
-  Widget _buildSeekBar() {
+  Widget _buildSeekBar({bool compact = false}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
+      padding: EdgeInsets.only(bottom: compact ? 0 : 16, left: 16, right: 16),
       child: StreamBuilder<Duration>(
         stream: widget.player.stream.position,
         initialData: widget.player.state.position,
@@ -1094,11 +1199,65 @@ class _SeekFlash extends StatelessWidget {
   }
 }
 
-/// Label singkat "ikon + nama mode" saat ukuran tampilan diganti.
-class _FitToast extends StatelessWidget {
-  const _FitToast({required this.mode});
+/// Tombol ikon Mode Sinematik 3 status (poin 17):
+/// - `off`: outlined putih
+/// - `manualOn`: filled warna primer
+/// - `auto`: outlined putih + badge titik primer di kanan atas
+class _CinematicIconButton extends StatelessWidget {
+  const _CinematicIconButton({required this.state, required this.onPressed});
 
-  final _FitMode mode;
+  final CinematicButtonState state;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final manualOn = state == CinematicButtonState.manualOn;
+    final auto = state == CinematicButtonState.auto;
+    final icon = Icon(
+      Symbols.theaters_rounded,
+      fill: manualOn ? 1 : 0,
+      color: manualOn ? primary : Colors.white,
+    );
+    return IconButton(
+      tooltip: manualOn
+          ? 'Matikan mode sinematik'
+          : auto
+          ? 'Mode sinematik (otomatis)'
+          : 'Mode sinematik',
+      isSelected: manualOn,
+      onPressed: onPressed,
+      icon: auto
+          ? Stack(
+              clipBehavior: Clip.none,
+              children: [
+                icon,
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : icon,
+    );
+  }
+}
+
+/// Label singkat "ikon + nama mode" saat ukuran tampilan / Mode Sinematik
+/// diganti.
+class _ModeToast extends StatelessWidget {
+  const _ModeToast({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -1111,10 +1270,10 @@ class _FitToast extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(mode.icon, color: Colors.white, size: 20),
+          Icon(icon, color: Colors.white, size: 20),
           const SizedBox(width: 8),
           Text(
-            mode.label,
+            label,
             style: Theme.of(
               context,
             ).textTheme.labelLarge?.copyWith(color: Colors.white),

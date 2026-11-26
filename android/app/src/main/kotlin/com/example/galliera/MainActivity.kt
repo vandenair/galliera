@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -40,6 +41,22 @@ class MainActivity : FlutterActivity() {
                     "setIntercept" -> {
                         interceptVolumeKeys = call.arguments as? Boolean ?: false
                         result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/system_settings")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isAutoRotateEnabled" -> {
+                        val enabled = runCatching {
+                            Settings.System.getInt(
+                                contentResolver,
+                                Settings.System.ACCELEROMETER_ROTATION,
+                                0,
+                            ) == 1
+                        }.getOrDefault(false)
+                        result.success(enabled)
                     }
                     else -> result.notImplemented()
                 }
