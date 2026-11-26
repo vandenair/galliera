@@ -27,17 +27,28 @@ Catatan:
 
 ## Status per fase
 
-| Fase | Isi | Status |
-| --- | --- | --- |
-| 0 | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
-| 1 | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai (menunggu uji HP: scrub, coach mark); GIF dirombak di pemolesan (654 px, bayer, preview instan) |
-| P | Pemolesan sebelum Fase 4: isu, alur UX, performa, tampilan | **Selesai** — GIF selesai; P0 audit + ukur selesai; P1 performa (viewer foto ISU-010, refresh grid ISU-004) selesai; P2 ganti tanggal video/HEIC (ISU-001) selesai, lolos uji HP (HEIC belum diuji); P3a status izin/kosong/gagal (ISU-005, 006, 014) selesai; P3b album folder ikut berubah + cari nama semua item (ISU-009, 008) selesai; P3c seek bar pratinjau saat digeser (ISU-013) selesai — **P3 selesai**; P4 tampilan (ISU-007, 015, 016; nav bar mengambang di atas grid, menu ⋮ pemutar "Putar ulang") selesai, lolos uji HP. Review tampilan & alur pemilik dipindah ke setelah Fase 5 |
-| 2 | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
-| 3 | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
-| 4 | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
-| 5 | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; 5a bagian 2 (Potong & Putar: rasio, kotak potong, putar 90°, flip, luruskan ±45°) selesai, lolos uji HP; 5a bagian 3 (Timpa asli + cadangan 30 hari + Urungkan + ⋮ Kembalikan ke asli) selesai, lolos uji HP — **Fase 5 selesai** (ISU-018 Edit share sheet EMUI masih terbuka) |
-| R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Sedang berjalan — R1–R4 lolos uji HP |
-| 6 | Kandidat: mode kunci, cinematic, maraton (urut nama alami, lanjut tonton), alat clipper | Sedang berjalan — 6a Bagian 1 (Mode Sinematik di pemutar: 3 status MATI/AKTIF/DITANGGUHKAN, koreografi 500/350/150 ms, sensor rotasi, Kunci orientasi, DB v8 `cinematic_segments` + logika otomatis) selesai, lolos uji HP |
+Konvensi jalur:
+- **Fitur** (Fase angka `1, 2, 3, …`): fitur baru yang terlihat pengguna.
+- **I** (`I1, I2, …`, Infrastruktur): pondasi yang melindungi data atau dibutuhkan fitur lain tanpa fitur baru yang terlihat (backup, migrasi DB, service render, izin, crash log). Boleh menyela antrean kapan saja jika melindungi data atau menjadi syarat fase berikutnya.
+- **R** (`R1, R2, …`, Review): performa, bug, poles UI, aksesibilitas, review pemilik; tanpa fitur baru. Nomor tetap berurutan melanjutkan yang sudah ada (`R1–R4` selesai → berikutnya `R5`), setiap entri mencatat fase yang direview.
+- Riwayat lama tidak dinomori ulang.
+
+| Fase | Jalur | Isi | Status |
+| --- | --- | --- | --- |
+| 0 | Fitur | Fondasi: grid, viewer, screenshot frame, GIF trimmer awal, bottom bar floating, perbaikan performa | Selesai |
+| 1 | Fitur | Tema MD3 (DESIGN.md), GIF baru, gestur kecerahan/volume, scrub presisi | Selesai, lolos uji HP (scrub, coach mark); GIF dirombak di pemolesan (654 px, bayer, preview instan) |
+| P | R | Pemolesan sebelum Fase 4: isu, alur UX, performa, tampilan | **Selesai** — GIF selesai; P0 audit + ukur selesai; P1 performa (viewer foto ISU-010, refresh grid ISU-004) selesai; P2 ganti tanggal video/HEIC (ISU-001) selesai, lolos uji HP (HEIC belum diuji); P3a status izin/kosong/gagal (ISU-005, 006, 014) selesai; P3b album folder ikut berubah + cari nama semua item (ISU-009, 008) selesai; P3c seek bar pratinjau saat digeser (ISU-013) selesai — **P3 selesai**; P4 tampilan (ISU-007, 015, 016; nav bar mengambang di atas grid, menu ⋮ pemutar "Putar ulang") selesai, lolos uji HP. Review tampilan & alur pemilik dipindah ke setelah Fase 5 |
+| 2 | Fitur | Database lokal, mode pilih banyak, favorit, tag + cari tag, panel info (ganti nama/tanggal) | 2a (DB + favorit), 2b (mode pilih banyak), 2c (chip filter), 2d (viewer preview), thumbnail pintar video, 2e (tag + cari tag), 2f (panel info) selesai, lolos uji HP — **Fase 2 selesai**; ganti tanggal video/HEIC menyusul di P2 (ISU-001, selesai); GIF tidak didukung (✎ disembunyikan) |
+| 3 | Fitur | Halaman Album baru, buat album, grup album | 3a (halaman Album), 3b (album virtual), 3c (grup album), 3d (urutan drag) selesai, lolos uji HP — **Fase 3 selesai** |
+| 4 | Fitur | Hapus (tong sampah + Urungkan), share, kolase maks 12 | 4a (Sampah), 4b (Bagikan + tata ulang bar aksi), 4c (Kolase) selesai, lolos uji HP — **Fase 4 selesai** |
+| 5 | Fitur | Edit foto (potong & putar, filter, atur), potong klip video, kirim ke editor | 5c (urutan pilih + aplikasi rekomendasi di share sheet) selesai, lolos uji HP (termasuk kirim banyak file ke CapCut); 5b (Potong klip: Media3 Presisi + FFmpeg Cepat, folder Klip, Edit video & ⋮ "Potong dari sini"; bagian 2: asal klip, klip ikut album virtual video asal di kiri videonya, ikon gunting) selesai, lolos uji HP (ISU-019, ISU-020 ditunda); 5a bagian 1 (editor foto: Filter 10 preset + intensitas, Atur 4 slider, undo/redo, bandingkan, Simpan salinan native + EXIF) selesai, lolos uji HP; 5a bagian 2 (Potong & Putar: rasio, kotak potong, putar 90°, flip, luruskan ±45°) selesai, lolos uji HP; 5a bagian 3 (Timpa asli + cadangan 30 hari + Urungkan + ⋮ Kembalikan ke asli) selesai, lolos uji HP — **Fase 5 selesai** (ISU-018 Edit share sheet EMUI masih terbuka) |
+| R1–R4 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Sedang berjalan — R1–R4 lolos uji HP |
+| I1 | I | Backup kurasi lokal (Auto Backup, ekspor JSON via SAF, pulihkan) | **Berikutnya** (menyela Fase 6) |
+| I2 | I | Audit migrasi DB (v1→terbaru, backup otomatis sebelum migrasi, aman bila gagal) | Belum dikerjakan |
+| 6 | Fitur | Mode Sinematik, mode kunci, alat clipper & Editor video "CapCut lite" | Sedang berjalan — 6a Bagian 1 (Mode Sinematik di pemutar: 3 status MATI/AKTIF/DITANGGUHKAN, koreografi 500/350/150 ms, sensor rotasi, Kunci orientasi, DB v8 `cinematic_segments` + logika otomatis) selesai, lolos uji HP |
+| R5 | R | Review Fase 6: editor video & mode sinematik | Dijadwalkan setelah Fase 6 |
+| 7 | Fitur | Keranjang klip di pemutar | Belum dikerjakan |
+| 8 | Fitur | Maraton album | Belum dikerjakan |
 
 ## Fase 1 — Tema dan video
 
@@ -266,12 +277,39 @@ Arah branding (diskusi pemilik 21 Nov 2026): *galeri untuk penonton dan kreator 
     - Tab **"Sinematik"** di editor video: tandai segmen di filmstrip (memakai trimmer yang sama dengan Potong), `barPct` per segmen, pratinjau langsung.
     - Keputusan terbuka: saat ekspor/kirim ke editor, sinematik dibakar ke video atau dikirim polos (usul: pilihan di menu Simpan, default polos).
     - Uji banding: `kCinematicBarPct = 0.10` vs rasio target `2.39:1` untuk video landscape.
-- **Maraton (anime/serial)** — dua celah yang membuat klaim ini belum benar:
-  - **Urut nama alami** di isi album (Ep 2 sebelum Ep 10), sebagai pilihan selain urut tanggal (Hari/Bulan/Tahun).
-  - **Lanjut tonton**: ingat posisi terakhir per video, tawarkan lanjut saat dibuka; penanda sudah ditonton/progres di thumbnail (opsional).
-  - Pertimbangkan: putar otomatis video berikutnya di album.
-- **Alat clipper** (memudahkan editor/clipper): Keranjang klip, Info klip "Dipotong dari", Ambil audio, kecepatan putar, info teknis video — lihat backlog. Perlu diskusi alur kerja clipper (tonton → tandai → kumpulkan → kirim ke CapCut) sebelum dirumuskan.
+- **Alat clipper lanjutan** (memudahkan editor/clipper): Info klip "Dipotong dari", Ambil audio, kecepatan putar, info teknis video — lihat backlog. *(Keranjang klip masuk **Fase 7** dan Maraton album masuk **Fase 8**.)*
 - **Keputusan pemilik (25 Nov 2026)**: rancangan ulang Editor video "CapCut lite" (ISU-020) dikerjakan di **Fase 6** bersama alat clipper (di review R cukup polesan kecil).
+
+## Infrastruktur (I1, I2) — dicatat 26 Nov 2026
+
+### I1 — Backup kurasi lokal (menyela Fase 6)
+- **Android Auto Backup:** `allowBackup` + aturan backup yang menyertakan `galliera.db` dan `SharedPreferences`. Uji restore setelah uninstall/install (termasuk instal di luar Play Store).
+- **Ekspor JSON via SAF:** pengguna pilih lokasi sekali; ekspor ulang otomatis, debounce 10 dtk setelah perubahan album/grup/tag/urutan/favorit; simpan 3 versi terakhir.
+- **Isi JSON:** album virtual, grup, urutan, tag, favorit, segmen sinematik. Kunci item = path relatif + nama file + ukuran + tanggal ambil (+ asset id sebagai petunjuk).
+- **Instal baru & DB kosong:** kartu *"Punya cadangan Galliera? Pulihkan"* → pemilih file → pencocokan → ringkasan *"182 dari 190 item ditemukan"*.
+- **Pengaturan:** *"Cadangan terakhir: \<waktu relatif\>"*, tombol **Cadangkan sekarang** / **Pulihkan**.
+- **Batasan izin:** jangan pakai `MANAGE_EXTERNAL_STORAGE`.
+
+### I2 — Audit migrasi DB
+- Audit migrasi `galliera.db` (v1→terbaru): pastikan upgrade dari setiap versi lama ke versi terbaru teruji.
+- Backup otomatis `galliera.db` sebelum migrasi; gagal migrasi tidak menghapus data pengguna.
+- Jika semua sudah terpenuhi, catat temuan dan tandai selesai.
+
+## Fase 7 — Keranjang klip di pemutar (dirancang 26 Nov 2026)
+
+- **Tombol "Tandai" di overlay kontrol:** tap 1 = titik awal (otomatis mundur 2 dtk, bisa diatur), tombol berubah jadi *"Selesai tandai"*; tap 2 = titik akhir. Tekan lama = klip 10 dtk terakhir.
+- **Visual seek bar:** rentang tertandai tampil sebagai blok berwarna di seek bar. Saat titik awal menunggu, indikator kecil tetap terlihat walau kontrol tersembunyi.
+- **Chip "N klip" dekat seek bar** → bottom sheet: thumbnail, durasi, hapus, urutkan ulang, *"Rapikan"* (buka trimmer klip itu).
+- **Persistensi:** keranjang lintas video, disimpan di DB lokal, bertahan saat aplikasi ditutup.
+- **"Kirim semua":** render batch di foreground service + notifikasi progres (pengguna tetap bisa menonton), mode Presisi/Cepat seperti Potong klip, lalu sheet Bagikan dengan urutan keranjang.
+- **Batasan UX:** tanpa gestur baru. *"Potong dari sini"* di menu ⋮ tetap ada.
+
+## Fase 8 — Maraton album (dirancang 26 Nov 2026)
+
+- **Urutan per album:** Tanggal / Nama (alami) / Manual, diingat per album. Urut Nama / Manual → tanpa header tanggal.
+- **Lanjut tonton:** hanya video ≥ 3 menit; simpan posisi tiap ~5 dtk + saat jeda/keluar; lanjut otomatis jika posisi > 30 dtk dan sisa > 30 dtk; snackbar *"Diputar dari 12:40 · Mulai dari awal"*.
+- **Penanda progres:** bilah progres 3dp warna `primary` di bawah thumbnail untuk video yang sudah ditonton sebagian.
+- **Putar otomatis berikutnya:** hanya jika pemutar dibuka dari album/grup, mengikuti urutan album; hitung mundur 5 dtk *"Berikutnya: \<nama\>"* + Batal; toggle di menu ⋮ pemutar.
 
 ## Menu ⋮ — rencana isi (diskusi UX 17 Nov 2026)
 
@@ -284,7 +322,7 @@ Item diaktifkan saat fiturnya dikerjakan; `|` = pemisah grup.
 ## Backlog lintas fase (urut prioritas)
 
 - **Tinggi**: kecepatan putar; info teknis video di panel info (fps, resolusi, codec, bitrate).
-- **Sedang**: panel Info klip: baris "Dipotong dari: <nama video>" (ketuk = buka video asal); Ambil audio (.m4a); Keranjang klip (tandai banyak potongan dari banyak video, kirim sekaligus) — kandidat Fase 6.
+- **Sedang**: panel Info klip: baris "Dipotong dari: <nama video>" (ketuk = buka video asal); Ambil audio (.m4a). *(Keranjang klip dipindah ke **Fase 7**.)*
 - **Efek tampilan pemutar (paket, prioritas belum ditentukan; diskusi 20 Nov 2026)**:
   - *Filter warna*: `ColorFiltered` (matriks warna GPU) di atas `Video` — mono, sepia, warm/cool, kecerahan/kontras/saturasi/fade, preset + intensitas; berbagi preset & kode dengan filter 5a. Jangan pakai `vf` mpv (CPU, memutus decoder hardware). Efek non-warna (vignette, grain, LUT) butuh fragment shader.
   - *Cinematic bars (letterbox)*: dua pita hitam meluncur masuk/keluar (ease-in-out ±0,5–0,8 dtk) ke rasio 2.39:1 (16:9 → pita ±13% tinggi atas & bawah); pemicu manual atau titik masuk/keluar yang ditandai di timeline. Video tegak: target 1:1/4:5 atau hanya untuk video mendatar; pita mengikuti area video (mode Isi layar).

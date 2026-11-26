@@ -56,6 +56,13 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
 - Aksi destruktif: konfirmasi + bisa diurungkan.
 - Target sentuh minimal 48dp; ikon tombol wajib punya `tooltip`/semantics.
 
+## Konvensi jalur & fase
+
+- **Fitur (Fase angka: `1, 2, 3, …`)** — fitur baru yang terlihat pengguna.
+- **Infrastruktur (`I<n>`, mulai `I1`)** — pondasi yang melindungi data atau dibutuhkan fitur lain tanpa fitur baru yang terlihat (backup, migrasi DB, service render, izin, crash log). Boleh menyela antrean kapan saja jika melindungi data atau menjadi syarat fase berikutnya.
+- **Review (`R<n>`, berurutan melanjutkan yang sudah ada: `R1–R4` selesai → berikutnya `R5`)** — performa, bug, poles UI, aksesibilitas, review pemilik; tanpa fitur baru. Setiap entri mencatat fase yang direview (mis. `R5 — review Fase 6`).
+- Riwayat fase lama tidak dinomori ulang.
+
 ## Cara bekerja
 
 - Kerjakan **satu fase / satu fitur per sesi**. Mulai dengan rencana singkat (file yang diubah + langkah), tunggu persetujuan untuk perubahan besar.
