@@ -84,6 +84,24 @@ abstract final class ClipCutter {
     }
   }
 
+  /// Satu frame JPEG di sekitar [timeMs] (untuk thumbnail kartu keranjang).
+  static Future<Uint8List?> frameAt(
+    String assetId,
+    int timeMs, {
+    int size = 200,
+  }) async {
+    try {
+      return await _channel.invokeMethod<Uint8List>('frameAt', {
+        'id': assetId,
+        'timeMs': timeMs,
+        'size': size,
+      });
+    } on PlatformException catch (e) {
+      debugPrint('ClipCutter.frameAt: $e');
+      return null;
+    }
+  }
+
   /// Potong `[start, end]` dari video [assetId] (file di [path]).
   static ClipJob cut({
     required String assetId,

@@ -38,6 +38,7 @@ void main() {
 
     expect(find.text('Gambar'), findsWidgets);
     expect(find.text('Album'), findsOneWidget);
-    expect(find.text('Cerita'), findsOneWidget);
+    expect(find.text('Studio'), findsOneWidget);
+    expect(find.text('Jelajah'), findsOneWidget);
   });
 }

@@ -305,6 +305,15 @@ class _Cover extends StatelessWidget {
           Material(
             color: theme.colorScheme.surfaceContainerLow,
             borderRadius: BorderRadius.circular(AppRadius.md),
+            child: Center(
+              child: Icon(
+                icon ?? Symbols.photo_library_rounded,
+                size: 32,
+                weight: 500,
+                opticalSize: 24,
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+              ),
+            ),
           )
         else
           AssetTile(
@@ -323,7 +332,7 @@ class _Cover extends StatelessWidget {
               ),
             ),
           ),
-        if (icon != null)
+        if (icon != null && cover != null)
           Positioned(
             top: AppSpacing.sm,
             right: AppSpacing.sm,

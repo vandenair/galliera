@@ -656,10 +656,13 @@ class BackupScope extends InheritedWidget {
 
   final BackupService service;
 
+  static BackupService? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<BackupScope>()?.service;
+
   static BackupService of(BuildContext context) {
-    final scope = context.getInheritedWidgetOfExactType<BackupScope>();
-    assert(scope != null, 'BackupScope tidak ditemukan di tree');
-    return scope!.service;
+    final service = maybeOf(context);
+    assert(service != null, 'BackupScope tidak ditemukan di tree');
+    return service!;
   }
 
   @override

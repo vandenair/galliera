@@ -12,10 +12,13 @@ class TrashScope extends InheritedWidget {
 
   final TrashStore store;
 
+  static TrashStore? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<TrashScope>()?.store;
+
   static TrashStore of(BuildContext context) {
-    final scope = context.getInheritedWidgetOfExactType<TrashScope>();
-    assert(scope != null, 'TrashScope tidak ditemukan');
-    return scope!.store;
+    final store = maybeOf(context);
+    assert(store != null, 'TrashScope tidak ditemukan');
+    return store!;
   }
 
   @override

@@ -5,10 +5,11 @@ import '../../core/theme/app_theme.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../albums/albums_page.dart';
+import '../explore/explore_page.dart';
 import '../pictures/pictures_page.dart';
 import '../selection/selection_bars.dart';
 import '../selection/selection_controller.dart';
-import '../stories/stories_page.dart';
+import '../studio/studio_page.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 
 class GalleryShell extends StatefulWidget {
@@ -38,6 +39,11 @@ class _GalleryShellState extends State<GalleryShell> {
     super.dispose();
   }
 
+  void _selectTagFromExplore(String tag) {
+    widget.controller.setFilter(GalleryFilter.tag, tag: tag);
+    setState(() => _index = 0);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
@@ -47,7 +53,12 @@ class _GalleryShellState extends State<GalleryShell> {
         selection: _selection,
       ),
       AlbumsPage(controller: widget.controller, favorites: widget.favorites),
-      StoriesPage(controller: widget.controller, favorites: widget.favorites),
+      StudioPage(controller: widget.controller, favorites: widget.favorites),
+      ExplorePage(
+        controller: widget.controller,
+        favorites: widget.favorites,
+        onSelectTag: _selectTagFromExplore,
+      ),
     ];
 
     return Scaffold(
@@ -127,9 +138,10 @@ class _FloatingNavBar extends StatelessWidget {
                 ),
                 _Destination(icon: Symbols.photo_album_rounded, label: 'Album'),
                 _Destination(
-                  icon: Symbols.auto_awesome_rounded,
-                  label: 'Cerita',
+                  icon: Symbols.movie_edit_rounded,
+                  label: 'Studio',
                 ),
+                _Destination(icon: Symbols.explore_rounded, label: 'Jelajah'),
               ],
             ),
           ),
@@ -140,7 +152,7 @@ class _FloatingNavBar extends StatelessWidget {
 }
 
 /// Destinasi dengan ikon Material Symbols Rounded:
-/// tidak aktif = outlined (fill 0), aktif = filled (fill 1).
+/// tidak aktif = outlined (fill 0, weight 500), aktif = filled (fill 1, weight 600).
 class _Destination extends StatelessWidget {
   const _Destination({required this.icon, required this.label});
 
@@ -150,8 +162,8 @@ class _Destination extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return NavigationDestination(
-      icon: Icon(icon, fill: 0),
-      selectedIcon: Icon(icon, fill: 1),
+      icon: Icon(icon, fill: 0, weight: 500, opticalSize: 24),
+      selectedIcon: Icon(icon, fill: 1, weight: 600, opticalSize: 24),
       label: label,
       tooltip: label,
     );

@@ -9,9 +9,12 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../data/clip_basket_store.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
+import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
+import '../../features/gif/gif_trimmer.dart';
 import 'ambient_backdrop.dart';
 import 'cinematic_bars.dart';
 import 'video_gesture_layer.dart';
@@ -21,6 +24,7 @@ import 'video_gesture_layer.dart';
 /// Tampil/tersembunyi dikendalikan [visible] (milik viewer, yang juga
 /// mengatur mode imersif). Ukuran tampilan dikendalikan [fit].
 class CustomVideoControls extends StatefulWidget {
+  final String assetId;
   final Player player;
   final String videoPath;
   final String title;
@@ -71,6 +75,7 @@ class CustomVideoControls extends StatefulWidget {
 
   const CustomVideoControls({
     super.key,
+    required this.assetId,
     required this.player,
     required this.videoPath,
     required this.title,
@@ -168,6 +173,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   bool _seekInFlight = false;
   Duration? _pendingSeek;
 
+  // --- Quick Mark In/Out keranjang klip (Fase 7) ---
+  Duration? _markIn;
+  Duration? _lastScrubbedPosition;
+
   bool get _visible => widget.visible.value;
 
   @override
@@ -194,6 +203,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     if (oldWidget.visible != widget.visible) {
       oldWidget.visible.removeListener(_onVisibilityChanged);
       widget.visible.addListener(_onVisibilityChanged);
+    }
+    if (oldWidget.assetId != widget.assetId ||
+        oldWidget.player != widget.player) {
+      _markIn = null;
+      _lastScrubbedPosition = null;
     }
   }
 
@@ -250,6 +264,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   /// mengartikan waktu negatif sebagai "dihitung dari akhir video", jadi
   /// mundur 10 detik di detik awal malah lompat ke akhir.
   void _seekRelative(Duration offset) {
+    _lastScrubbedPosition = null;
     final state = widget.player.state;
     var newPosition = state.position + offset;
     if (newPosition < Duration.zero) newPosition = Duration.zero;
@@ -312,6 +327,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _scrubAtBound = atBound;
 
     if (target == _scrubTarget) return;
+    _lastScrubbedPosition = target;
     setState(() {
       _scrubTarget = target;
       _scrubFrames =
@@ -350,8 +366,78 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     while (_seekInFlight) {
       await Future<void>.delayed(const Duration(milliseconds: 16));
     }
+    _lastScrubbedPosition = _scrubWasPlaying ? null : _scrubTarget;
     if (_scrubWasPlaying) await widget.player.play();
     if (mounted) setState(() => _scrubbing = false);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Quick Mark In/Out & Keranjang Klip (Fase 7)
+  // ---------------------------------------------------------------------------
+
+  Future<Duration> _resolveMarkPosition() async {
+    if (_scrubbing) return _scrubTarget;
+    final scrubbed = _lastScrubbedPosition;
+    if (scrubbed != null && !widget.player.state.playing) return scrubbed;
+    return _displayedPosition();
+  }
+
+  Future<void> _onQuickMarkTap() async {
+    final basket = ClipBasketScope.maybeOf(context);
+    if (basket == null) return;
+    final pos = await _resolveMarkPosition();
+    if (!mounted) return;
+
+    final markIn = _markIn;
+    if (markIn == null) {
+      HapticFeedback.mediumImpact();
+      setState(() => _markIn = pos);
+      _scheduleAutoHide();
+      return;
+    }
+
+    final startMs = markIn.inMilliseconds < pos.inMilliseconds
+        ? markIn.inMilliseconds
+        : pos.inMilliseconds;
+    final endMs = markIn.inMilliseconds < pos.inMilliseconds
+        ? pos.inMilliseconds
+        : markIn.inMilliseconds;
+    if (endMs - startMs < ClipBasketStore.minClipMs) {
+      HapticFeedback.heavyImpact();
+      _showModeToast(Symbols.content_cut_rounded, 'Klip minimal 0,5 detik');
+      _scheduleAutoHide();
+      return;
+    }
+
+    final added = basket.add(
+      sourceAssetId: widget.assetId,
+      startMs: startMs,
+      endMs: endMs,
+    );
+    if (added == null) return;
+    HapticFeedback.heavyImpact();
+    setState(() => _markIn = null);
+    _showModeToast(
+      Symbols.content_cut_rounded,
+      'Masuk keranjang · ${formatGifLength(added.duration)}',
+    );
+    _scheduleAutoHide();
+  }
+
+  void _cancelMarkIn() {
+    if (_markIn == null) return;
+    HapticFeedback.selectionClick();
+    setState(() => _markIn = null);
+    _scheduleAutoHide();
+  }
+
+  Future<void> _openCheckout() async {
+    _hideTimer?.cancel();
+    await widget.player.pause();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ClipCheckoutPage()),
+    );
   }
 
   /// Double-tap kiri/kanan = ±10 detik. Kontrol yang sedang tampil langsung
@@ -697,7 +783,13 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 _buildTopBar(context),
-                                _buildSeekBar(compact: cState.active),
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _buildClipActionRow(compact: cState.active),
+                                    _buildSeekBar(compact: cState.active),
+                                  ],
+                                ),
                               ],
                             ),
                           ),
@@ -708,6 +800,68 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 ),
               ),
             ),
+
+            // Indikator kecil saat titik In aktif meski kontrol tersembunyi.
+            if (_markIn != null && !_visible)
+              Positioned(
+                left: 16 + safe.left,
+                top: 12 + safe.top,
+                child: IgnorePointer(
+                  child: StreamBuilder<Duration>(
+                    stream: widget.player.stream.position,
+                    initialData: widget.player.state.position,
+                    builder: (context, snap) {
+                      final pos = snap.data ?? Duration.zero;
+                      final elapsed = (pos - _markIn!).abs();
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.primary,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'IN ${_formatDuration(_markIn!)} · ${formatGifLength(elapsed)}',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: Colors.white,
+                                    fontFeatures: const [
+                                      ui.FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+
+            // Badge mengambang jumlah keranjang saat kontrol tersembunyi.
+            if (!_visible)
+              _FloatingBasketBadge(
+                left: 16 + safe.left,
+                bottom: (_savedPreview != null ? 116 : 24) + safe.bottom,
+                onTap: _openCheckout,
+              ),
 
             // Chip 2 detik "Layar diputar mengikuti video" sekali pakai (poin 10)
             ValueListenableBuilder<String?>(
@@ -1027,6 +1181,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               // Pakai state player saat ditekan, bukan nilai
               // snapshot yang bisa tertinggal.
               onPressed: () {
+                if (!widget.player.state.playing) {
+                  _lastScrubbedPosition = null;
+                }
                 widget.player.playOrPause();
                 _scheduleAutoHide();
               },
@@ -1049,7 +1206,95 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
+  Widget _buildClipActionRow({bool compact = false}) {
+    final basket = ClipBasketScope.maybeOf(context);
+    if (basket == null) return const SizedBox.shrink();
+    final primary = Theme.of(context).colorScheme.primary;
+    final markIn = _markIn;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        bottom: compact ? 2 : 4,
+      ),
+      child: Row(
+        children: [
+          if (markIn == null)
+            _QuickMarkPill(
+              icon: Symbols.content_cut_rounded,
+              label: 'Tandai',
+              background: Colors.black.withValues(alpha: 0.55),
+              foreground: Colors.white,
+              onTap: _onQuickMarkTap,
+            )
+          else
+            StreamBuilder<Duration>(
+              stream: widget.player.stream.position,
+              initialData: widget.player.state.position,
+              builder: (context, snap) {
+                final cur = _scrubbing
+                    ? _scrubTarget
+                    : (!_isDragging &&
+                              _lastScrubbedPosition != null &&
+                              !widget.player.state.playing)
+                          ? _lastScrubbedPosition!
+                          : (snap.data ?? widget.player.state.position);
+                final span = (cur - markIn).abs();
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _QuickMarkPill(
+                      icon: Symbols.flag_rounded,
+                      label: 'Set Out · ${formatGifLength(span)}',
+                      background: primary,
+                      foreground: Theme.of(context).colorScheme.onPrimary,
+                      onTap: _onQuickMarkTap,
+                    ),
+                    const SizedBox(width: 6),
+                    Material(
+                      color: Colors.black.withValues(alpha: 0.6),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: IconButton(
+                        tooltip: 'Batalkan titik In',
+                        constraints: const BoxConstraints.tightFor(
+                          width: 40,
+                          height: 40,
+                        ),
+                        iconSize: 18,
+                        color: Colors.white,
+                        icon: const Icon(Symbols.close_rounded),
+                        onPressed: _cancelMarkIn,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          const Spacer(),
+          ListenableBuilder(
+            listenable: basket,
+            builder: (context, _) {
+              if (basket.count == 0) return const SizedBox.shrink();
+              return _QuickMarkPill(
+                icon: Symbols.shopping_bag_rounded,
+                label: '${basket.count} klip',
+                background: Colors.black.withValues(alpha: 0.65),
+                foreground: Colors.white,
+                borderColor: primary.withValues(alpha: 0.8),
+                onTap: _openCheckout,
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSeekBar({bool compact = false}) {
+    final basket = ClipBasketScope.maybeOf(context);
+    final primary = Theme.of(context).colorScheme.primary;
     return Padding(
       padding: EdgeInsets.only(bottom: compact ? 0 : 16, left: 16, right: 16),
       child: StreamBuilder<Duration>(
@@ -1067,38 +1312,57 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             color: Colors.white,
             fontFeatures: const [ui.FontFeature.tabularFigures()],
           );
+          final maxMs = duration.inMilliseconds;
+          final assetClips = basket?.itemsForAsset(widget.assetId) ?? const [];
           return Row(
             children: [
               Text(_formatDuration(shown), style: label),
               Expanded(
-                child: SliderTheme(
-                  data: SliderThemeData(
-                    thumbShape: const RoundSliderThumbShape(
-                      enabledThumbRadius: 6,
-                    ),
-                    // Radius 24 = tinggi slider 48 dp (target sentuh).
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 24,
-                    ),
-                    overlayColor: Colors.white.withValues(alpha: 0.12),
-                    activeTrackColor: Colors.white,
-                    inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
-                    thumbColor: Colors.white,
-                  ),
-                  child: Slider(
-                    value: _isDragging
-                        ? _dragValue
-                        : position.inMilliseconds.toDouble().clamp(
-                            0.0,
-                            duration.inMilliseconds.toDouble(),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (maxMs > 0 && (assetClips.isNotEmpty || _markIn != null))
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _SeekClipMarkersPainter(
+                              durationMs: maxMs,
+                              clips: assetClips,
+                              markInMs: _markIn?.inMilliseconds,
+                              currentMs: shown.inMilliseconds,
+                              markerColor: primary,
+                            ),
                           ),
-                    max: duration.inMilliseconds.toDouble() > 0
-                        ? duration.inMilliseconds.toDouble()
-                        : 1.0,
-                    onChangeStart: _onSeekBarStart,
-                    onChanged: _onSeekBarChanged,
-                    onChangeEnd: _onSeekBarEnd,
-                  ),
+                        ),
+                      ),
+                    SliderTheme(
+                      data: SliderThemeData(
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 6,
+                        ),
+                        // Radius 24 = tinggi slider 48 dp (target sentuh).
+                        overlayShape: const RoundSliderOverlayShape(
+                          overlayRadius: 24,
+                        ),
+                        overlayColor: Colors.white.withValues(alpha: 0.12),
+                        activeTrackColor: Colors.white,
+                        inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
+                        thumbColor: Colors.white,
+                      ),
+                      child: Slider(
+                        value: _isDragging
+                            ? _dragValue
+                            : position.inMilliseconds.toDouble().clamp(
+                                0.0,
+                                duration.inMilliseconds.toDouble(),
+                              ),
+                        max: maxMs > 0 ? maxMs.toDouble() : 1.0,
+                        onChangeStart: _onSeekBarStart,
+                        onChanged: _onSeekBarChanged,
+                        onChangeEnd: _onSeekBarEnd,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               Text(_formatDuration(duration), style: label),
@@ -1117,6 +1381,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   void _onSeekBarStart(double value) {
     _hideTimer?.cancel();
+    _lastScrubbedPosition = null;
     _dragWasPlaying = widget.player.state.playing;
     if (_dragWasPlaying) widget.player.pause();
     setState(() {
@@ -1353,4 +1618,178 @@ class _ModeToast extends StatelessWidget {
       ),
     );
   }
+}
+
+class _QuickMarkPill extends StatelessWidget {
+  const _QuickMarkPill({
+    required this.icon,
+    required this.label,
+    required this.background,
+    required this.foreground,
+    required this.onTap,
+    this.borderColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color background;
+  final Color foreground;
+  final Color? borderColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: background,
+      shape: StadiumBorder(
+        side: borderColor != null
+            ? BorderSide(color: borderColor!, width: 1.2)
+            : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 18, color: foreground),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: foreground,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FloatingBasketBadge extends StatelessWidget {
+  const _FloatingBasketBadge({
+    required this.left,
+    required this.bottom,
+    required this.onTap,
+  });
+
+  final double left;
+  final double bottom;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final basket = ClipBasketScope.maybeOf(context);
+    if (basket == null) return const SizedBox.shrink();
+    final primary = Theme.of(context).colorScheme.primary;
+    return ListenableBuilder(
+      listenable: basket,
+      builder: (context, _) {
+        if (basket.count == 0) return const SizedBox.shrink();
+        return Positioned(
+          left: left,
+          bottom: bottom,
+          child: _QuickMarkPill(
+            icon: Symbols.shopping_bag_rounded,
+            label: '${basket.count} klip',
+            background: Colors.black.withValues(alpha: 0.6),
+            foreground: Colors.white,
+            borderColor: primary.withValues(alpha: 0.8),
+            onTap: onTap,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SeekClipMarkersPainter extends CustomPainter {
+  const _SeekClipMarkersPainter({
+    required this.durationMs,
+    required this.clips,
+    required this.markInMs,
+    required this.currentMs,
+    required this.markerColor,
+  });
+
+  final int durationMs;
+  final List<ClipBasketItem> clips;
+  final int? markInMs;
+  final int currentMs;
+  final Color markerColor;
+
+  static const double _trackInset = 24.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (durationMs <= 0) return;
+    final trackWidth = size.width - _trackInset * 2;
+    if (trackWidth <= 0) return;
+    final centerY = size.height / 2;
+
+    double xForMs(int ms) =>
+        _trackInset + (ms / durationMs).clamp(0.0, 1.0) * trackWidth;
+
+    final savedPaint = Paint()
+      ..color = markerColor.withValues(alpha: 0.55)
+      ..style = PaintingStyle.fill;
+    for (final clip in clips) {
+      final left = xForMs(clip.startMs);
+      final right = xForMs(clip.endMs);
+      final w = (right - left).clamp(3.0, trackWidth);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, centerY - 5, w, 10),
+          const Radius.circular(3),
+        ),
+        savedPaint,
+      );
+    }
+
+    if (markInMs != null) {
+      final inX = xForMs(markInMs!);
+      final curX = xForMs(currentMs);
+      final left = inX < curX ? inX : curX;
+      final right = inX < curX ? curX : inX;
+      final activePaint = Paint()
+        ..color = markerColor.withValues(alpha: 0.85)
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+            left,
+            centerY - 6,
+            (right - left).clamp(3.0, trackWidth),
+            12,
+          ),
+          const Radius.circular(3),
+        ),
+        activePaint,
+      );
+      final tickPaint = Paint()
+        ..color = Colors.white
+        ..strokeWidth = 2.0;
+      canvas.drawLine(
+        Offset(inX, centerY - 9),
+        Offset(inX, centerY + 9),
+        tickPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SeekClipMarkersPainter oldDelegate) =>
+      durationMs != oldDelegate.durationMs ||
+      markInMs != oldDelegate.markInMs ||
+      currentMs != oldDelegate.currentMs ||
+      markerColor != oldDelegate.markerColor ||
+      !listEquals(clips, oldDelegate.clips);
 }

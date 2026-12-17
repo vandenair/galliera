@@ -1910,6 +1910,7 @@ class _VideoPageState extends State<_VideoPage> {
         if (playing && player != null && controller != null && _ready)
           RepaintBoundary(
             child: CustomVideoControls(
+              assetId: widget.asset.id,
               player: player,
               videoPath: _videoPath ?? '',
               title: widget.asset.title ?? 'Video',

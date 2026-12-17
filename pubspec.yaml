@@ -73,6 +73,28 @@ flutter:
   uses-material-design: true
 
   fonts:
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-Italic.ttf
+          weight: 400
+          style: italic
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-MediumItalic.ttf
+          weight: 500
+          style: italic
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-SemiBoldItalic.ttf
+          weight: 600
+          style: italic
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/plus-jakarta-sans/PlusJakartaSans-BoldItalic.ttf
+          weight: 700
+          style: italic
     - family: Poppins
       fonts:
         - asset: assets/fonts/Poppins-Regular.ttf

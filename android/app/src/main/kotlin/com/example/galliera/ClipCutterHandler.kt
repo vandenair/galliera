@@ -62,6 +62,18 @@ class ClipCutterHandler(private val activity: Activity) : MethodChannel.MethodCa
                     main.post { result.success(frames) }
                 }
             }
+            "frameAt" -> {
+                val id = call.argument<String>("id")?.toLongOrNull()
+                val timeMs = call.argument<Number>("timeMs")?.toLong() ?: 0L
+                val size = call.argument<Int>("size") ?: 200
+                if (id == null) return result.success(null)
+                io.execute {
+                    val frame = runCatching { frameAt(uriOf(id), timeMs, size) }
+                        .onFailure { Log.w(TAG, "frameAt gagal", it) }
+                        .getOrNull()
+                    main.post { result.success(frame) }
+                }
+            }
             "cut" -> cut(call, result)
             "progress" -> result.success(progress())
             "cancel" -> {
@@ -84,33 +96,51 @@ class ClipCutterHandler(private val activity: Activity) : MethodChannel.MethodCa
                 ?.toLongOrNull() ?: return emptyList()
             return (0 until count).mapNotNull { i ->
                 val timeUs = ((i + 0.5) / count * durationMs * 1000).toLong()
-                val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                    retriever.getScaledFrameAtTime(
-                        timeUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        size,
-                        size,
-                    )
-                } else {
-                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?.let { full ->
-                            val scale = size.toFloat() / maxOf(full.width, full.height)
-                            Bitmap.createScaledBitmap(
-                                full,
-                                maxOf(1, (full.width * scale).toInt()),
-                                maxOf(1, (full.height * scale).toInt()),
-                                true,
-                            ).also { if (it !== full) full.recycle() }
-                        }
-                } ?: return@mapNotNull null
-                ByteArrayOutputStream().use { out ->
-                    frame.compress(Bitmap.CompressFormat.JPEG, 80, out)
-                    frame.recycle()
-                    out.toByteArray()
-                }
+                extractScaledFrame(retriever, timeUs, size)
             }
         } finally {
             retriever.release()
+        }
+    }
+
+    private fun frameAt(uri: Uri, timeMs: Long, size: Int): ByteArray? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(activity, uri)
+            extractScaledFrame(retriever, timeMs.coerceAtLeast(0L) * 1000L, size)
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private fun extractScaledFrame(
+        retriever: MediaMetadataRetriever,
+        timeUs: Long,
+        size: Int,
+    ): ByteArray? {
+        val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            retriever.getScaledFrameAtTime(
+                timeUs,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                size,
+                size,
+            )
+        } else {
+            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?.let { full ->
+                    val scale = size.toFloat() / maxOf(full.width, full.height)
+                    Bitmap.createScaledBitmap(
+                        full,
+                        maxOf(1, (full.width * scale).toInt()),
+                        maxOf(1, (full.height * scale).toInt()),
+                        true,
+                    ).also { if (it !== full) full.recycle() }
+                }
+        } ?: return null
+        return ByteArrayOutputStream().use { out ->
+            frame.compress(Bitmap.CompressFormat.JPEG, 80, out)
+            frame.recycle()
+            out.toByteArray()
         }
     }
 

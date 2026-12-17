@@ -35,12 +35,12 @@ Semua pasangan teks lolos kontras 4.5:1.
 | media-scrim (custom) | rgba(0,0,0,.55) | sama | Badge durasi, latar ikon di atas foto |
 | on-media (custom) | #FFFFFF | sama | Teks/ikon di atas media |
 
-## Tipografi (Poppins, skala MD3)
+## Tipografi (Plus Jakarta Sans, skala MD3)
 
 | Style | Ukuran / tinggi baris / weight | Dipakai untuk |
 | --- | --- | --- |
 | headlineMedium | 28 / 36 / 500 | Cadangan (tidak dipakai untuk judul tab — tab utama memakai app bar kecil) |
-| titleLarge | 22 / 28 / 500 | Judul app bar (termasuk tab Gambar/Album/Cerita), judul sheet |
+| titleLarge | 22 / 28 / 500 | Judul app bar (termasuk tab Gambar/Album/Studio/Jelajah), judul sheet |
 | titleMedium | 16 / 24 / 500 | Header tanggal, judul section |
 | bodyLarge | 16 / 24 / 400 | Input cari, list |
 | bodyMedium | 14 / 20 / 400 | Teks isi, status kosong |
@@ -52,26 +52,28 @@ Semua pasangan teks lolos kontras 4.5:1.
 
 - Spasi: 4 (dalam komponen), 8, 12 (gap grid album), 16 (margin layar), 24 (antar section); gap grid foto 2.
 - Radius: xs 4 (thumbnail, badge), sm 8 (chip, menu), md 12 (kartu/cover album), lg 16 (FAB, sheet), xl 28 (nav bar mengambang, dialog), full (tombol, search bar, kapsul nav).
-- Bayangan: elevation-3 = `0 6 20 rgba(0,0,0,.14)` untuk nav bar mengambang.
+- Bayangan: elevation-3 halus = `0 4 16 rgba(0,0,0,.10)` untuk nav bar mengambang; kartu memakai tonal elevation (`surfaceContainerLow` / `surfaceContainer` / `secondaryContainer`) tanpa drop shadow tebal.
 
 ## Komponen per layar
 
 | Layar | Komponen |
 | --- | --- |
-| Gambar | App bar kecil menempel (judul + icon button Cari, Pilih), Search bar "Cari di Galeri atau #tag", filter chips (Semua, Video, Favorit, tag), header tanggal + jumlah item, grid 4 kolom (bisa pinch 3/4/5), badge durasi video, ikon hati favorit, fast scroller dengan label bulan |
-| Album | App bar kecil menempel (Buat), section "Album penting" + text button "Lihat semua", grid 3 kolom kartu (cover radius 12, nama + jumlah di bawah, ikon jenis di atas scrim), section "Album saya" dengan kartu grup bertumpuk |
-| Navigasi | Navigation bar MD3 versi mengambang: margin samping 40, bawah 16, tinggi 68, radius 28, `surfaceContainerHigh` + elevation-3; 3 destinasi berlabel; aktif = ikon terisi dalam kapsul 64×32 `primaryContainer` (indikator standar `NavigationBar` MD3); label aktif tebal `onSurface`, tidak aktif `onSurfaceVariant`. Konten tab mengalir di belakang bar (`Scaffold.extendBody`); tiap tab menambah ruang setinggi bar di akhir scroll |
+| Gambar | App bar kecil menempel (judul + icon button Cari, Pilih, Pengaturan), Search bar "Cari di Galeri atau #tag", filter chips pill penuh tonal (`StadiumBorder`, `surfaceContainerHigh` nonaktif / `secondaryContainer` aktif tanpa border), header tanggal + jumlah item, grid 4 kolom (bisa pinch 3/4/5), badge durasi video, ikon hati favorit, fast scroller dengan label bulan |
+| Album | App bar kecil menempel (Buat), section "Album penting" + text button "Lihat semua", grid 3 kolom kartu (cover radius 12, empty state ikon samar di tengah, nama + jumlah di bawah, ikon jenis di atas scrim), section "Album saya" dengan kartu grup bertumpuk |
+| Studio | Pusat kerja kreator: kartu Keranjang Klip aktif (menuju Checkout Klip), akses cepat Kolase Foto, riwayat Klip & GIF terbaru |
+| Jelajah | Eksplorasi & utilitas: Lanjut Tonton (persiapan Fase 8), carousel Cerita, daftar cepat `#Tag`, Sampah, dan Pengaturan |
+| Navigasi | Navigation bar MD3 versi mengambang: margin samping 20, bawah 16, tinggi 68, radius 28, `surfaceContainerHigh` + elevation-3 halus; 4 destinasi berlabel (Gambar, Album, Studio, Jelajah); aktif = ikon terisi (`fill: 1, weight: 600`) dalam kapsul 64×32 `secondaryContainer`; label aktif semi-bold `onSurface`, tidak aktif `onSurfaceVariant`. Konten tab mengalir di belakang bar (`Scaffold.extendBody`); tiap tab menambah ruang setinggi bar di akhir scroll |
 | Pilih banyak | Top app bar kontekstual, checkbox di sudut thumbnail, bottom toolbar |
 | GIF / kolase | Full screen, segmented button (Maju/Mundur/Keduanya), slider (border), linear progress + Batal |
 | Hapus | Dialog konfirmasi → Snackbar "Urungkan" |
 
-## Ikon (Material Symbols Rounded, opsz 24, wght 400, grade 0)
+## Ikon (Material Symbols Rounded, opsz 24, wght 500 default / 600 aktif, grade 0)
 
-Tidak aktif = outlined (fill 0); aktif/toggle on = filled (fill 1).
+Tidak aktif = outlined (fill 0, weight 500); aktif/toggle on = filled (fill 1, weight 600). Ikon bawaan favorit, kamera, screenshot, GIF, klip, video, plus, dan search dipertahankan; ikon tab bawah (Studio `movie_edit`, Jelajah `explore`) dan ikon utilitas lainnya memakai Material Symbols Rounded MD3.
 
 | Aksi | Ikon |
 | --- | --- |
-| Tab Gambar / Album / Cerita | photo_library / photo_album / auto_awesome |
+| Tab Gambar / Album / Studio / Jelajah | photo_library / photo_album / movie_edit / explore |
 | Cari, Tambah, Lainnya | search, add, more_vert |
 | Favorit (toggle) | favorite |
 | Hapus, Bagikan, Edit | delete, share, edit |
@@ -83,8 +85,8 @@ Tidak aktif = outlined (fill 0); aktif/toggle on = filled (fill 1).
 
 ## Implementasi Flutter
 
-- Paket ikon: `material_symbols_icons` (varian Rounded = akhiran `_rounded`, mis. `Symbols.photo_library_rounded`; `Icon(..., fill: 1)` saat aktif). Fallback: `Icons.*_rounded` / `Icons.*_outlined`.
-- Font: **Poppins** dibundel di `assets/fonts` (didaftarkan di `pubspec.yaml` per weight: 400, 400 italic, 500, 600, 700). Tanpa `google_fonts` (aplikasi harus jalan offline). Setiap style memakai `leadingDistribution: TextLeadingDistribution.even` agar teks Poppins di tengah vertikal di chip/tombol; ukuran dan tinggi baris tetap dari tabel tipografi.
+- Paket ikon: `material_symbols_icons` (varian Rounded = akhiran `_rounded`, mis. `Symbols.photo_library_rounded`; `Icon(..., fill: 1, weight: 600)` saat aktif, `weight: 500, opticalSize: 24` default). Fallback: `Icons.*_rounded` / `Icons.*_outlined`.
+- Font: **Plus Jakarta Sans** dibundel di `assets/fonts/plus-jakarta-sans/` (didaftarkan di `pubspec.yaml` per weight: 400, 500, 600, 700 + italic; mudah ditukar lewat `AppTheme.fontFamily`). Tanpa `google_fonts` (aplikasi harus jalan offline). Setiap style memakai `leadingDistribution: TextLeadingDistribution.even` agar teks di tengah vertikal di chip/tombol; ukuran dan tinggi baris tetap dari tabel tipografi.
 - Bottom bar: `NavigationBar` bawaan dibungkus wadah mengambang (lihat Komponen → Navigasi).
 - `ColorScheme` dibuat **eksplisit** dari tabel di atas (bukan `fromSeed`), agar palet netral tidak tercampur warna seed:
 

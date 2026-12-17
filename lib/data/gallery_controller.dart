@@ -564,6 +564,10 @@ class GalleryController extends ChangeNotifier {
     return _repository.assetsForAlbum(album, page: page);
   }
 
+  /// Satu halaman foto saja (dipakai pemilih kolase cepat di Studio).
+  Future<List<AssetEntity>> loadPhotoPage(int page) =>
+      _repository.loadPage(RequestType.image, page);
+
   @override
   void dispose() {
     MediaEdit.changes.removeListener(refreshNow);

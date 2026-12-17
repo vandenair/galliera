@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 ///
 /// Kerangka MD3, skin netral minimalis dengan satu aksen (`primary`).
 abstract final class AppTheme {
-  static const fontFamily = 'Poppins';
+  /// Family aktif; aset dimuat dari `assets/fonts/plus-jakarta-sans/`.
+  static const fontFamily = 'PlusJakartaSans';
 
   static ThemeData light() => _build(_lightScheme);
   static ThemeData dark() => _build(_darkScheme);
@@ -122,6 +123,12 @@ abstract final class AppTheme {
 
     return base.copyWith(
       scaffoldBackgroundColor: scheme.surface,
+      iconTheme: IconThemeData(
+        size: 24,
+        weight: 500,
+        opticalSize: 24,
+        color: scheme.onSurface,
+      ),
       extensions: [
         scheme.brightness == Brightness.dark
             ? GallieraColors.dark
@@ -135,6 +142,12 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
         titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface),
+        iconTheme: IconThemeData(
+          size: 24,
+          weight: 500,
+          opticalSize: 24,
+          color: scheme.onSurface,
+        ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: AppSizes.navBarHeight,
@@ -142,13 +155,13 @@ abstract final class AppTheme {
         backgroundColor: scheme.surfaceContainerHigh,
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
-        indicatorColor: scheme.primaryContainer,
+        indicatorColor: scheme.secondaryContainer,
         indicatorShape: const StadiumBorder(),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return text.labelMedium?.copyWith(
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
           );
         }),
@@ -156,8 +169,10 @@ abstract final class AppTheme {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
             size: 24,
+            weight: selected ? 600 : 500,
+            opticalSize: 24,
             color: selected
-                ? scheme.onPrimaryContainer
+                ? scheme.onSecondaryContainer
                 : scheme.onSurfaceVariant,
           );
         }),
@@ -178,18 +193,19 @@ abstract final class AppTheme {
         shape: const WidgetStatePropertyAll(StadiumBorder()),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: scheme.surface,
-        selectedColor: scheme.primaryContainer,
-        checkmarkColor: scheme.onPrimaryContainer,
+        backgroundColor: scheme.surfaceContainerHigh,
+        selectedColor: scheme.secondaryContainer,
+        checkmarkColor: scheme.onSecondaryContainer,
         labelStyle: text.labelLarge?.copyWith(color: scheme.onSurface),
-        side: WidgetStateBorderSide.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? BorderSide.none
-              : BorderSide(color: scheme.outline),
+        secondaryLabelStyle: text.labelLarge?.copyWith(
+          color: scheme.onSecondaryContainer,
         ),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(AppRadius.sm)),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
         ),
+        side: BorderSide.none,
+        shape: const StadiumBorder(),
       ),
       cardTheme: CardThemeData(
         elevation: 0,
@@ -316,15 +332,15 @@ abstract final class AppRadius {
 /// Ukuran komponen khusus.
 abstract final class AppSizes {
   static const navBarHeight = 68.0;
-  static const navBarSideMargin = 40.0;
+  static const navBarSideMargin = 20.0;
   static const navBarBottomMargin = 16.0;
 }
 
-/// Bayangan — hanya untuk elemen mengambang.
+/// Bayangan — hanya untuk elemen mengambang (halus).
 abstract final class AppShadows {
-  /// elevation-3: `0 6 20 rgba(0,0,0,.14)`.
+  /// elevation-3 halus: `0 4 16 rgba(0,0,0,.10)`.
   static const elevation3 = [
-    BoxShadow(color: Color(0x24000000), offset: Offset(0, 6), blurRadius: 20),
+    BoxShadow(color: Color(0x1A000000), offset: Offset(0, 4), blurRadius: 16),
   ];
 }
 

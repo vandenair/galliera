@@ -10,7 +10,6 @@ import '../../data/media_folder.dart';
 import '../../widgets/permission_view.dart';
 import '../album_groups/album_group_scope.dart';
 import '../album_groups/group_member_picker_page.dart';
-import '../settings/settings_page.dart';
 import '../trash/trash_flow.dart';
 import '../trash/trash_page.dart';
 import '../virtual_albums/album_name_dialog.dart';
@@ -271,18 +270,6 @@ class AlbumsPage extends StatelessWidget {
               ),
             ],
             const _TrashRow(),
-            SliverToBoxAdapter(
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.lg,
-                ),
-                leading: const Icon(Symbols.settings_rounded),
-                title: const Text('Pengaturan'),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const SettingsPage()),
-                ),
-              ),
-            ),
             // Ruang nav bar mengambang (Scaffold shell extendBody).
             SliverToBoxAdapter(
               child: SizedBox(

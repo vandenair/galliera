@@ -35,12 +35,24 @@ enum _Handle { start, end }
 /// video baru di folder Klip. Halaman tetap terbuka setelah simpan agar bisa
 /// memotong lagi / membagikan klip terakhir. Selalu gelap, seperti viewer.
 class ClipEditorPage extends StatefulWidget {
-  const ClipEditorPage({super.key, required this.asset, this.initialStart});
+  const ClipEditorPage({
+    super.key,
+    required this.asset,
+    this.initialStart,
+    this.initialEnd,
+    this.pickRangeOnly = false,
+  });
 
   final AssetEntity asset;
 
-  /// Awal rentang ("Potong dari sini" di pemutar); null = awal video.
+  /// Awal rentang ("Potong dari sini" di pemutar / edit keranjang); null = awal video.
   final Duration? initialStart;
+
+  /// Akhir rentang (dipakai saat edit rentang dari Checkout Klip); null = akhir video.
+  final Duration? initialEnd;
+
+  /// Jika true, hanya memilih & mengembalikan `(start, end)` tanpa merender file.
+  final bool pickRangeOnly;
 
   @override
   State<ClipEditorPage> createState() => _ClipEditorPageState();
@@ -155,10 +167,13 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       Duration.zero,
       latestStart,
     );
+    final end = widget.initialEnd != null
+        ? _clamp(widget.initialEnd!, start + _minLength, d)
+        : d;
     setState(() {
       _total = d;
       _start = _initialStart = start;
-      _end = _initialEnd = d;
+      _end = _initialEnd = end;
       _ready = true;
     });
     _requestSeek(start);
@@ -279,6 +294,13 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   // ---------------------------------------------------------------------------
   // Simpan
   // ---------------------------------------------------------------------------
+
+  Future<void> _applyRange() async {
+    if (!_ready || _busy) return;
+    await _player.pause();
+    if (!mounted) return;
+    Navigator.of(context).pop((_start, _end));
+  }
 
   Future<void> _save() async {
     final path = _path;
@@ -423,9 +445,9 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
             tooltip: 'Tutup',
             onPressed: () => Navigator.of(context).maybePop(),
           ),
-          title: const Text('Potong klip'),
+          title: Text(widget.pickRangeOnly ? 'Edit rentang klip' : 'Potong klip'),
           actions: [
-            if (_lastSaved != null)
+            if (!widget.pickRangeOnly && _lastSaved != null)
               IconButton(
                 tooltip: 'Bagikan klip terakhir',
                 icon: const Icon(Symbols.share_rounded),
@@ -434,8 +456,10 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
             Padding(
               padding: const EdgeInsets.only(right: AppSpacing.sm),
               child: FilledButton(
-                onPressed: !_ready || _busy || _alreadySaved ? null : _save,
-                child: const Text('Simpan'),
+                onPressed: widget.pickRangeOnly
+                    ? (!_ready || _busy ? null : _applyRange)
+                    : (!_ready || _busy || _alreadySaved ? null : _save),
+                child: Text(widget.pickRangeOnly ? 'Terapkan' : 'Simpan'),
               ),
             ),
           ],
@@ -665,38 +689,41 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
           ],
         ),
       ),
-      const SizedBox(height: AppSpacing.sm),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-        child: SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<ClipMode>(
-            segments: const [
-              ButtonSegment(value: ClipMode.precise, label: Text('Presisi')),
-              ButtonSegment(value: ClipMode.fast, label: Text('Cepat')),
-            ],
-            selected: {_mode},
-            showSelectedIcon: false,
-            onSelectionChanged: _busy
-                ? null
-                : (value) {
-                    HapticFeedback.selectionClick();
-                    setState(() => _mode = value.first);
-                  },
+      if (!widget.pickRangeOnly) ...[
+        const SizedBox(height: AppSpacing.sm),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<ClipMode>(
+              segments: const [
+                ButtonSegment(value: ClipMode.precise, label: Text('Presisi')),
+                ButtonSegment(value: ClipMode.fast, label: Text('Cepat')),
+              ],
+              selected: {_mode},
+              showSelectedIcon: false,
+              onSelectionChanged: _busy
+                  ? null
+                  : (value) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _mode = value.first);
+                    },
+            ),
           ),
         ),
-      ),
-      const SizedBox(height: AppSpacing.xs),
-      Text(
-        _mode == ClipMode.precise
-            ? 'Tepat di frame yang dipilih'
-            : 'Tanpa render · bisa meleset ±1–2 detik',
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: scheme.onSurfaceVariant,
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          _mode == ClipMode.precise
+              ? 'Tepat di frame yang dipilih'
+              : 'Tanpa render · bisa meleset ±1–2 detik',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
         ),
-      ),
-      const SizedBox(height: AppSpacing.sm),
-      _buildRenderPanel(context),
+        const SizedBox(height: AppSpacing.sm),
+        _buildRenderPanel(context),
+      ] else
+        const SizedBox(height: AppSpacing.lg),
     ];
   }
 
