@@ -24,6 +24,7 @@ import 'features/shell/gallery_shell.dart';
 import 'features/tags/tag_sheet.dart';
 import 'features/trash/trash_flow.dart';
 import 'features/virtual_albums/virtual_album_scope.dart';
+import 'widgets/asset_tile.dart' show ThumbnailCache;
 
 class GallieraApp extends StatefulWidget {
   const GallieraApp({super.key});
@@ -59,6 +60,10 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Batasi imageCache Flutter agar tidak menumpuk di perangkat ber-RAM ketat.
+    final imageCache = PaintingBinding.instance.imageCache;
+    imageCache.maximumSize = 250;
+    imageCache.maximumSizeBytes = 70 << 20;
     // Favorit dimuat sekali (paralel dengan galeri); cover kartu Favorit
     // dimuat ulang setelah izin galeri pasti ada.
     final favoritesLoaded = _favorites.load();
@@ -110,7 +115,17 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _controller.refreshOnResume();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // Pangkas cache gambar di RAM saat keluar ke Home agar proses tidak
+      // mudah dimatikan OS / LMK.
+      final imageCache = PaintingBinding.instance.imageCache;
+      imageCache.clear();
+      imageCache.clearLiveImages();
+      ThumbnailCache.trimTo(60);
+    } else if (state == AppLifecycleState.resumed) {
+      _controller.refreshOnResume();
+    }
   }
 
   @override

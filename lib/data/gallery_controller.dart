@@ -203,6 +203,10 @@ class GalleryController extends ChangeNotifier {
   static const _gridColumnsKey = 'grid_columns_v1';
   int gridColumns = 4;
 
+  /// Notifier khusus jumlah kolom agar grid album tidak ikut rebuild oleh
+  /// notifikasi controller lain (ISU-011).
+  final ValueNotifier<int> gridColumnsNotifier = ValueNotifier<int>(4);
+
   /// Pengelompokan tanggal di halaman isi album (Hari/Bulan/Tahun),
   /// diingat di preferensi lokal.
   static const _albumGroupingKey = 'album_date_grouping_v1';
@@ -303,6 +307,12 @@ class GalleryController extends ChangeNotifier {
 
   bool _listening = false;
   bool _recheckingPermission = false;
+  bool _dirtySinceRefresh = false;
+  bool _checkingResume = false;
+  DateTime? _lastResumeCheckAt;
+  int? _lastKnownCount;
+  String? _lastKnownTopId;
+  int? _lastKnownTopModified;
 
   /// Kembali dari Pengaturan dengan status `denied`: cek izin tanpa dialog.
   Future<void> _recheckPermission() async {
@@ -336,6 +346,7 @@ class GalleryController extends ChangeNotifier {
   // Dipanggil oleh PhotoManager tiap galeri berubah. Di-debounce supaya
   // simpan satu file tidak menyebabkan reload berkali-kali.
   void _onLibraryChanged() {
+    _dirtySinceRefresh = true;
     _changeDebounce?.cancel();
     _changeDebounce = Timer(const Duration(milliseconds: 1000), () {
       // silent: jangan set status loading supaya grid tidak flicker,
@@ -344,16 +355,56 @@ class GalleryController extends ChangeNotifier {
     });
   }
 
-  /// Aplikasi kembali ke depan: selama di latar belakang file bisa dihapus
-  /// atau ditambah aplikasi lain. Refresh langsung (silent) tanpa menunggu
-  /// debounce, agar grid tidak sempat menampilkan item yang sudah tidak ada.
-  /// Diabaikan saat bootstrap (dialog izin juga memicu resume).
+  /// Aplikasi kembali ke depan: lakukan dirty check ringan dulu agar tidak
+  /// mengulang query penuh MediaStore setiap kali keluar-masuk ke Home.
   void refreshOnResume() {
     if (status == GalleryStatus.denied) {
       unawaited(_recheckPermission());
       return;
     }
-    refreshNow();
+    if (status != GalleryStatus.ready && status != GalleryStatus.empty) {
+      return;
+    }
+    if (_dirtySinceRefresh) {
+      refreshNow();
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastResumeCheckAt != null &&
+        now.difference(_lastResumeCheckAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastResumeCheckAt = now;
+    unawaited(_checkAndRefreshIfDirty());
+  }
+
+  Future<void> _checkAndRefreshIfDirty() async {
+    if (_checkingResume) return;
+    _checkingResume = true;
+    try {
+      final all = allAlbum;
+      if (all == null) {
+        refreshNow();
+        return;
+      }
+      final results = await Future.wait<Object?>([
+        all.assetCountAsync,
+        all.getAssetListRange(start: 0, end: 1),
+      ]);
+      final count = results[0] as int;
+      final top = (results[1] as List<AssetEntity>).firstOrNull;
+      final changed =
+          (_lastKnownCount != null && count != _lastKnownCount) ||
+          top?.id != _lastKnownTopId ||
+          top?.modifiedDateSecond != _lastKnownTopModified;
+      if (changed) {
+        refreshNow();
+      }
+    } catch (_) {
+      refreshNow();
+    } finally {
+      _checkingResume = false;
+    }
   }
 
   /// Muat ulang sekarang (silent), tanpa menunggu debounce change listener.
@@ -381,6 +432,10 @@ class GalleryController extends ChangeNotifier {
         await _reloadFeed(type, notify: false);
       }
       status = recents.isEmpty ? GalleryStatus.empty : GalleryStatus.ready;
+      _dirtySinceRefresh = false;
+      final top = recents.firstOrNull;
+      _lastKnownTopId = top?.id;
+      _lastKnownTopModified = top?.modifiedDateSecond;
     } catch (error) {
       _fail(error);
     }
@@ -431,6 +486,10 @@ class GalleryController extends ChangeNotifier {
       _importantFolders = null;
       videoAlbum = video;
       videoSummary = video == null ? null : results[1] as AlbumSummary;
+      final all = allAlbum;
+      if (all != null) {
+        _lastKnownCount = albumSummaries[all.id]?.count;
+      }
       notifyListeners();
     } catch (e) {
       debugPrint('Muat ringkasan album gagal: $e');
@@ -474,6 +533,7 @@ class GalleryController extends ChangeNotifier {
       final saved = prefs.getInt(_gridColumnsKey);
       if (saved != null) {
         gridColumns = saved.clamp(minGridColumns, maxGridColumns);
+        gridColumnsNotifier.value = gridColumns;
       }
       final grouping = prefs.getString(_albumGroupingKey);
       albumGrouping = DateGrouping.values.firstWhere(
@@ -503,6 +563,7 @@ class GalleryController extends ChangeNotifier {
     final next = value.clamp(minGridColumns, maxGridColumns);
     if (next == gridColumns) return;
     gridColumns = next;
+    gridColumnsNotifier.value = next;
     notifyListeners();
     unawaited(() async {
       try {
@@ -574,6 +635,7 @@ class GalleryController extends ChangeNotifier {
     _changeDebounce?.cancel();
     _searchDebounce?.cancel();
     libraryChanges.dispose();
+    gridColumnsNotifier.dispose();
     _repository.dispose();
     super.dispose();
   }

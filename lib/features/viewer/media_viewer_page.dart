@@ -1323,7 +1323,7 @@ class _VideoPage extends StatefulWidget {
   State<_VideoPage> createState() => _VideoPageState();
 }
 
-class _VideoPageState extends State<_VideoPage> {
+class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   Player? _player;
   VideoController? _controller;
   bool _ready = false;
@@ -1383,7 +1383,17 @@ class _VideoPageState extends State<_VideoPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.playing) _startPlayback();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _saveWatchProgress(force: true);
+      _player?.pause();
+    }
   }
 
   @override
@@ -1624,6 +1634,7 @@ class _VideoPageState extends State<_VideoPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _saveWatchProgress(force: true);
     _resumeBannerTimer?.cancel();
     _openTimeout?.cancel();

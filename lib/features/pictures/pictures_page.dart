@@ -63,6 +63,29 @@ class _PicturesPageState extends State<PicturesPage>
   late final AnimationController _fade;
   late final Animation<double> _fadeCurve;
 
+  // Memoize hasil pengelompokan grid agar tidak dihitung ulang tiap
+  // notifyListeners() ketika daftar `assets` tidak berubah (ISU-011).
+  List<AssetEntity>? _memoAssets;
+  List<DateSection> _memoSections = const [];
+  Map<String, int> _memoAssetIndex = const {};
+  List<String> _memoUniverse = const [];
+  List<Map<String, int>> _memoSectionIndexMaps = const [];
+
+  void _syncMemo(List<AssetEntity> assets) {
+    if (identical(assets, _memoAssets)) return;
+    _memoAssets = assets;
+    final sections = GalleryGrouping.byDay(assets);
+    _memoSections = sections;
+    _memoAssetIndex = {
+      for (var i = 0; i < assets.length; i++) assets[i].id: i,
+    };
+    _memoUniverse = [for (final a in assets) a.id];
+    _memoSectionIndexMaps = [
+      for (final s in sections)
+        {for (var i = 0; i < s.assets.length; i++) s.assets[i].id: i},
+    ];
+  }
+
   @override
   void initState() {
     super.initState();
@@ -367,16 +390,15 @@ class _PicturesPageState extends State<PicturesPage>
               controller.filterLoading ||
               (assets.isEmpty && controller.searchPending);
         }
-        final sections = GalleryGrouping.byDay(assets);
+        _syncMemo(assets);
+        final sections = _memoSections;
         final limited = controller.permission?.isLimited ?? false;
 
         // Peta id -> index agar buka viewer tidak pakai indexOf O(n) tiap tap
-        final assetIndex = <String, int>{
-          for (var i = 0; i < assets.length; i++) assets[i].id: i,
-        };
+        final assetIndex = _memoAssetIndex;
 
         final columns = controller.gridColumns;
-        selection.universe = [for (final a in assets) a.id];
+        selection.universe = _memoUniverse;
 
         return PinchGridColumns(
           columns: columns,
@@ -401,6 +423,7 @@ class _PicturesPageState extends State<PicturesPage>
               child: CustomScrollView(
                 controller: _scroll,
                 physics: physics,
+                cacheExtent: 900.0,
                 slivers: [
                   // Hanya bilah atas yang mendengarkan seleksi (bukan grid).
                   ListenableBuilder(
@@ -531,16 +554,16 @@ class _PicturesPageState extends State<PicturesPage>
                             ),
                           )
                         else
-                          for (final section in sections) ...[
+                          for (var sIdx = 0; sIdx < sections.length; sIdx++) ...[
                             SliverToBoxAdapter(
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: AppSpacing.lg,
                                 ),
                                 child: SectionHeader(
-                                  title: section.label,
+                                  title: sections[sIdx].label,
                                   trailing: Text(
-                                    '${section.assets.length} item',
+                                    '${sections[sIdx].assets.length} item',
                                     style: Theme.of(context)
                                         .textTheme
                                         .labelMedium
@@ -566,7 +589,7 @@ class _PicturesPageState extends State<PicturesPage>
                                     ),
                                 delegate: SliverChildBuilderDelegate(
                                   (context, index) {
-                                    final asset = section.assets[index];
+                                    final asset = sections[sIdx].assets[index];
                                     return AssetTile(
                                       key: ValueKey(asset.id),
                                       asset: asset,
@@ -580,17 +603,14 @@ class _PicturesPageState extends State<PicturesPage>
                                             ),
                                     );
                                   },
-                                  childCount: section.assets.length,
-                                  // Cocokkan tile lama ke posisi baru lewat key, jadi
-                                  // thumbnail tidak dimuat ulang saat list bergeser
-                                  // (mis. screenshot baru masuk di urutan paling atas).
-                                  findChildIndexCallback: (key) {
-                                    final id = (key as ValueKey<String>).value;
-                                    final i = section.assets.indexWhere(
-                                      (a) => a.id == id,
-                                    );
-                                    return i >= 0 ? i : null;
-                                  },
+                                  childCount: sections[sIdx].assets.length,
+                                  // Cocokkan tile lama ke posisi baru lewat key
+                                  // dalam O(1), jadi thumbnail tidak dimuat
+                                  // ulang saat list bergeser.
+                                  findChildIndexCallback: (key) =>
+                                      _memoSectionIndexMaps[sIdx][(key
+                                              as ValueKey<String>)
+                                          .value],
                                 ),
                               ),
                             ),

@@ -495,7 +495,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
             // Ikon hati di tile mendengarkan store sendiri.
             : ListenableBuilder(
-                listenable: Listenable.merge([controller, ?_sortStore]),
+                listenable: Listenable.merge([
+                  controller.gridColumnsNotifier,
+                  ?_sortStore,
+                ]),
                 builder: (context, _) {
                   final sortStore = _sortStore;
                   final sortMode =
@@ -532,6 +535,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                         child: CustomScrollView(
                           controller: _scroll,
                           physics: physics,
+                          cacheExtent: 900.0,
                           slivers: [
                             if (flatMode)
                               ListenableBuilder(

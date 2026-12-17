@@ -68,6 +68,17 @@ abstract final class ThumbnailCache {
       _entries.remove(_entries.keys.first); // buang yang paling lama
     }
   }
+
+  /// Pangkas jumlah entri LRU menjadi maksimal [maxEntries] (dipanggil saat
+  /// aplikasi masuk ke latar belakang).
+  static void trimTo(int maxEntries) {
+    final target = maxEntries < 0 ? 0 : maxEntries;
+    while (_entries.length > target) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  static void clear() => _entries.clear();
 }
 
 class _AssetTileState extends State<AssetTile> {
@@ -165,19 +176,35 @@ class _AssetTileState extends State<AssetTile> {
     final isVideo = widget.asset.type == AssetType.video;
     final selection = widget.selection;
 
-    final tile = Material(
-      // Placeholder polos (tanpa spinner per tile) sesuai DESIGN.md.
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(widget.radius),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: widget.onTap,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (_bytes != null)
-              Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true)
-            else if (_failed)
+    final tile = RepaintBoundary(
+      child: Material(
+        // Placeholder polos (tanpa spinner per tile) sesuai DESIGN.md.
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(widget.radius),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: widget.onTap,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_bytes != null)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final dpr = MediaQuery.devicePixelRatioOf(context);
+                    final decodeSize =
+                        constraints.maxWidth.isFinite &&
+                            constraints.maxWidth > 0
+                        ? (constraints.maxWidth * dpr).round().clamp(96, 400)
+                        : null;
+                    return Image.memory(
+                      _bytes!,
+                      fit: BoxFit.cover,
+                      cacheWidth: decodeSize,
+                      gaplessPlayback: true,
+                    );
+                  },
+                )
+              else if (_failed)
               Icon(
                 isVideo ? Symbols.movie_rounded : Symbols.broken_image_rounded,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -220,7 +247,8 @@ class _AssetTileState extends State<AssetTile> {
                 bottom: 0,
                 child: _WatchProgressBar(assetId: widget.asset.id),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
