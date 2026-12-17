@@ -73,6 +73,10 @@ class CustomVideoControls extends StatefulWidget {
   /// Menu ⋮ "Potong dari sini": buka Potong klip mulai dari posisi ini.
   final ValueChanged<Duration>? onTrimFrom;
 
+  /// Putar otomatis video berikutnya di album (Fase 8); null = bukan dari album.
+  final bool? autoPlayNext;
+  final VoidCallback? onToggleAutoPlayNext;
+
   const CustomVideoControls({
     super.key,
     required this.assetId,
@@ -97,6 +101,8 @@ class CustomVideoControls extends StatefulWidget {
     required this.frameKey,
     required this.videoRect,
     this.onTrimFrom,
+    this.autoPlayNext,
+    this.onToggleAutoPlayNext,
   });
 
   @override
@@ -1105,6 +1111,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             loop ? PlaylistMode.none : PlaylistMode.single,
           );
           if (mounted) setState(() {});
+        } else if (value == 'auto_next') {
+          widget.onToggleAutoPlayNext?.call();
         } else if (value == 'cinematic') {
           _toggleCinematic();
           return;
@@ -1123,6 +1131,12 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           checked: loop,
           child: const Text('Putar ulang'),
         ),
+        if (widget.autoPlayNext != null && widget.onToggleAutoPlayNext != null)
+          CheckedPopupMenuItem(
+            value: 'auto_next',
+            checked: widget.autoPlayNext!,
+            child: const Text('Putar otomatis berikutnya'),
+          ),
         if (!landscape)
           CheckedPopupMenuItem(
             value: 'cinematic',

@@ -48,7 +48,7 @@ Konvensi jalur:
 | 6 | Fitur | Mode Sinematik, mode kunci, alat clipper & Editor video "CapCut lite" | Sedang berjalan — 6a Bagian 1 (Mode Sinematik di pemutar: 3 status MATI/AKTIF/DITANGGUHKAN, koreografi 500/350/150 ms, sensor rotasi, Kunci orientasi, DB v8 `cinematic_segments` + logika otomatis) selesai, lolos uji HP |
 | R5 | R | Review Fase 6: editor video & mode sinematik | Dijadwalkan setelah Fase 6 |
 | 7 | Fitur | Keranjang klip di pemutar | Selesai (lolos uji HP) |
-| 8 | Fitur | Maraton album | Belum dikerjakan |
+| 8 | Fitur | Maraton album | Selesai (lolos uji HP) |
 
 ## Fase 1 — Tema dan video
 

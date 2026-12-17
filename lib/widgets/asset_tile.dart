@@ -7,6 +7,7 @@ import '../core/theme/app_theme.dart';
 import '../data/clip_origin_store.dart';
 import '../data/favorites_store.dart';
 import '../data/video_thumbs.dart';
+import '../data/watch_progress_store.dart';
 import '../features/selection/drag_select_region.dart';
 import '../features/selection/selection_controller.dart';
 
@@ -211,6 +212,13 @@ class _AssetTileState extends State<AssetTile> {
                   selection: selection,
                   assetId: widget.asset.id,
                 ),
+              ),
+            if (isVideo && widget.showDuration)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _WatchProgressBar(assetId: widget.asset.id),
               ),
           ],
         ),
@@ -482,6 +490,46 @@ class _DurationBadge extends StatelessWidget {
           Text(text, style: style),
         ],
       ),
+    );
+  }
+}
+
+/// Bilah progres 3 dp warna `primary` di sisi paling bawah thumbnail video
+/// yang pernah ditonton sebagian (Fase 8 — Lanjut Tonton).
+class _WatchProgressBar extends StatelessWidget {
+  const _WatchProgressBar({required this.assetId});
+
+  final String assetId;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = WatchProgressScope.maybeOf(context);
+    if (store == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final progress = store.progressOf(assetId);
+        if (progress == null || !progress.shouldResume) {
+          return const SizedBox.shrink();
+        }
+        return IgnorePointer(
+          child: SizedBox(
+            height: 3,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: Colors.black.withValues(alpha: 0.4)),
+                FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: progress.fraction,
+                  child: ColoredBox(color: scheme.primary),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/backup_codec.dart';
 import '../../data/backup_service.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
+import '../../data/watch_progress_store.dart';
 import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
@@ -55,59 +59,10 @@ class ExplorePage extends StatelessWidget {
           slivers: [
             const SliverAppBar(pinned: true, title: Text('Jelajah')),
 
-            // 1. Lanjut Tonton (persiapan Fase 8)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.sm,
-                AppSpacing.lg,
-                0,
-              ),
-              sliver: SliverToBoxAdapter(
-                child: Card(
-                  color: scheme.surfaceContainerLow,
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(AppRadius.md),
-                          ),
-                          child: Icon(
-                            Symbols.history_rounded,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Lanjut Tonton',
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Video ≥ 3 menit yang ditonton sebagian akan lanjut otomatis di sini (Fase 8).',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+            // 1. Lanjut Tonton (Fase 8)
+            _ContinueWatchingSection(
+              controller: controller,
+              favorites: favorites,
             ),
 
             // 2. Cerita (carousel horizontal)
@@ -441,6 +396,232 @@ class ExplorePage extends StatelessWidget {
                 height: AppSpacing.xl + MediaQuery.paddingOf(context).bottom,
               ),
             ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Seksi Lanjut Tonton di tab Jelajah: daftar horizontal video >= 3 menit
+/// yang memiliki progres tonton parsial (Fase 8).
+class _ContinueWatchingSection extends StatefulWidget {
+  const _ContinueWatchingSection({
+    required this.controller,
+    required this.favorites,
+  });
+
+  final GalleryController controller;
+  final FavoritesStore favorites;
+
+  @override
+  State<_ContinueWatchingSection> createState() =>
+      _ContinueWatchingSectionState();
+}
+
+class _ContinueWatchingSectionState extends State<_ContinueWatchingSection> {
+  final Map<String, AssetEntity?> _resolved = {};
+  final Set<String> _loading = {};
+
+  void _ensureAsset(String id) {
+    if (_resolved.containsKey(id) || _loading.contains(id)) return;
+    _loading.add(id);
+    unawaited(
+      AssetEntity.fromId(id)
+          .then((asset) {
+            if (mounted) setState(() => _resolved[id] = asset);
+          })
+          .catchError((_) {
+            if (mounted) setState(() => _resolved[id] = null);
+          })
+          .whenComplete(() => _loading.remove(id)),
+    );
+  }
+
+  static String _formatTime(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = WatchProgressScope.maybeOf(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    if (store == null) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final entries = store.recentEntries;
+        if (entries.isEmpty) {
+          return SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.sm,
+              AppSpacing.lg,
+              0,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Card(
+                color: scheme.surfaceContainerLow,
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                        ),
+                        child: Icon(
+                          Symbols.history_rounded,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Lanjut Tonton',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xs),
+                            Text(
+                              'Video ≥ 3 menit yang ditonton sebagian akan tampil di sini.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        for (final entry in entries) {
+          _ensureAsset(entry.assetId);
+        }
+        final active = [
+          for (final entry in entries)
+            if (_resolved[entry.assetId] != null)
+              (entry, _resolved[entry.assetId]!),
+        ];
+
+        return SliverMainAxisGroup(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.sm,
+                AppSpacing.lg,
+                AppSpacing.xs,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: Text(
+                  'Lanjut Tonton',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+            if (active.isEmpty)
+              const SliverToBoxAdapter(child: SizedBox(height: 8))
+            else
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 172,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.lg,
+                    ),
+                    itemCount: active.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(width: AppSpacing.md),
+                    itemBuilder: (context, index) {
+                      final (progress, asset) = active[index];
+                      void openVideo() {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => MediaViewerPage(
+                              assets: [for (final a in active) a.$2],
+                              initialIndex: index,
+                              favorites: widget.favorites,
+                              autoPlay: true,
+                            ),
+                          ),
+                        );
+                      }
+
+                      return SizedBox(
+                        width: 196,
+                        child: Card(
+                          color: scheme.surfaceContainerLow,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: openVideo,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: AssetTile(
+                                    key: ValueKey(asset.id),
+                                    asset: asset,
+                                    radius: 0,
+                                    onTap: openVideo,
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.all(AppSpacing.sm),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        asset.title ?? 'Video',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(color: scheme.onSurface),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${_formatTime(progress.position)} · sisa ${_formatTime(progress.remaining)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
           ],
         );
       },

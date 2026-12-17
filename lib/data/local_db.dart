@@ -19,7 +19,7 @@ class LocalDb {
     : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 9;
+  static const version = 10;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -171,6 +171,39 @@ class LocalDb {
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_clip_basket_pos '
         'ON clip_basket(position)',
+      );
+    },
+    // Maraton album (Fase 8): progres tonton video >= 3 menit & urutan per album.
+    10: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS watch_progress(
+          asset_id TEXT PRIMARY KEY,
+          position_ms INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_watch_progress_updated '
+        'ON watch_progress(updated_at DESC)',
+      );
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS album_sort_prefs(
+          album_key TEXT PRIMARY KEY,
+          mode TEXT NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS album_item_order(
+          album_key TEXT NOT NULL,
+          asset_id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          PRIMARY KEY(album_key, asset_id)
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_album_item_order_album '
+        'ON album_item_order(album_key)',
       );
     },
   };

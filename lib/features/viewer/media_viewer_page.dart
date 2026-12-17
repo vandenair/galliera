@@ -7,6 +7,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/media_edit.dart';
@@ -15,6 +16,7 @@ import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/video_thumbs.dart';
+import '../../data/watch_progress_store.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/cinematic_bars.dart';
 import '../../player/widgets/custom_video_control.dart';
@@ -37,11 +39,19 @@ class MediaViewerPage extends StatefulWidget {
     required this.initialIndex,
     required this.favorites,
     this.onLoadMore,
+    this.fromAlbum = false,
+    this.autoPlay = false,
   });
 
   final List<AssetEntity> assets;
   final int initialIndex;
   final FavoritesStore favorites;
+
+  /// True bila dibuka dari album/grup → aktifkan "Putar otomatis berikutnya" (Fase 8).
+  final bool fromAlbum;
+
+  /// True bila dibuka langsung untuk memutar (mis. dari kartu Lanjut Tonton).
+  final bool autoPlay;
 
   /// Muat halaman berikutnya dari daftar asal (mis. grid Gambar yang
   /// dipaging) lalu kembalikan daftar lengkap terbaru; null = tidak ada.
@@ -95,9 +105,17 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Kecerahan & volume; kecerahan dikembalikan saat viewer ditutup.
   final VideoAdjustController _adjust = VideoAdjustController();
 
-  // Coach mark gestur: sekali saat pemutar video pertama kali dibuka.
+  /// Coach mark gestur: sekali saat pemutar video pertama kali dibuka.
   bool _coachChecked = false;
   bool _coachVisible = false;
+
+  // --- Putar otomatis berikutnya (Fase 8) ---
+  static const _prefAutoPlayNext = 'auto_play_next_v1';
+  bool _autoPlayNext = true;
+  bool _enteringNextVideo = false;
+  Timer? _countdownTimer;
+  int? _nextCountdown;
+  (int, AssetEntity)? _nextVideoTarget;
 
   // Jarak aman stabil untuk kontrol video. Dalam mode imersif inset system
   // bar menjadi 0, lalu kembali saat bar muncul; memakai nilai terbesar yang
@@ -142,12 +160,96 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.addListener(_syncSystemUi);
     _barsVisible.addListener(_syncSystemUi);
     _cinematic.addListener(_syncSystemUi);
+    if (widget.autoPlay && _assets[_index].type == AssetType.video) {
+      _playerMode = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _maybeShowCoach();
+      });
+    }
+    if (widget.fromAlbum) {
+      unawaited(_loadAutoPlayPref());
+    }
     _syncSystemUi();
     _adjust.init();
     AmbientPrefs.load().then((value) {
       if (mounted) _ambient.value = value;
     });
     _maybeLoadMore();
+  }
+
+  Future<void> _loadAutoPlayPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(_prefAutoPlayNext);
+      if (saved != null && mounted) {
+        setState(() => _autoPlayNext = saved);
+      }
+    } catch (_) {}
+  }
+
+  void _toggleAutoPlayNext() {
+    final next = !_autoPlayNext;
+    setState(() => _autoPlayNext = next);
+    if (!next) _cancelAutoPlayCountdown();
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_prefAutoPlayNext, next);
+      } catch (_) {}
+    }());
+  }
+
+  int? _nextVideoIndex() {
+    for (var i = _index + 1; i < _assets.length; i++) {
+      if (_assets[i].type == AssetType.video) return i;
+    }
+    return null;
+  }
+
+  void _onVideoCompleted() {
+    if (!mounted || !widget.fromAlbum || !_autoPlayNext || !_playerMode) {
+      return;
+    }
+    _maybeLoadMore();
+    final nextIndex = _nextVideoIndex();
+    if (nextIndex == null) return;
+    _cancelAutoPlayCountdown();
+    setState(() {
+      _nextVideoTarget = (nextIndex, _assets[nextIndex]);
+      _nextCountdown = 5;
+    });
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final left = (_nextCountdown ?? 1) - 1;
+      if (left <= 0) {
+        timer.cancel();
+        _playNextVideo();
+      } else {
+        setState(() => _nextCountdown = left);
+      }
+    });
+  }
+
+  void _cancelAutoPlayCountdown() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    if (_nextCountdown != null || _nextVideoTarget != null) {
+      setState(() {
+        _nextCountdown = null;
+        _nextVideoTarget = null;
+      });
+    }
+  }
+
+  void _playNextVideo() {
+    final target = _nextVideoTarget;
+    _cancelAutoPlayCountdown();
+    if (target == null || !mounted) return;
+    _enteringNextVideo = true;
+    _pages.jumpToPage(target.$1);
   }
 
   Future<void> _maybeShowCoach() async {
@@ -164,6 +266,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   @override
   void dispose() {
+    _countdownTimer?.cancel();
     _savedThumbTimer?.cancel();
     _controlsVisible.removeListener(_syncSystemUi);
     _barsVisible.removeListener(_syncSystemUi);
@@ -265,6 +368,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Kembali dari pemutar ke preview item yang sama (frame terakhir).
   void _exitPlayer() {
     if (!_playerMode) return;
+    _cancelAutoPlayCountdown();
     _controlsVisible.value = false;
     final wasCinematic = _cinematic.value.active;
     _cinematic.value = const CinematicVisualState();
@@ -287,15 +391,18 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   void _onPageChanged(int value) {
     final wasPlayer = _playerMode;
+    final keepPlaying = _enteringNextVideo;
+    _enteringNextVideo = false;
+    _cancelAutoPlayCountdown();
     setState(() {
       _index = value;
-      // Item tujuan swipe selalu tampil sebagai preview.
-      _playerMode = false;
+      // Item tujuan swipe selalu tampil sebagai preview, kecuali lanjut otomatis.
+      _playerMode = keepPlaying && _assets[value].type == AssetType.video;
       _photoZoomed = false;
     });
     _controlsVisible.value = false;
     _cinematic.value = const CinematicVisualState();
-    if (wasPlayer) _barsVisible.value = true;
+    if (wasPlayer && !_playerMode) _barsVisible.value = true;
     _syncSystemUi();
     _maybeLoadMore();
   }
@@ -628,6 +735,11 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       safePadding: safePadding,
                       adjust: _adjust,
                       onTrimFrom: _openClipEditor,
+                      onCompleted: _onVideoCompleted,
+                      autoPlayNext: widget.fromAlbum ? _autoPlayNext : null,
+                      onToggleAutoPlayNext: widget.fromAlbum
+                          ? _toggleAutoPlayNext
+                          : null,
                     );
                   }
                   return _ImageView(
@@ -743,6 +855,19 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                     semanticLabel: 'Salinan tersimpan',
                   ),
                 ),
+              ),
+            ),
+          // Hitung mundur putar otomatis video berikutnya (Fase 8).
+          if (_playerMode && _nextVideoTarget != null && _nextCountdown != null)
+            Positioned(
+              left: AppSpacing.lg + safePadding.left,
+              right: AppSpacing.lg + safePadding.right,
+              bottom: AppSpacing.xl + safePadding.bottom,
+              child: _NextVideoCountdownBanner(
+                title: _nextVideoTarget!.$2.title ?? 'Video berikutnya',
+                secondsLeft: _nextCountdown!,
+                onPlayNow: _playNextVideo,
+                onCancel: _cancelAutoPlayCountdown,
               ),
             ),
           // Indikator kecerahan/volume (gestur & tombol volume fisik),
@@ -1164,12 +1289,22 @@ class _VideoPage extends StatefulWidget {
     required this.safePadding,
     required this.adjust,
     required this.onTrimFrom,
+    this.onCompleted,
+    this.autoPlayNext,
+    this.onToggleAutoPlayNext,
   });
 
   final AssetEntity asset;
 
   /// Menu ⋮ pemutar "Potong dari sini".
   final ValueChanged<Duration> onTrimFrom;
+
+  /// Callback saat pemutaran selesai tanpa loop (Fase 8).
+  final VoidCallback? onCompleted;
+
+  /// Toggle menu ⋮ "Putar otomatis berikutnya" saat dibuka dari album (Fase 8).
+  final bool? autoPlayNext;
+  final VoidCallback? onToggleAutoPlayNext;
 
   /// Halaman ini aktif dan sedang di mode pemutar.
   final bool playing;
@@ -1198,8 +1333,18 @@ class _VideoPageState extends State<_VideoPage> {
   bool _failed = false;
   StreamSubscription<String>? _errorSub;
   StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<bool>? _playingSub;
+  StreamSubscription<bool>? _completedSub;
   Timer? _openTimeout;
   String? _videoPath;
+
+  // --- Lanjut Tonton (Fase 8) ---
+  DateTime? _lastProgressSavedAt;
+  DateTime? _openedWithResumeAt;
+  bool _resumeApplied = false;
+  bool _wasPlaying = false;
+  String? _resumeBannerLabel;
+  Timer? _resumeBannerTimer;
 
   // --- Mode Sinematik per sesi video (MATI / AKTIF / DITANGGUHKAN) ---
   bool _manualCinematic = false;
@@ -1299,6 +1444,8 @@ class _VideoPageState extends State<_VideoPage> {
     // Keluar pemutar (kembali / swipe): jeda di frame terakhir & reset sesi
     // sinematik agar segmen otomatis aktif lagi bila video dibuka ulang.
     if (!widget.playing && oldWidget.playing) {
+      _saveWatchProgress(force: true);
+      _hideResumeBanner();
       _player?.pause();
       _stopPhysicalOrientationWatch();
       _resumeAfterRotateTimer?.cancel();
@@ -1317,7 +1464,24 @@ class _VideoPageState extends State<_VideoPage> {
       _player = player;
       _controller = VideoController(player);
       _errorSub = player.stream.error.listen(_onPlayerError);
-      _positionSub = player.stream.position.listen((_) => _syncAutoCinematic());
+      _positionSub = player.stream.position.listen((_) {
+        _syncAutoCinematic();
+        _saveWatchProgress();
+      });
+      _playingSub = player.stream.playing.listen((playing) {
+        if (_wasPlaying && !playing) {
+          _saveWatchProgress(force: true);
+        }
+        _wasPlaying = playing;
+      });
+      _completedSub = player.stream.completed.listen((done) {
+        if (!done) return;
+        if (player.state.playlistMode == PlaylistMode.single) return;
+        if (mounted) {
+          WatchProgressScope.maybeOf(context)?.clear(widget.asset.id);
+        }
+        widget.onCompleted?.call();
+      });
       _open();
     } else if (_ready) {
       _player!.play();
@@ -1340,18 +1504,89 @@ class _VideoPageState extends State<_VideoPage> {
     _openTimeout = Timer(const Duration(seconds: 8), () {
       if (!_hasVideo) _fail('timeout buka');
     });
+    final resume = _resumeTarget();
     try {
       // Buka dalam keadaan jeda, lalu play() eksplisit. Dengan
       // open(play: true), event `pause` dari mpv bisa datang terlambat dan
       // membuat state.playing = false padahal video berputar.
-      await _player!.open(Media(file.path), play: false);
+      // Teruskan `start: resume` langsung ke libmpv agar posisi lanjut
+      // diterapkan secara native tanpa race condition seek() setelah open().
+      await _player!.open(Media(file.path, start: resume), play: false);
     } catch (e) {
       _fail(e);
       return;
     }
     if (!mounted || _failed) return;
     setState(() => _ready = true);
-    if (widget.playing) await _player!.play();
+    if (resume != null) {
+      _resumeApplied = true;
+      _openedWithResumeAt = DateTime.now();
+      _lastProgressSavedAt = _openedWithResumeAt;
+      _showResumeBanner(resume);
+    }
+    if (widget.playing && mounted && !_failed) await _player!.play();
+  }
+
+  Duration? _resumeTarget() {
+    if (_resumeApplied || !mounted) return null;
+    final store = WatchProgressScope.maybeOf(context);
+    final saved = store?.progressOf(widget.asset.id);
+    if (saved == null || !saved.shouldResume) return null;
+    return saved.position;
+  }
+
+  void _showResumeBanner(Duration position) {
+    _resumeBannerTimer?.cancel();
+    final m = position.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = position.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final label = position.inHours > 0 ? '${position.inHours}:$m:$s' : '$m:$s';
+    setState(() => _resumeBannerLabel = label);
+    _resumeBannerTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _resumeBannerLabel = null);
+    });
+  }
+
+  void _hideResumeBanner() {
+    _resumeBannerTimer?.cancel();
+    _resumeBannerTimer = null;
+    if (_resumeBannerLabel != null && mounted) {
+      setState(() => _resumeBannerLabel = null);
+    } else {
+      _resumeBannerLabel = null;
+    }
+  }
+
+  void _restartFromBeginning() {
+    _hideResumeBanner();
+    WatchProgressScope.maybeOf(context)?.clear(widget.asset.id);
+    _player?.seek(Duration.zero);
+  }
+
+  void _saveWatchProgress({bool force = false}) {
+    final player = _player;
+    if (player == null || !_ready || !mounted) return;
+    final duration = player.state.duration;
+    if (duration.inMilliseconds < WatchProgress.minDurationMs) return;
+    final posMs = player.state.position.inMilliseconds;
+    // Abaikan posisi 0 ms sesaat setelah buka resume agar progres tersimpan
+    // tidak terhapus sebelum libmpv selesai seek ke posisi `start`.
+    if (_resumeApplied &&
+        _openedWithResumeAt != null &&
+        posMs == 0 &&
+        DateTime.now().difference(_openedWithResumeAt!) <
+            const Duration(seconds: 2)) {
+      return;
+    }
+    final now = DateTime.now();
+    if (!force &&
+        _lastProgressSavedAt != null &&
+        now.difference(_lastProgressSavedAt!) < const Duration(seconds: 5)) {
+      return;
+    }
+    _lastProgressSavedAt = now;
+    WatchProgressScope.maybeOf(
+      context,
+    )?.record(widget.asset.id, posMs, duration.inMilliseconds);
   }
 
   /// Dimensi atau durasi sudah terbaca = video bisa di-decode.
@@ -1389,6 +1624,8 @@ class _VideoPageState extends State<_VideoPage> {
 
   @override
   void dispose() {
+    _saveWatchProgress(force: true);
+    _resumeBannerTimer?.cancel();
     _openTimeout?.cancel();
     _rotateHintTimer?.cancel();
     _rotateHint.dispose();
@@ -1396,6 +1633,8 @@ class _VideoPageState extends State<_VideoPage> {
     _stopPhysicalOrientationWatch();
     _rotateSuggestion.dispose();
     _positionSub?.cancel();
+    _playingSub?.cancel();
+    _completedSub?.cancel();
     _errorSub?.cancel();
     _player?.dispose();
     super.dispose();
@@ -1932,6 +2171,8 @@ class _VideoPageState extends State<_VideoPage> {
               frameKey: _frameKey,
               videoRect: controller.rect,
               onTrimFrom: widget.onTrimFrom,
+              autoPlayNext: widget.autoPlayNext,
+              onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
             ),
           )
         else if (playing)
@@ -1943,6 +2184,18 @@ class _VideoPageState extends State<_VideoPage> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: Center(child: _PlayButton(onPressed: widget.onPlay)),
+          ),
+        if (playing && _ready && _resumeBannerLabel != null)
+          Positioned(
+            left: AppSpacing.lg + widget.safePadding.left,
+            right: AppSpacing.lg + widget.safePadding.right,
+            bottom: 92 + widget.safePadding.bottom,
+            child: Center(
+              child: _ResumeOverlayPill(
+                timeLabel: _resumeBannerLabel!,
+                onRestart: _restartFromBeginning,
+              ),
+            ),
           ),
       ],
     );
@@ -1968,6 +2221,116 @@ class _PlayButton extends StatelessWidget {
         color: Colors.white,
         icon: const Icon(Symbols.play_arrow_rounded, fill: 1),
         onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+class _NextVideoCountdownBanner extends StatelessWidget {
+  const _NextVideoCountdownBanner({
+    required this.title,
+    required this.secondsLeft,
+    required this.onPlayNow,
+    required this.onCancel,
+  });
+
+  final String title;
+  final int secondsLeft;
+  final VoidCallback onPlayNow;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: Colors.black.withValues(alpha: 0.78),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.md,
+          AppSpacing.md,
+          AppSpacing.md,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Berikutnya dalam ${secondsLeft}d',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: Colors.white70,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Berikutnya: $title',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: onCancel,
+              style: TextButton.styleFrom(foregroundColor: Colors.white70),
+              child: const Text('Batal'),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            FilledButton.tonal(
+              onPressed: onPlayNow,
+              child: const Text('Putar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ResumeOverlayPill extends StatelessWidget {
+  const _ResumeOverlayPill({
+    required this.timeLabel,
+    required this.onRestart,
+  });
+
+  final String timeLabel;
+  final VoidCallback onRestart;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: Colors.black.withValues(alpha: 0.78),
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 6, top: 4, bottom: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Diputar dari $timeLabel',
+              style: theme.textTheme.bodySmall?.copyWith(color: Colors.white),
+            ),
+            const SizedBox(width: 6),
+            TextButton(
+              onPressed: onRestart,
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.inversePrimary,
+                minimumSize: const Size(48, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              child: const Text('Mulai dari awal'),
+            ),
+          ],
+        ),
       ),
     );
   }

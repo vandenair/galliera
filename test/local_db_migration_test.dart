@@ -111,10 +111,10 @@ Uint8List _makeSqliteHeaderBytes(int userVersion, {int totalLength = 128}) {
 }
 
 void main() {
-  group('Audit skema & migrasi LocalDb (v1 -> v9)', () {
+  group('Audit skema & migrasi LocalDb (v1 -> v10)', () {
     test('seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah', () {
-      expect(LocalDb.version, 9);
-      expect(LocalDb.migrationVersions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(LocalDb.version, 10);
+      expect(LocalDb.migrationVersions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     });
 
     test('seluruh DDL CREATE TABLE & CREATE INDEX memakai IF NOT EXISTS', () async {
@@ -135,17 +135,17 @@ void main() {
           if (sql.toUpperCase().contains('CREATE INDEX')) sql,
       ];
 
-      expect(createTables.length, 12);
+      expect(createTables.length, 15);
       for (final stmt in createTables) {
         expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
       }
-      expect(createIndexes.length, 5);
+      expect(createIndexes.length, 7);
       for (final stmt in createIndexes) {
         expect(stmt.toUpperCase(), contains('CREATE INDEX IF NOT EXISTS'));
       }
     });
 
-    test('runMigrations berjalan bersih dari setiap versi awal 0..8 ke 9 & idempoten', () async {
+    test('runMigrations berjalan bersih dari setiap versi awal 0..9 ke 10 & idempoten', () async {
       for (var from = 0; from < LocalDb.version; from++) {
         final db = _RecordingDb();
         await LocalDb.runMigrations(db, from, LocalDb.version);

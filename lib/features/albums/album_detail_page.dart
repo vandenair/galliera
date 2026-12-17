@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:reorderable_grid/reorderable_grid.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/album_group_store.dart';
+import '../../data/album_sort_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/gallery_repository.dart';
@@ -30,6 +33,7 @@ class AlbumDetailPage extends StatefulWidget {
     required this.controller,
     required this.favorites,
     required this.loadAssets,
+    this.albumKey,
     this.emptyMessage = 'Album kosong',
     this.reloadOn,
     this.refreshOn,
@@ -39,6 +43,7 @@ class AlbumDetailPage extends StatefulWidget {
   });
 
   final String title;
+  final String? albumKey;
   final GalleryController controller;
   final FavoritesStore favorites;
 
@@ -183,6 +188,13 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   // ---------------------------------------------------------------------------
 
   VirtualAlbumStore? _virtualStore;
+  AlbumSortStore? _sortStore;
+
+  String get _albumKey =>
+      widget.albumKey ??
+      (widget.virtualAlbumId != null
+          ? 'valbum:${widget.virtualAlbumId}'
+          : 'title:${widget.title}');
 
   @override
   void didChangeDependencies() {
@@ -190,6 +202,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     if (widget.virtualAlbumId != null) {
       _virtualStore ??= VirtualAlbumScope.of(context);
     }
+    _sortStore ??= AlbumSortScope.maybeOf(context);
   }
 
   /// Kelompok tanggal isi album. Album virtual: klip memakai tanggal video
@@ -363,6 +376,27 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     );
   }
 
+  /// Menu urutan isi album: Tanggal / Nama (alami) / Manual (Fase 8).
+  Widget _sortMenu() {
+    final sortStore = _sortStore;
+    if (sortStore == null) return const SizedBox.shrink();
+    final current = sortStore.modeOf(_albumKey);
+    return PopupMenuButton<AlbumSortMode>(
+      tooltip: 'Urutkan isi album',
+      icon: const Icon(Symbols.sort_rounded),
+      initialValue: current,
+      onSelected: (mode) => sortStore.setMode(_albumKey, mode),
+      itemBuilder: (context) => [
+        for (final mode in AlbumSortMode.values)
+          CheckedPopupMenuItem(
+            value: mode,
+            checked: mode == current,
+            child: Text(mode.label),
+          ),
+      ],
+    );
+  }
+
   void _openViewer(List<AssetEntity> ordered, int index) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -370,17 +404,21 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           assets: ordered,
           initialIndex: index,
           favorites: widget.favorites,
+          fromAlbum: true,
           // Swipe mencakup seluruh isi album, urut seperti di grid.
           onLoadMore: widget.loadPage == null
               ? null
               : () async {
                   await _loadMore();
                   final assets = _assets;
-                  return assets == null
-                      ? null
-                      : [
-                          for (final s in _sections(assets)) ...s.assets,
-                        ];
+                  if (assets == null) return null;
+                  final sortStore = _sortStore;
+                  final mode =
+                      sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
+                  if (mode != AlbumSortMode.date && sortStore != null) {
+                    return sortStore.sortAssets(_albumKey, assets);
+                  }
+                  return [for (final s in _sections(assets)) ...s.assets];
                 },
         ),
       ),
@@ -405,30 +443,36 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
               selection,
               controller,
               ?_virtualStore,
+              ?_sortStore,
             ]),
-            builder: (context, _) => selection.active
-                ? AppBar(
-                    leading: SelectionCloseButton(selection: selection),
-                    title: SelectionTitle(selection: selection),
-                    actions: [
-                      SelectAllButton(selection: selection),
-                      SelectionMoreMenu(
-                        selection: selection,
-                        virtualAlbumId: widget.virtualAlbumId,
-                      ),
-                    ],
-                  )
-                : AppBar(
-                    title: Text(_virtualAlbum?.name ?? widget.title),
-                    actions: [
-                      if (widget.virtualAlbumId != null) ..._virtualActions(),
-                      if (assets != null && assets.isNotEmpty) ...[
-                        _groupingMenu(),
-                        StartSelectionButton(selection: selection),
+            builder: (context, _) {
+              final sortMode =
+                  _sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
+              return selection.active
+                  ? AppBar(
+                      leading: SelectionCloseButton(selection: selection),
+                      title: SelectionTitle(selection: selection),
+                      actions: [
+                        SelectAllButton(selection: selection),
+                        SelectionMoreMenu(
+                          selection: selection,
+                          virtualAlbumId: widget.virtualAlbumId,
+                        ),
                       ],
-                      if (widget.virtualAlbumId != null) _virtualMenu(),
-                    ],
-                  ),
+                    )
+                  : AppBar(
+                      title: Text(_virtualAlbum?.name ?? widget.title),
+                      actions: [
+                        if (widget.virtualAlbumId != null) ..._virtualActions(),
+                        if (assets != null && assets.isNotEmpty) ...[
+                          _sortMenu(),
+                          if (sortMode == AlbumSortMode.date) _groupingMenu(),
+                          StartSelectionButton(selection: selection),
+                        ],
+                        if (widget.virtualAlbumId != null) _virtualMenu(),
+                      ],
+                    );
+            },
           ),
         ),
         bottomNavigationBar: ListenableBuilder(
@@ -451,12 +495,20 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
             // Ikon hati di tile mendengarkan store sendiri.
             : ListenableBuilder(
-                listenable: controller,
+                listenable: Listenable.merge([controller, ?_sortStore]),
                 builder: (context, _) {
-                  final sections = _sections(assets);
+                  final sortStore = _sortStore;
+                  final sortMode =
+                      sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
+                  final flatMode = sortMode != AlbumSortMode.date;
+                  final sections = flatMode
+                      ? const <DateSection>[]
+                      : _sections(assets);
                   // Urutan tampil (lintas kelompok) = urutan swipe viewer
                   // dan urutan seleksi seret.
-                  final ordered = [for (final s in sections) ...s.assets];
+                  final ordered = flatMode && sortStore != null
+                      ? sortStore.sortAssets(_albumKey, assets)
+                      : [for (final s in sections) ...s.assets];
                   final indexOf = <String, int>{
                     for (var i = 0; i < ordered.length; i++) ordered[i].id: i,
                   };
@@ -467,10 +519,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                     min: GalleryController.minGridColumns,
                     max: GalleryController.maxGridColumns,
                     onChanged: controller.setGridColumns,
-                    builder: (context, physics) => DragSelectRegion(
-                      selection: selection,
-                      scroll: _scroll,
-                      child: NotificationListener<ScrollNotification>(
+                    builder: (context, physics) {
+                      final scrollView = NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           if (notification.metrics.axis == Axis.vertical &&
                               notification.metrics.pixels >
@@ -483,51 +533,170 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                           controller: _scroll,
                           physics: physics,
                           slivers: [
-                            for (final section in sections) ...[
-                              SliverToBoxAdapter(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppSpacing.lg,
-                                  ),
-                                  child: SectionHeader(
-                                    title: section.label,
-                                    trailing: Text(
-                                      '${section.assets.length} item',
-                                      style: theme.textTheme.labelMedium
-                                          ?.copyWith(
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
+                            if (flatMode)
+                              ListenableBuilder(
+                                listenable: selection,
+                                builder: (context, _) => _flatGrid(
+                                  ordered,
+                                  columns: controller.gridColumns,
+                                  reorderable:
+                                      sortMode == AlbumSortMode.manual &&
+                                      !selection.active,
+                                  onReorder: (from, to) {
+                                    if (sortStore == null) return;
+                                    final ids = [
+                                      for (final a in ordered) a.id,
+                                    ];
+                                    ids.insert(to, ids.removeAt(from));
+                                    sortStore.reorderItems(_albumKey, ids);
+                                  },
+                                  onTap: (asset) {
+                                    if (selection.active) {
+                                      selection.toggle(asset.id);
+                                    } else {
+                                      _openViewer(
+                                        ordered,
+                                        indexOf[asset.id] ?? 0,
+                                      );
+                                    }
+                                  },
+                                ),
+                              )
+                            else
+                              for (final section in sections) ...[
+                                SliverToBoxAdapter(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.lg,
+                                    ),
+                                    child: SectionHeader(
+                                      title: section.label,
+                                      trailing: Text(
+                                        '${section.assets.length} item',
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              _sectionGrid(
-                                section,
-                                columns: controller.gridColumns,
-                                onTap: (asset) {
-                                  if (selection.active) {
-                                    selection.toggle(asset.id);
-                                  } else {
-                                    _openViewer(
-                                      ordered,
-                                      indexOf[asset.id] ?? 0,
-                                    );
-                                  }
-                                },
-                              ),
-                            ],
+                                _sectionGrid(
+                                  section,
+                                  columns: controller.gridColumns,
+                                  onTap: (asset) {
+                                    if (selection.active) {
+                                      selection.toggle(asset.id);
+                                    } else {
+                                      _openViewer(
+                                        ordered,
+                                        indexOf[asset.id] ?? 0,
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
                             const SliverToBoxAdapter(
                               child: SizedBox(height: AppSpacing.xl),
                             ),
                           ],
                         ),
-                      ),
-                    ),
+                      );
+                      // Di mode Manual (saat tidak memilih), long-press dipakai
+                      // untuk drag-and-drop urutan, bukan seleksi seret.
+                      return ListenableBuilder(
+                        listenable: selection,
+                        builder: (context, child) {
+                          if (sortMode == AlbumSortMode.manual &&
+                              !selection.active) {
+                            return child!;
+                          }
+                          return DragSelectRegion(
+                            selection: selection,
+                            scroll: _scroll,
+                            child: child!,
+                          );
+                        },
+                        child: scrollView,
+                      );
+                    },
                   );
                 },
               ),
+      ),
+    );
+  }
+
+  Widget _flatGrid(
+    List<AssetEntity> items, {
+    required int columns,
+    required bool reorderable,
+    required void Function(int from, int to) onReorder,
+    required void Function(AssetEntity asset) onTap,
+  }) {
+    final gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns,
+      mainAxisSpacing: AppSpacing.grid,
+      crossAxisSpacing: AppSpacing.grid,
+    );
+    if (reorderable) {
+      return SliverPadding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.sm,
+          AppSpacing.lg,
+          0,
+        ),
+        sliver: SliverReorderableGrid(
+          gridDelegate: gridDelegate,
+          itemCount: items.length,
+          onReorderStart: (_) => HapticFeedback.mediumImpact(),
+          onReorder: onReorder,
+          itemBuilder: (context, index) {
+            final asset = items[index];
+            return ReorderableGridDelayedDragStartListener(
+              key: ValueKey(asset.id),
+              index: index,
+              child: AssetTile(
+                asset: asset,
+                favorites: widget.favorites,
+                selection: _selection,
+                onTap: () => onTap(asset),
+              ),
+            );
+          },
+        ),
+      );
+    }
+    final local = <String, int>{
+      for (var i = 0; i < items.length; i++) items[i].id: i,
+    };
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        0,
+      ),
+      sliver: SliverGrid(
+        gridDelegate: gridDelegate,
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final asset = items[index];
+            return AssetTile(
+              key: ValueKey(asset.id),
+              asset: asset,
+              favorites: widget.favorites,
+              selection: _selection,
+              onTap: () => onTap(asset),
+            );
+          },
+          childCount: items.length,
+          findChildIndexCallback: (key) =>
+              local[(key as ValueKey<String>).value],
+        ),
       ),
     );
   }

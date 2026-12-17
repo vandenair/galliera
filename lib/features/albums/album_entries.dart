@@ -59,6 +59,7 @@ class AlbumEntries {
       groupKey: groupKey,
       open: (_) => AlbumDetailPage(
         title: name,
+        albumKey: key is ValueKey<String> ? key.value : 'folder:${album.id}',
         controller: controller,
         favorites: favorites,
         // Ikut berubah saat galeri berubah (screenshot/GIF baru, file
@@ -119,6 +120,7 @@ class AlbumEntries {
     icon: Symbols.favorite_rounded,
     open: (_) => AlbumDetailPage(
       title: 'Favorit',
+      albumKey: '__favorites__',
       controller: controller,
       favorites: favorites,
       emptyMessage: favoritesEmptyMessage,
@@ -210,6 +212,7 @@ class AlbumEntries {
   Widget virtualAlbumPage(VirtualAlbumStore store, VirtualAlbum album) =>
       AlbumDetailPage(
         title: album.name,
+        albumKey: 'valbum:${album.id}',
         controller: controller,
         favorites: favorites,
         virtualAlbumId: album.id,

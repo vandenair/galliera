@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/theme/app_theme.dart';
 import 'data/album_group_store.dart';
+import 'data/album_sort_store.dart';
 import 'data/backup_service.dart';
 import 'data/cinematic_store.dart';
 import 'data/clip_basket_store.dart';
@@ -17,6 +18,7 @@ import 'data/media_trash.dart';
 import 'data/original_backup_store.dart';
 import 'data/tag_store.dart';
 import 'data/virtual_album_store.dart';
+import 'data/watch_progress_store.dart';
 import 'features/album_groups/album_group_scope.dart';
 import 'features/shell/gallery_shell.dart';
 import 'features/tags/tag_sheet.dart';
@@ -41,6 +43,8 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final CinematicStore _cinematic = CinematicStore(_db);
   late final VirtualAlbumStore _virtualAlbums = VirtualAlbumStore(_db, _clips);
   late final AlbumGroupStore _groups = AlbumGroupStore(_db);
+  late final AlbumSortStore _albumSort = AlbumSortStore(_db);
+  late final WatchProgressStore _watchProgress = WatchProgressStore(_db);
   late final TrashStore _trash = TrashStore(_controller);
   late final BackupService _backup = BackupService(
     db: _db,
@@ -62,6 +66,8 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     final groupsLoaded = _groups.load();
     unawaited(_clips.load());
     unawaited(_clipBasket.load());
+    unawaited(_albumSort.load());
+    unawaited(_watchProgress.load());
     unawaited(_backups.load());
     final cinematicLoaded = _cinematic.load();
     _virtualAlbumsLoaded = _virtualAlbums.load();
@@ -120,6 +126,8 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _backups.dispose();
     _cinematic.dispose();
     _groups.dispose();
+    _albumSort.dispose();
+    _watchProgress.dispose();
     _trash.dispose();
     _backup.dispose();
     unawaited(_db.close());
@@ -132,36 +140,42 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
       controller: _controller,
       child: BackupScope(
         service: _backup,
-        child: ClipBasketScope(
-          store: _clipBasket,
-          child: CinematicScope(
-            store: _cinematic,
-            child: OriginalBackupScope(
-              store: _backups,
-              child: ClipOriginScope(
-                store: _clips,
-                child: TagScope(
-                  store: _tags,
-                  child: VirtualAlbumScope(
-                    store: _virtualAlbums,
-                    child: AlbumGroupScope(
-                      store: _groups,
-                      child: TrashScope(
-                        store: _trash,
-                        child: MaterialApp(
-                          title: 'Galliera',
-                          debugShowCheckedModeBanner: false,
-                          theme: AppTheme.light(),
-                          darkTheme: AppTheme.dark(),
-                          themeMode: ThemeMode.system,
-                          // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                          locale: const Locale('id'),
-                          supportedLocales: const [Locale('id')],
-                          localizationsDelegates:
-                              GlobalMaterialLocalizations.delegates,
-                          home: GalleryShell(
-                            controller: _controller,
-                            favorites: _favorites,
+        child: WatchProgressScope(
+          store: _watchProgress,
+          child: AlbumSortScope(
+            store: _albumSort,
+            child: ClipBasketScope(
+              store: _clipBasket,
+              child: CinematicScope(
+                store: _cinematic,
+                child: OriginalBackupScope(
+                  store: _backups,
+                  child: ClipOriginScope(
+                    store: _clips,
+                    child: TagScope(
+                      store: _tags,
+                      child: VirtualAlbumScope(
+                        store: _virtualAlbums,
+                        child: AlbumGroupScope(
+                          store: _groups,
+                          child: TrashScope(
+                            store: _trash,
+                            child: MaterialApp(
+                              title: 'Galliera',
+                              debugShowCheckedModeBanner: false,
+                              theme: AppTheme.light(),
+                              darkTheme: AppTheme.dark(),
+                              themeMode: ThemeMode.system,
+                              // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                              locale: const Locale('id'),
+                              supportedLocales: const [Locale('id')],
+                              localizationsDelegates:
+                                  GlobalMaterialLocalizations.delegates,
+                              home: GalleryShell(
+                                controller: _controller,
+                                favorites: _favorites,
+                              ),
+                            ),
                           ),
                         ),
                       ),
