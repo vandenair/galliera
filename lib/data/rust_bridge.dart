@@ -1,6 +1,7 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -15,8 +16,53 @@ typedef _GenerateThumbsBatchNative =
 typedef _GenerateThumbsBatchDart =
     int Function(ffi.Pointer<Utf8>, int, int, int);
 
+final class _NativeFrameMetrics extends ffi.Struct {
+  @ffi.Int32()
+  external int ok;
+
+  @ffi.Double()
+  external double lumaMean;
+
+  @ffi.Double()
+  external double lumaStd;
+
+  @ffi.Double()
+  external double topBarPct;
+
+  @ffi.Double()
+  external double bottomBarPct;
+}
+
+typedef _AnalyzeFrameNative =
+    _NativeFrameMetrics Function(ffi.Pointer<ffi.Uint8>, ffi.Size);
+typedef _AnalyzeFrameDart =
+    _NativeFrameMetrics Function(ffi.Pointer<ffi.Uint8>, int);
+
 /// Pasangan path input media dan output thumbnail cache.
 typedef ThumbBatchPair = ({String inputPath, String outputPath});
+
+/// Statistik kecerahan (BT.709) dan persentase bar hitam letterbox satu frame.
+class FrameMetrics {
+  const FrameMetrics({
+    required this.lumaMean,
+    required this.lumaStd,
+    required this.topBarPct,
+    required this.bottomBarPct,
+  });
+
+  final double lumaMean;
+  final double lumaStd;
+  final double topBarPct;
+  final double bottomBarPct;
+
+  double get symmetricBarPct => (topBarPct + bottomBarPct) / 2;
+
+  bool get hasLetterbox =>
+      topBarPct >= 0.04 &&
+      bottomBarPct >= 0.04 &&
+      (topBarPct - bottomBarPct).abs() <= 0.04 &&
+      lumaMean >= 0.08;
+}
 
 int _runBatchInIsolate(
   String payload,
@@ -32,6 +78,27 @@ int _runBatchInIsolate(
   final ptr = payload.toNativeUtf8();
   try {
     return fn(ptr, size, quality, maxThreads);
+  } finally {
+    calloc.free(ptr);
+  }
+}
+
+FrameMetrics? _runAnalyzeInIsolate(Uint8List bytes) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final fn = lib.lookupFunction<_AnalyzeFrameNative, _AnalyzeFrameDart>(
+    'galliera_core_analyze_frame_bytes',
+  );
+  final ptr = calloc<ffi.Uint8>(bytes.length);
+  try {
+    ptr.asTypedList(bytes.length).setAll(0, bytes);
+    final res = fn(ptr, bytes.length);
+    if (res.ok != 1) return null;
+    return FrameMetrics(
+      lumaMean: res.lumaMean,
+      lumaStd: res.lumaStd,
+      topBarPct: res.topBarPct,
+      bottomBarPct: res.bottomBarPct,
+    );
   } finally {
     calloc.free(ptr);
   }
@@ -91,6 +158,17 @@ class RustBridge {
   int? addSmoke(int a, int b) {
     _ensureLoaded();
     return _addSmokeFn?.call(a, b);
+  }
+
+  /// Analisis luma & deteksi bar hitam letterbox pada bytes gambar di Isolate
+  /// terpisah. Mengembalikan `null` bila Rust tidak tersedia atau decode gagal.
+  Future<FrameMetrics?> analyzeFrameBytes(Uint8List bytes) async {
+    if (bytes.isEmpty || !isAvailable) return null;
+    try {
+      return await Isolate.run(() => _runAnalyzeInIsolate(bytes));
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Buat thumbnail persegi JPEG secara paralel di Rust (berjalan di Isolate

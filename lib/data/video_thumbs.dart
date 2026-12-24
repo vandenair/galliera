@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'rust_bridge.dart';
+
 /// Kecerahan rata-rata & sebaran (0..1) sebuah gambar kecil.
 typedef _Luma = ({double mean, double std});
 
@@ -364,8 +366,14 @@ class VideoThumbs {
     }
   }
 
-  /// Ukur kecerahan gambar (decode kecil, 24 px).
+  /// Ukur kecerahan gambar (via Rust bila tersedia, fallback decode 24 px).
   static Future<_Luma?> _measure(Uint8List bytes) async {
+    if (RustBridge.instance.isAvailable) {
+      final metrics = await RustBridge.instance.analyzeFrameBytes(bytes);
+      if (metrics != null) {
+        return (mean: metrics.lumaMean, std: metrics.lumaStd);
+      }
+    }
     try {
       final codec = await ui.instantiateImageCodec(bytes, targetWidth: 24);
       final frame = await codec.getNextFrame();

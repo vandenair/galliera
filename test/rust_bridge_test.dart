@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -29,6 +30,45 @@ void main() {
       ]),
       0,
     );
+    expect(
+      await RustBridge.instance.analyzeFrameBytes(Uint8List.fromList([1, 2, 3])),
+      isNull,
+    );
+  });
+
+  test('FrameMetrics mendeteksi letterbox simetris dengan benar', () {
+    const letterbox = FrameMetrics(
+      lumaMean: 0.62,
+      lumaStd: 0.25,
+      topBarPct: 0.10,
+      bottomBarPct: 0.10,
+    );
+    expect(letterbox.hasLetterbox, isTrue);
+    expect(letterbox.symmetricBarPct, closeTo(0.10, 0.0001));
+
+    const plain = FrameMetrics(
+      lumaMean: 0.78,
+      lumaStd: 0.02,
+      topBarPct: 0.0,
+      bottomBarPct: 0.0,
+    );
+    expect(plain.hasLetterbox, isFalse);
+
+    const tooDark = FrameMetrics(
+      lumaMean: 0.02,
+      lumaStd: 0.01,
+      topBarPct: 0.40,
+      bottomBarPct: 0.40,
+    );
+    expect(tooDark.hasLetterbox, isFalse);
+
+    const asymmetric = FrameMetrics(
+      lumaMean: 0.55,
+      lumaStd: 0.20,
+      topBarPct: 0.12,
+      bottomBarPct: 0.02,
+    );
+    expect(asymmetric.hasLetterbox, isFalse);
   });
 
   group('ThumbPrewarmer', () {
