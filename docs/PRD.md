@@ -34,6 +34,19 @@ Seluruh pekerjaan di Galliera hanya menggunakan **3 jalur resmi** (istilah ad-ho
 - **I (Infrastruktur — `I1, I2, …`):** Pondasi teknis pelindung data atau mesin latar belakang tanpa fitur UI baru (backup, migrasi DB, _cache-first_, integrasi Rust, _foreground service_, izin). **Boleh menyela antrean kapan saja** bila melindungi data atau menjadi syarat fase berikutnya.
 - **R (Review — `R1, R2, …`):** Optimasi performa, perbaikan bug (`ISU-*`), poles UI/MD3, aksesibilitas, dan hasil review pemilik; **tanpa fitur baru**. Nomor terus berurutan (`P` adalah kode historis jalur `R` sebelum Fase 4).
 
+### Sufiks Tag Cakupan (Mulai `F9` ke depan)
+
+Pendamping jalur `F/I/R` agar satu sub-tahap selalu fokus pada satu ruang kerja (riwayat `F0`–`F8`, `I1`–`I2`, dan `R1`–`R5` tidak dinomori ulang):
+
+- `-gvf` (*General Video Feature*): pemutar video, preview video, playback, subtitle, aksi harian video.
+- `-gpf` (*General Photo Feature*): viewer/preview foto, zoom, EXIF/info, aksi harian foto.
+- `-tsf` (*Targeted Studio Feature*): ruang kerja editor/studio (Editor Video CapCut Lite, Editor Foto 5a, Pembuat GIF, Editor Kolase, Studio).
+- `-lib` (*Library & Organization*): tab Gambar, Album, Album Virtual, Grup, Tag `#`, Search, Maraton sorting, Sampah, Pembersih.
+- `-core` (*Core / Platform / Data*): `galliera.db`, Backup I1, Kotlin channel, enkripsi Rust, performa platform lintas-layar.
+- `-xmf` (*Cross-Media Feature*): fitur yang sengaja menyinkronkan >1 ruang kerja (mis. Editor Foto ↔ Pemutar Video).
+
+**Aturan urutan:** satu sub-tahap fokus pada satu tag (urutan standar: `-core` → `-lib` → `-gpf`/`-gvf` → `-tsf` → `-xmf`). Wajib uji HP + commit + `SYNC NOTEBOOK` sebelum pindah ke tag berikutnya.
+
 ### Tabel Status per Jalur
 
 | Kode      | Jalur | Ringkasan Isi                                                                                                                                                                                                                                                                                                            | Status                                                                                                                                                                    |
@@ -52,12 +65,12 @@ Seluruh pekerjaan di Galliera hanya menggunakan **3 jalur resmi** (istilah ad-ho
 | **F7**    | F     | Keranjang Klip di pemutar (tandai cepat In/Out, blok seek bar, antrean lintas video, batch render + kirim berurutan)                                                                                                                                                                                                     | **Selesai** (lolos uji HP)                                                                                                                                                |
 | **F8**    | F     | Maraton Album (urut Tanggal/Nama alami/Manual per album, Lanjut Tonton ≥ 3 mnt, bilah progres thumbnail, putar otomatis)                                                                                                                                                                                                 | **Selesai** (lolos uji HP)                                                                                                                                                |
 | **R5**    | R     | Review Fase 6: bilah atas pemutar portrait/landscape + judul 2,5 dtk, target sentuh 48 dp & reset zoom 1× Editor Video/Sinematik, perbaikan & optimasi filter tanggal album (`albumGroupingNotifier`, memoize section, hapus `RepaintBoundary` ganda, `GalleryGrouping.group` O(N))                                      | **Selesai** (lolos uji HP)                                                                                                                                                |
-| **R6** | R | **Antrean:** Audit performa & polish **Editor Foto** (setarakan UI dengan Pemutar/Editor Video), tambah opsi kecepatan putar `0.25×` pada pemutar 6B, verifikasi tutup `ISU-017`, serta evaluasi `ISU-011` | **Belum dikerjakan** |
-| **I3** | I | **Antrean (modular):** Ekspansi mesin **Rust** — **I3a** GIF & olah gambar hemat RAM (tutup `ISU-012`, target turun ukuran 25–30%); **I3b** *perceptual hash* (`pHash`/`dHash`) & deteksi buram paralel (`rayon`) untuk F10; **I3c** enkripsi *chunked streaming* (`chacha20poly1305`/`aes-gcm`) untuk Private Vault F10; **I3d** dekode audio (`symphonia`) & deteksi puncak/kontras frame (`rayon`) untuk F12 | **Belum dirancang** |
-| **F9** | F | Efek Tampilan Pemutar (filter warna GPU berbagi preset dengan 5a + opsi bakar efek/sinematik saat ekspor), **Personal Preset Sync** lintas foto & video, serta lengkapi **Menu ⋮** utilitas harian (`Buka dengan…`, `Salin gambar`, `Jadikan wallpaper`, `Ambil audio`) | **Sedang berjalan** — **F9a** selesai (lolos uji HP); **F9b–F9c** antrean |
-| **F10** | F | **Antrean:** Privasi & Pembersihan Pintar — Album tersembunyi/terkunci biometrik (didukung **I3c**), perluasan pembersih menjadi alur **Swipe-to-Clean** (didukung **I3b**), dan pilih thumbnail video manual | **Belum dirancang** |
-| **F11** | F | **Antrean:** Pengayaan Maraton & Pemutar Video — kontrol track subtitle `.srt`/`.ass` + dual-audio + sinkronisasi `±0,1 dtk` (`mpv`), tombol pintas **Lewati Intro** per Album Virtual, dan **Background Play** | **Belum dirancang** |
-| **F12** | F | **Antrean:** Alat Clipper Otomatis — **Auto-Beat & Scene Marker** di atas *seek bar* pemutar & Editor Video (didukung **I3d**), terhubung ke Keranjang Klip F7 | **Belum dirancang** |
+| **R6** | R | **Antrean:** `R6-tsf` audit performa & polish **Editor Foto** (setarakan UI dengan Pemutar/Editor Video), `R6-gvf` tambah opsi kecepatan putar `0.25×` pada pemutar 6B, `R6-core` verifikasi tutup `ISU-017`, `R6-lib` evaluasi `ISU-011` | **Belum dikerjakan** |
+| **I3** | I | **Antrean (modular):** Ekspansi mesin **Rust** — **I3a-core** GIF & olah gambar hemat RAM (tutup `ISU-012`, target turun ukuran 25–30%); **I3b-core** *perceptual hash* (`pHash`/`dHash`) & deteksi buram paralel (`rayon`) untuk F10; **I3c-core** enkripsi *chunked streaming* (`chacha20poly1305`/`aes-gcm`) untuk Private Vault F10; **I3d-core** dekode audio (`symphonia`) & deteksi puncak/kontras frame (`rayon`) untuk F12 | **Belum dirancang** |
+| **F9** | F | Efek Tampilan Pemutar, **Personal Preset Sync** & Menu ⋮: **F9a** Menu ⋮ utilitas harian (`Buka dengan…`, `Salin gambar`, `Jadikan wallpaper`, `Ambil audio`), **F9b-gvf** Filter Warna Pemutar GPU (`ColorFiltered`), **F9c-tsf** Ekspor dengan Efek opsional (klip/GIF, default polos), **F9d-xmf** Personal Preset Sync (`color_presets` DB v12 + Backup I1 + Editor Foto ↔ Pemutar) | **Sedang berjalan** — **F9a** & **F9b-gvf** selesai (lolos uji HP); **F9c-tsf** & **F9d-xmf** antrean |
+| **F10** | F | **Antrean:** Privasi & Pembersihan Pintar — **F10a-lib** Album tersembunyi/terkunci biometrik (didukung **I3c-core**), **F10b-lib** alur **Swipe-to-Clean** (didukung **I3b-core**), **F10c-gvf** pilih thumbnail video manual | **Belum dirancang** |
+| **F11** | F | **Antrean:** Pengayaan Maraton & Pemutar Video — **F11a-gvf** kontrol track subtitle `.srt`/`.ass` + dual-audio + sinkronisasi `±0,1 dtk` (`mpv`), **F11b-lib** konfigurasi & tombol pintas **Lewati Intro** per Album Virtual, **F11c-core** / **-gvf** **Background Play** | **Belum dirancang** |
+| **F12** | F | **Antrean:** Alat Clipper Otomatis — **F12-tsf** / **-gvf** **Auto-Beat & Scene Marker** di atas *seek bar* pemutar & Editor Video (didukung **I3d-core**), terhubung ke Keranjang Klip F7 | **Belum dirancang** |
 
 ---
 
@@ -132,10 +145,10 @@ Seluruh pekerjaan di Galliera hanya menggunakan **3 jalur resmi** (istilah ad-ho
 ### Jalur R (Performa, Bug & Polish UI)
 
 - **R6 (Prioritas Review Berikutnya):**
-  - Polish UI & alur **Editor Foto (5a)** agar setara dengan Pemutar & Editor Video.
-  - Perluas opsi kecepatan putar pemutar (6B) agar mencakup **`0.25×`** untuk membantu *clipper* mencari titik *action cut*.
-  - Verifikasi tutup `ISU-017` (refresh rate 60/90 Hz di `MainActivity.kt`).
-  - Evaluasi sisa isu rendah: `ISU-011` (memo grid `pictures_page.dart`), `ISU-003` (hot restart debug `mpv`), `ISU-018` (Edit share sheet EMUI).
+  - **`R6-tsf`:** Polish UI & alur **Editor Foto (5a)** agar setara dengan Pemutar & Editor Video.
+  - **`R6-gvf`:** Perluas opsi kecepatan putar pemutar (6B) agar mencakup **`0.25×`** untuk membantu *clipper* mencari titik *action cut*.
+  - **`R6-core`:** Verifikasi tutup `ISU-017` (refresh rate 60/90 Hz di `MainActivity.kt`).
+  - **`R6-lib`:** Evaluasi sisa isu rendah: `ISU-011` (memo grid `pictures_page.dart`), `ISU-003` (hot restart debug `mpv`), `ISU-018` (Edit share sheet EMUI).
 - **Backlog R Lainnya:**
   - Sensitivitas dinamis scrub video (pelan = per frame, cepat = akselerasi).
   - Drop album langsung ke kartu grup; menu urutkan otomatis di "Album saya".
@@ -145,31 +158,29 @@ Seluruh pekerjaan di Galliera hanya menggunakan **3 jalur resmi** (istilah ad-ho
 ### Jalur I (Infrastruktur & Mesin Rust)
 
 - **I3 (Modular — dikerjakan bertahap sesuai fitur yang membutuhkannya agar ukuran APK tetap ramping):**
-  - **I3a — Mesin GIF & Olah Gambar Rust:** *Streaming* per frame & `fast_image_resize` untuk menutup `ISU-012` sekaligus mengecilkan ukuran GIF ~25–30% tanpa penurunan kualitas terlihat.
-  - **I3b — Engine Deteksi Duplikat & Buram Rust:** `pHash`/`dHash` serta deteksi foto buram paralel (`rayon`) sebagai pondasi **Swipe-to-Clean (F10)**.
-  - **I3c — Enkripsi Streaming Rust:** `chacha20poly1305` / `aes-gcm` *chunked streaming* dengan RAM konstan untuk file besar di **Private Vault (F10)**.
-  - **I3d — Engine Auto-Beat & Scene Marker Rust:** Dekode audio ringan (`symphonia`) + analisis amplitudo/FFT serta kontras antar-frame (`rayon`) untuk **F12**.
-- **Aturan Sinkronisasi Backup I1:** Setiap tabel kurasi permanen baru pada **F9** (`color_presets`) dan **F11** (preferensi `intro_skip_ms` / bahasa audio-sub per album) wajib ikut didaftarkan ke skema ekspor/pulihkan JSON **I1**.
+  - **I3a-core — Mesin GIF & Olah Gambar Rust:** *Streaming* per frame & `fast_image_resize` untuk menutup `ISU-012` sekaligus mengecilkan ukuran GIF ~25–30% tanpa penurunan kualitas terlihat.
+  - **I3b-core — Engine Deteksi Duplikat & Buram Rust:** `pHash`/`dHash` serta deteksi foto buram paralel (`rayon`) sebagai pondasi **Swipe-to-Clean (F10b-lib)**.
+  - **I3c-core — Enkripsi Streaming Rust:** `chacha20poly1305` / `aes-gcm` *chunked streaming* dengan RAM konstan untuk file besar di **Private Vault (F10a-lib)**.
+  - **I3d-core — Engine Auto-Beat & Scene Marker Rust:** Dekode audio ringan (`symphonia`) + analisis amplitudo/FFT serta kontras antar-frame (`rayon`) untuk **F12**.
+- **Aturan Sinkronisasi Backup I1:** Setiap tabel kurasi permanen baru pada **F9d-xmf** (`color_presets`) dan **F11b-lib** (preferensi `intro_skip_ms` / bahasa audio-sub per album) wajib ikut didaftarkan ke skema ekspor/pulihkan JSON **I1**.
 
 ### Jalur F (Fitur Baru)
 
 - **F9 — Efek Tampilan Pemutar, Preset Kustom & Lengkapi Menu ⋮:**
-  - *Filter warna pemutar:* `ColorFiltered` (matriks warna GPU Flutter, berbagi preset dengan 5a; tanpa `vf` `mpv` agar *hardware decoder* tetap aktif).
-  - *Personal Preset Sync:* simpan racikan 4 slider warna di Editor Foto (5a) sebagai **Preset Kustom** (tabel `color_presets`) agar langsung muncul dan bisa dipakai di Filter Warna Pemutar Video.
-  - *Ekspor dengan efek:* opsi centang di menu Simpan untuk membakar filter warna / bar sinematik ke hasil klip atau GIF (default polos).
-  - *Lengkapi Menu ⋮:*
-    - Preview foto: `Tag, Tambahkan ke › | Buka dengan…, Salin gambar, Jadikan wallpaper`.
-    - Preview video: `Tag, Tambahkan ke › | Buka dengan…, Ambil audio`.
+  - **F9a (selesai, lolos uji HP):** *Lengkapi Menu ⋮* — preview foto: `Tag, Tambahkan ke › | Buka dengan…, Salin gambar, Jadikan wallpaper`; preview video: `Tag, Tambahkan ke › | Buka dengan…, Ambil audio`.
+  - **F9b-gvf (selesai, lolos uji HP):** *Filter warna pemutar:* `ColorFiltered` (matriks warna GPU Flutter, berbagi 10 preset + intensitas & 4 slider Atur dari `lib/editor/` 5a; tanpa `vf` `mpv` agar *hardware decoder* tetap aktif).
+  - **F9c-tsf:** *Ekspor dengan efek:* opsi centang di menu Simpan untuk membakar filter warna / bar sinematik ke hasil klip atau GIF (default polos).
+  - **F9d-xmf:** *Personal Preset Sync:* simpan racikan 4 slider warna di Editor Foto (5a) sebagai **Preset Kustom** (tabel `color_presets` DB v12 + Backup I1) agar langsung muncul dan bisa dipakai di Filter Warna Pemutar Video.
 - **F10 — Privasi & Pembersihan Pintar:**
-  - *Album tersembunyi / terkunci biometrik (Private Vault):* lindungi folder/album virtual dengan sidik jari/PIN dan sembunyikan dari tab Gambar (enkripsi file besar memanfaatkan **I3c**).
-  - *Alur Swipe-to-Clean:* kelompokkan **video mentah besar (`> 200 MB`)**, **screenshot lama (`> 30 hari`)**, dan **foto mirip/buram** (memanfaatkan **I3b**) ke dalam antarmuka kartu *swipe*: geser kiri = masuk Sampah, geser kanan = pertahankan, geser atas = masukkan ke Album Virtual.
-  - *Pilih thumbnail video manual* (backlog Fase 2).
+  - **F10a-lib:** *Album tersembunyi / terkunci biometrik (Private Vault):* lindungi folder/album virtual dengan sidik jari/PIN dan sembunyikan dari tab Gambar (enkripsi file besar memanfaatkan **I3c-core**).
+  - **F10b-lib:** *Alur Swipe-to-Clean:* kelompokkan **video mentah besar (`> 200 MB`)**, **screenshot lama (`> 30 hari`)**, dan **foto mirip/buram** (memanfaatkan **I3b-core**) ke dalam antarmuka kartu *swipe*: geser kiri = masuk Sampah, geser kanan = pertahankan, geser atas = masukkan ke Album Virtual.
+  - **F10c-gvf:** *Pilih thumbnail video manual* (backlog Fase 2).
 - **F11 — Pengayaan Maraton & Pemutar Video Lanjutan:**
-  - *Kontrol Track Subtitle & Dual-Audio:* pemilih *soft-subtitle* (`.srt`/`.ass` bawaan MKV maupun eksternal), ganti bahasa audio, dan tombol geser sinkronisasi cepat `±0,1 dtk` memanfaatkan `mpv`.
-  - *Tombol Pintas "Lewati Intro":* konfigurasi durasi intro kustom per Album Virtual maraton (melengkapi F8); tampilkan tombol mengambang *"Lewati Intro"* di 3 menit pertama episode berikutnya.
-  - *Background Play:* opsi melanjutkan audio video saat layar dikunci atau keluar aplikasi dengan kontrol notifikasi media Android.
+  - **F11a-gvf:** *Kontrol Track Subtitle & Dual-Audio:* pemilih *soft-subtitle* (`.srt`/`.ass` bawaan MKV maupun eksternal), ganti bahasa audio, dan tombol geser sinkronisasi cepat `±0,1 dtk` memanfaatkan `mpv`.
+  - **F11b-lib:** *Tombol Pintas "Lewati Intro":* konfigurasi durasi intro kustom per Album Virtual maraton (melengkapi F8); tampilkan tombol mengambang *"Lewati Intro"* di 3 menit pertama episode berikutnya.
+  - **F11c-core / -gvf:** *Background Play:* opsi melanjutkan audio video saat layar dikunci atau keluar aplikasi dengan kontrol notifikasi media Android.
 - **F12 — Auto-Beat & Scene Marker untuk Clippers:**
-  - Tombol **"Deteksi Momen"** pada pemutar/Editor Video yang memanggil **I3d** untuk meletakkan titik penanda puncak audio atau perubahan adegan langsung di atas *seek bar*.
+  - **F12-tsf / -gvf:** Tombol **"Deteksi Momen"** pada pemutar/Editor Video yang memanggil **I3d-core** untuk meletakkan titik penanda puncak audio atau perubahan adegan langsung di atas *seek bar*.
   - Pengguna dapat melompat antar penanda lalu menandainya langsung ke **Keranjang Klip (F7)** untuk *batch render* berurutan ke CapCut.
 
 ---

@@ -20,6 +20,7 @@ import '../../data/cinematic_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/video_thumbs.dart';
 import '../../data/watch_progress_store.dart';
+import '../../editor/photo_edit_state.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/cinematic_bars.dart';
 import '../../player/widgets/custom_video_control.dart';
@@ -1724,6 +1725,11 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   final ValueNotifier<String?> _rotateHint = ValueNotifier(null);
   Timer? _rotateHintTimer;
 
+  /// Filter warna GPU sementara per sesi video (`F9b-gvf`).
+  final ValueNotifier<PhotoEdit> _colorEdit = ValueNotifier<PhotoEdit>(
+    PhotoEdit.original,
+  );
+
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
   Future<Uint8List?>? _poster;
   late final Widget? _thumb = _cachedThumb(widget.asset);
@@ -2040,6 +2046,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     _openTimeout?.cancel();
     _rotateHintTimer?.cancel();
     _rotateHint.dispose();
+    _colorEdit.dispose();
     _resumeAfterRotateTimer?.cancel();
     _stopPhysicalOrientationWatch();
     _rotateSuggestion.dispose();
@@ -2531,11 +2538,13 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
                 widget.fit,
                 widget.cinematic,
                 controller.rect,
+                _colorEdit,
               ]),
               builder: (context, _) {
                 final cState = widget.cinematic.value;
                 final active = playing && cState.active;
                 final videoSize = _videoSize(player, controller.rect.value);
+                final colorEdit = _colorEdit.value;
                 return CinematicVideoStage(
                   active: active,
                   barPct: cState.barPct,
@@ -2543,14 +2552,21 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
                   transition: cState.transition,
                   userFit: playing ? widget.fit.value : BoxFit.contain,
                   videoSize: videoSize,
-                  videoBuilder: (fit) => Video(
-                    controller: controller,
-                    controls: NoVideoControls,
-                    fit: fit,
-                    // Bar letterbox transparan: latar viewer tetap hitam,
-                    // dan ambient terlihat di baliknya bila aktif.
-                    fill: Colors.transparent,
-                  ),
+                  videoBuilder: (fit) {
+                    final video = Video(
+                      controller: controller,
+                      controls: NoVideoControls,
+                      fit: fit,
+                      // Bar letterbox transparan: latar viewer tetap hitam,
+                      // dan ambient terlihat di baliknya bila aktif.
+                      fill: Colors.transparent,
+                    );
+                    if (!colorEdit.hasColor) return video;
+                    return ColorFiltered(
+                      colorFilter: ColorFilter.matrix(colorEdit.matrix),
+                      child: video,
+                    );
+                  },
                 );
               },
             ),
@@ -2587,6 +2603,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
               onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
               locked: widget.videoLocked,
               unlockPromptTrigger: widget.unlockPromptTrigger,
+              colorEdit: _colorEdit,
             ),
           )
         else if (playing)

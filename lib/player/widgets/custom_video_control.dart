@@ -12,12 +12,14 @@ import 'package:media_kit/media_kit.dart';
 import '../../data/clip_basket_store.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
+import '../../editor/photo_edit_state.dart';
 import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
 import '../../features/gif/gif_trimmer.dart';
 import '../playback_rate.dart';
 import 'ambient_backdrop.dart';
 import 'cinematic_bars.dart';
+import 'video_color_filter_panel.dart';
 import 'video_gesture_layer.dart';
 
 /// Kontrol video layar penuh.
@@ -88,6 +90,9 @@ class CustomVideoControls extends StatefulWidget {
   /// tombol "Buka kunci" selama ±3 detik.
   final ValueListenable<int>? unlockPromptTrigger;
 
+  /// Filter warna GPU sementara untuk sesi video ini (`F9b-gvf`).
+  final ValueNotifier<PhotoEdit>? colorEdit;
+
   const CustomVideoControls({
     super.key,
     required this.assetId,
@@ -117,6 +122,7 @@ class CustomVideoControls extends StatefulWidget {
     this.onToggleAutoPlayNext,
     this.locked,
     this.unlockPromptTrigger,
+    this.colorEdit,
   });
 
   @override
@@ -203,6 +209,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   bool _unlockPromptVisible = false;
   Timer? _unlockPromptTimer;
   bool _speedPickerOpen = false;
+  bool _colorPanelOpen = false;
 
   // --- R5 poin 1: judul video hanya tampil sesaat di awal ---
   static const _briefTitleDuration = Duration(milliseconds: 2500);
@@ -277,6 +284,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       _markIn = null;
       _lastScrubbedPosition = null;
       _speedPickerOpen = false;
+      _colorPanelOpen = false;
       _unlockPromptVisible = false;
       _unlockPromptTimer?.cancel();
     }
@@ -328,6 +336,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     } else {
       _hideTimer?.cancel();
       _speedPickerOpen = false;
+      _colorPanelOpen = false;
     }
     setState(() {});
   }
@@ -340,9 +349,26 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   void _onScreenTap() {
     if (_isLocked) {
       _showUnlockPrompt();
+    } else if (_colorPanelOpen) {
+      _closeColorFilterPanel();
     } else {
       _toggleControls();
     }
+  }
+
+  void _openColorFilterPanel() {
+    if (widget.colorEdit == null || _isLocked) return;
+    _hideTimer?.cancel();
+    setState(() {
+      _colorPanelOpen = true;
+      _speedPickerOpen = false;
+    });
+    widget.visible.value = false;
+  }
+
+  void _closeColorFilterPanel() {
+    if (!_colorPanelOpen) return;
+    setState(() => _colorPanelOpen = false);
   }
 
   void _showUnlockPrompt() {
@@ -358,6 +384,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _hideTimer?.cancel();
     setState(() {
       _speedPickerOpen = false;
+      _colorPanelOpen = false;
       _unlockPromptVisible = false;
     });
     widget.visible.value = false;
@@ -888,7 +915,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   Widget build(BuildContext context) {
     final safe = widget.safePadding;
     final locked = _isLocked;
-    final showControls = _visible && !locked;
+    final showControls = _visible && !locked && !_colorPanelOpen;
 
     // Tap = tampil/sembunyi kontrol (atau tampilkan tombol Buka kunci saat
     // terkunci); double-tap kiri/kanan = ±10 detik; geser vertikal kiri/kanan
@@ -960,7 +987,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
             // R5 poin 1: judul video tampil sesaat di awal saat kontrol
             // tersembunyi (tidak mengganggu sentuhan), lalu memudar hilang.
-            if (!showControls && !locked)
+            if (!showControls && !locked && !_colorPanelOpen)
               Positioned(
                 left: 16 + safe.left,
                 right: 16 + safe.right,
@@ -1282,6 +1309,18 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                   ),
                 ),
               ),
+            // Panel Filter Warna GPU non-blokir (`F9b-gvf`)
+            if (_colorPanelOpen && !locked && widget.colorEdit != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: VideoColorFilterPanel(
+                  colorEdit: widget.colorEdit!,
+                  safePadding: safe,
+                  onClose: _closeColorFilterPanel,
+                ),
+              ),
           ],
         ),
       ),
@@ -1342,7 +1381,16 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                                     onPressed: _toggleCinematic,
                                   ),
                             ),
-                            // 2 slot ikon kiri dicadangkan untuk fitur berikutnya (R5).
+                            if (widget.colorEdit != null)
+                              ValueListenableBuilder<PhotoEdit>(
+                                valueListenable: widget.colorEdit!,
+                                builder: (context, edit, _) =>
+                                    _ColorFilterIconButton(
+                                      active: edit.hasColor,
+                                      onPressed: _openColorFilterPanel,
+                                    ),
+                              ),
+                            // 1 slot ikon kiri dicadangkan untuk fitur berikutnya (R5).
                           ],
                         ),
                       )
@@ -1415,6 +1463,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         } else if (value == 'cinematic') {
           _toggleCinematic();
           return;
+        } else if (value == 'color_filter') {
+          _openColorFilterPanel();
+          return;
         } else if (value == 'lock_orientation') {
           widget.onToggleOrientationLock();
         } else if (value == 'trim') {
@@ -1445,6 +1496,16 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             value: 'cinematic',
             checked: cState.active,
             child: Text(cinematicLabel),
+          ),
+        if (!landscape && widget.colorEdit != null)
+          CheckedPopupMenuItem(
+            value: 'color_filter',
+            checked: widget.colorEdit!.value.hasColor,
+            child: Text(
+              widget.colorEdit!.value.hasColor
+                  ? 'Filter warna (aktif)'
+                  : 'Filter warna',
+            ),
           ),
         CheckedPopupMenuItem(
           value: 'lock_orientation',
@@ -2038,6 +2099,52 @@ class _CinematicIconButton extends StatelessWidget {
       isSelected: active,
       onPressed: onPressed,
       icon: hasBadge
+          ? Stack(
+              clipBehavior: Clip.none,
+              children: [
+                icon,
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : icon,
+    );
+  }
+}
+
+/// Tombol ikon Filter Warna GPU di bilah atas kiri landscape (`F9b-gvf`).
+class _ColorFilterIconButton extends StatelessWidget {
+  const _ColorFilterIconButton({
+    required this.active,
+    required this.onPressed,
+  });
+
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final icon = Icon(
+      Symbols.palette_rounded,
+      fill: active ? 1 : 0,
+      color: active ? primary : Colors.white,
+    );
+    return IconButton(
+      tooltip: active ? 'Filter warna (aktif)' : 'Filter warna',
+      isSelected: active,
+      onPressed: onPressed,
+      icon: active
           ? Stack(
               clipBehavior: Clip.none,
               children: [

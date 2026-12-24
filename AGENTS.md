@@ -88,7 +88,15 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
 
 - **Fitur (Fase angka: `1, 2, 3, …`)** — fitur baru yang terlihat pengguna.
 - **Infrastruktur (`I<n>`, mulai `I1`)** — pondasi yang melindungi data atau dibutuhkan fitur lain tanpa fitur baru yang terlihat (backup, migrasi DB, service render, izin, crash log). Boleh menyela antrean kapan saja jika melindungi data atau menjadi syarat fase berikutnya.
-- **Review (`R<n>`, berurutan melanjutkan yang sudah ada: `R1–R4` selesai → berikutnya `R5`)** — performa, bug, poles UI, aksesibilitas, review pemilik; tanpa fitur baru. Setiap entri mencatat fase yang direview (mis. `R5 — review Fase 6`).
+- **Review (`R<n>`, berurutan melanjutkan yang sudah ada: `R1–R5` selesai → berikutnya `R6`)** — performa, bug, poles UI, aksesibilitas, review pemilik; tanpa fitur baru. Setiap entri mencatat fase yang direview.
+- **Sufiks tag cakupan** (pendamping jalur `F/I/R`; berlaku mulai `F9` ke depan, riwayat lama tidak dinomori ulang):
+  - `-gvf` (*General Video Feature*): pemutar video, preview video, playback, subtitle, aksi harian video.
+  - `-gpf` (*General Photo Feature*): viewer/preview foto, zoom, EXIF/info, aksi harian foto.
+  - `-tsf` (*Targeted Studio Feature*): ruang kerja editor/studio (Editor Video CapCut Lite, Editor Foto 5a, Pembuat GIF, Editor Kolase, Studio).
+  - `-lib` (*Library & Organization*): tab Gambar, Album, Album Virtual, Grup, Tag `#`, Search, Maraton sorting, Sampah, Pembersih.
+  - `-core` (*Core / Platform / Data*): `galliera.db`, Backup I1, Kotlin channel, enkripsi Rust, performa platform lintas-layar.
+  - `-xmf` (*Cross-Media Feature*): fitur yang sengaja menyinkronkan >1 ruang kerja (mis. Editor Foto ↔ Pemutar Video).
+- **Aturan urutan:** satu sub-tahap fokus pada satu tag (urutan standar: `-core` → `-lib` → `-gpf`/`-gvf` → `-tsf` → `-xmf`). Wajib uji HP + commit + `SYNC NOTEBOOK` sebelum pindah ke tag berikutnya.
 - Riwayat fase lama tidak dinomori ulang.
 
 ## Posisi proyek saat ini
@@ -104,7 +112,7 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
   - Selipan 2A–2C — Crate Rust `galliera_core`, parallel thumbnail engine + `ThumbPrewarmer`, `Image.file` sinkron, pixel/black-bar analyzer (`VideoThumbs` + fondasi Fase 6)
   - Fase 6 — **6A-1** Mode Sinematik (DB v8), **6A-2** Editor momen sinematik + deteksi letterbox Rust, **6B** Mode Kunci Video & Kecepatan Putar, **6C** Info teknis video / "Dipotong dari" / Ambil audio `.m4a`, **6D** Editor Video "CapCut Lite" (`zoomable_timeline`, fix `ISU-019`/`ISU-020`)
   - **R5** — Review Fase 6 (tata letak bilah atas pemutar portrait/landscape + judul 2,5 dtk, target sentuh 48 dp & reset zoom 1× Editor Video/Sinematik, perbaikan & optimasi performa filter tanggal album)
-- **Berikutnya:** **F9 — Efek Tampilan Pemutar & Lengkapi Menu `⋮`** (F9a → F9b → F9c), diikuti `R6` / `I3` / `F10` sesuai `docs/PRD.md`.
+- **Berikutnya:** **F9 — Efek Tampilan Pemutar & Lengkapi Menu `⋮`** (**F9a** & **`F9b-gvf`** selesai → **`F9c-tsf`** Ekspor dengan Efek opsional → **`F9d-xmf`** Personal Preset Sync), diikuti `R6` / `I3` / `F10`–`F12` sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 
