@@ -1,0 +1,120 @@
+# Galliera — konteks & aturan proyek (AGENTS.md)
+
+Galliera adalah aplikasi galeri **Android** (Flutter, tanpa backend) yang meminjam pola UX Samsung One UI Gallery (sebagai referensi, bukan tiruan) dan menambahkan alat video presisi: screenshot frame, GIF kualitas tinggi, scrub per frame, keranjang klip lintas video, serta ekspor "mentahan" ke editor seperti CapCut.
+
+Bahasa UI: **Indonesia**. Bahasa komentar kode: Indonesia boleh.
+
+## Dokumen wajib dibaca sebelum mengerjakan fitur
+
+- `docs/PRD.md` — fitur, kriteria selesai, fase, asumsi.
+- `docs/DESIGN.md` — design system (MD3 skeleton + skin minimalis), token warna, tipe, spasi, bentuk, ikon, dan pemetaan ke Flutter.
+- `docs/ISU.md` — isu yang ditunda (performa, fungsi belum jalan, alur yang perlu ditingkatkan). Masalah yang ditemukan di tengah fase dicatat di sini, lalu diselesaikan setelah fase selesai. Fitur baru tetap masuk backlog PRD.
+
+Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu sebelum mengubah arah.
+
+## Stack
+
+- Flutter (SDK ^3.10), Material 3, `ThemeMode.system`.
+- Font **Plus Jakarta Sans** (`assets/fonts/plus-jakarta-sans/`).
+- Ikon `material_symbols_icons` (Rounded, `weight: 500` default / `600` aksi utama, `opticalSize: 24`, `fill: 0` nonaktif → `1` aktif). Catatan: jangan mengubah ikon khusus yang diminta tetap (favorit, kamera, screenshot, GIF, klip, video, plus, search).
+- `photo_manager` (akses media), `media_kit` + `media_kit_video` (pemutar), `ffmpeg_kit_flutter_new_min_gpl` (GIF/klip cepat/thumbnail video), `Media3 Transformer` (klip presisi di Android native), `path_provider`, `permission_handler`, `shared_preferences`, `reorderable_grid`, `screen_brightness`, `flutter_volume_controller`.
+- Database lokal: `sqflite` (`galliera.db` **v11**, 16 tabel, 8 indeks, migrasi idempoten `IF NOT EXISTS` + backup `.db` pra-migrasi otomatis di `pre_migration_backups/`).
+- **Rust native (`rust/galliera_core`)**: diintegrasikan lewat `dart:ffi` + `ffi: ^2.1.3` + `cargo-ndk` (`scripts/build_rust_android.ps1` → `android/app/src/main/jniLibs/arm64-v8a/libgalliera_core.so`, toolchain Windows host `stable-x86_64-pc-windows-gnu`, NDK `28.2.13676358`).
+  - Fitur aktif: engine thumbnail paralel (`image`, `fast_image_resize`, `rayon`) & analyzer luma/black-bar letterbox (`FrameMetrics`) untuk `VideoThumbs` serta fondasi Fase 6.
+- State: `ChangeNotifier` (`GalleryController` + store lokal per fitur). Jangan menambah Riverpod/Bloc tanpa diminta.
+- Platform: hanya Android (`minSdk = 24`). Jangan menambah kode untuk iOS/web/desktop.
+
+## Struktur
+
+```
+lib/
+  app.dart, main.dart
+  core/theme/app_theme.dart          ← terjemahan token DESIGN.md (Plus Jakarta Sans, MD3)
+  data/
+    gallery_controller.dart          ← state + cache-first bootstrap + smart resume
+    gallery_repository.dart          ← wrapper PhotoManager (pageSize 240)
+    local_db.dart                    ← galliera.db v11 (idempoten + pre-migration backup)
+    media_index_cache.dart           ← cache metadata 240 item terbaru di SQLite
+    thumb_disk_cache.dart            ← cache disk grid_thumbs_v1 (maks 5000, Image.file sinkron)
+    thumb_prewarmer.dart             ← idle pre-warmer latar belakang via Rust
+    rust_bridge.dart                 ← bridge FFI lazy ke libgalliera_core.so (Isolate.run)
+    media_kit_init.dart              ← lazy init MediaKit (bukan di main())
+    backup_service.dart              ← backup/restore JSON v1 via SAF + Auto Backup Android
+    clip_basket_store.dart           ← keranjang klip lintas video (Fase 7)
+    watch_progress_store.dart        ← progres tonton video >= 3 menit (Fase 8)
+    album_sort_store.dart            ← urutan natural/manual per album (Fase 8)
+    cinematic_store.dart             ← segmen Mode Sinematik (Fase 6)
+    video_thumbs.dart                ← thumbnail pintar video (luma via Rust)
+    media_tools.dart                 ← FFmpeg helper
+  models/date_section.dart
+  widgets/asset_tile.dart            ← ThumbnailCache + Image.file sinkron + ThumbLoadQueue LIFO
+  features/
+    shell/                           ← 4 tab floating bar: Gambar, Album, Studio, Jelajah
+    pictures|albums|studio|explore/  ← Cerita berada di dalam tab Jelajah
+    viewer|clip|gif|settings|...
+  player/widgets/custom_video_control.dart  ← kontrol video, screenshot, Quick Mark In/Out
+rust/galliera_core/                  ← crate Rust (cdylib + rlib)
+scripts/build_rust_android.ps1       ← skrip build .so Android via cargo-ndk
+```
+
+Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `lib/data/` atau `lib/editor/services/`.
+
+## Aturan performa & stabilitas (JANGAN dilanggar)
+
+1. Tile grid **wajib** `key: ValueKey(asset.id)` + `findChildIndexCallback` O(1), tanpa `LayoutBuilder` per tile.
+2. Change listener PhotoManager **wajib di-debounce** (±1 detik) dan refresh-nya `silent` (tanpa status loading). `refreshOnResume()` wajib melakukan *dirty check* ringan sebelum query penuh.
+3. **Cache-first cold start**: jalankan `GalleryController.bootstrap()` lebih dulu sebelum store DB sekunder (agar `media_cache` tidak mengantre di executor tunggal `sqflite`). Selalu jaga guard `_controller.hasAccess` sebelum memanggil query platform (cover Favorit, album virtual, Sampah).
+4. **Thumbnail grid**: gunakan `Image.file` sinkron dari `ThumbDiskCache.cachedFileSync(key)`, antrean LIFO terbatas dengan slot terpisah foto/video (`ThumbLoadQueue`: maks 6 paralel, maks 2 video, tidak membuang tile aktif saat penuh), serta `Scrollable.recommendDeferredLoadingForContext` untuk menunda fallback MediaStore saat fling cepat.
+5. **Lazy init `MediaKit`**: jangan memanggil `MediaKit.ensureInitialized()` di `main()`; panggil `ensureMediaKitInitialized()` tepat saat pemutar video pertama dibuat.
+6. Setiap `Player` media_kit **wajib** `dispose()`; video yang tidak aktif di PageView atau saat app `inactive`/`paused` wajib `pause()` + flush `watch_progress`.
+7. **Resume seek `media_kit`**: selalu gunakan `Media(file.path, start: resume)` daripada memanggil `seek()` tepat setelah `open(..., play: false)`.
+8. **Lifecycle anti-kill & 90/120Hz**: `MainActivity.kt` meminta mode refresh rate tertinggi; `app.dart` membatasi `imageCache` (`600` item / `110 MB` foreground), memangkas `imageCache` & `ThumbnailCache`, dan memanggil `ThumbPrewarmer.pause()` saat `paused`/`hidden`.
+9. Gambar besar untuk preview kecil di-decode dengan `cacheWidth`/`cacheHeight`. Jangan decode resolusi penuh untuk thumbnail.
+10. Simpan ke galeri di background (`unawaited`), jangan menahan UI thread.
+11. `StreamBuilder` atas state player pakai `initialData` dari `player.state`.
+12. Proses berat (FFmpeg, render kolase, batch Rust) jangan di main isolate; gunakan `Isolate.run` / background service dengan progres + tombol Batal bila interaktif.
+
+## Aturan UX
+
+- Tidak ada popup/snackbar sukses. Konfirmasi simpan = thumbnail berborder putih di kiri bawah (pola screenshot yang sudah ada).
+- Snackbar hanya untuk error atau aksi yang bisa diurungkan ("Urungkan"). Pada Material 3, `SnackBar` dengan `SnackBarAction` default `persist: true` (tidak hilang otomatis) → selalu set `persist: false` atau gunakan overlay pill in-player.
+- Viewer = mode preview untuk foto dan video: video tampil sebagai gambar diam + tombol ▶ di tengah; bar atas (kembali, judul) dan bar bawah (ikon aksi: Favorit, Tag, Info, lalu Edit/Bagikan/Hapus sesuai fasenya). Tap gambar = sembunyikan/tampilkan bar.
+- Setelah ▶ diketuk: pemutar layar penuh, kontrol tersembunyi; muncul saat di-tap. Kembali dari pemutar = kembali ke preview item yang sama (frame posisi terakhir), bukan keluar viewer.
+- Ganti item dengan swipe (tidak ada tombol prev/next). Cakupan swipe = daftar asal (Gambar + filter aktif, atau satu album), tidak meluber ke konten lain.
+- Aksi destruktif: konfirmasi + bisa diurungkan.
+- Target sentuh minimal 48dp; ikon tombol wajib punya `tooltip`/semantics.
+
+## Konvensi jalur & fase
+
+- **Fitur (Fase angka: `1, 2, 3, …`)** — fitur baru yang terlihat pengguna.
+- **Infrastruktur (`I<n>`, mulai `I1`)** — pondasi yang melindungi data atau dibutuhkan fitur lain tanpa fitur baru yang terlihat (backup, migrasi DB, service render, izin, crash log). Boleh menyela antrean kapan saja jika melindungi data atau menjadi syarat fase berikutnya.
+- **Review (`R<n>`, berurutan melanjutkan yang sudah ada: `R1–R4` selesai → berikutnya `R5`)** — performa, bug, poles UI, aksesibilitas, review pemilik; tanpa fitur baru. Setiap entri mencatat fase yang direview (mis. `R5 — review Fase 6`).
+- Riwayat fase lama tidak dinomori ulang.
+
+## Posisi proyek saat ini
+
+- **Selesai & ter-commit di `master` (`origin` = `https://github.com/vandenair/galliera.git`):**
+  - Fase 1–5 (dasar galeri, album virtual, grup, tag, edit foto, klip, GIF, kolase, sampah)
+  - `I1` — Backup kurasi lokal (Android Auto Backup + SAF JSON v1)
+  - `I2` — Audit migrasi DB idempoten + backup `.db` pra-migrasi
+  - Fase 7 — Alur Checkout Klip (`clip_basket` + Quick Mark In/Out)
+  - Navigasi 4 Tab (`Gambar`, `Album`, `Studio`, `Jelajah`) & Polish MD3 (`Plus Jakarta Sans`)
+  - Fase 8 — Maraton Album (`watch_progress`, `album_sort_prefs`, `album_item_order`, Lanjut Tonton)
+  - Selipan 1A–1B — 90/120Hz, anti-kill lifecycle, smart resume, cache-first cold start (`media_cache` DB v11), `ThumbDiskCache`, lazy `MediaKit`, antrean LIFO
+  - Selipan 2A–2C — Crate Rust `galliera_core`, parallel thumbnail engine + `ThumbPrewarmer`, `Image.file` sinkron, pixel/black-bar analyzer (`VideoThumbs` + fondasi Fase 6)
+- **Berikutnya:** **Fase 6 — Mode Sinematik** (memanfaatkan `FrameMetrics` dari Rust), lalu review/polish posisi tombol kontrol video & perbaikan performa lanjutan di fase akhir setelah fitur stabil.
+
+## Cara bekerja & aturan build/install
+
+- Kerjakan **satu fase / satu tahap per sesi**. Mulai dengan rencana singkat (file yang diubah + langkah), tunggu persetujuan untuk perubahan besar.
+- **Jangan pernah memakai `flutter run`** untuk memasang ke HP (agar `galliera.db` aman); selalu gunakan:
+  `flutter build apk --debug` lalu `adb install -r build/app/outputs/flutter-apk/app-debug.apk`.
+- **Selalu kabari & minta izin pengguna terlebih dahulu** sebelum menjalankan `flutter build apk --debug` atau `adb install -r` (pengguna kadang memantau chat via remote dari HP).
+- **Jika mengubah kode Rust (`rust/galliera_core/`):**
+  1. Awali perintah shell dengan `$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"` bila cargo belum ada di PATH sesi baru.
+  2. Jalankan `cargo test --manifest-path rust/galliera_core/Cargo.toml`.
+  3. Rebuild library Android via `powershell -ExecutionPolicy Bypass -File scripts/build_rust_android.ps1` (tambah `-AllAbis` untuk release). File `.so` diabaikan di `.gitignore`.
+- Setelah perubahan Dart: jalankan `flutter analyze` (harus bersih) dan `flutter test`, lalu sebutkan apa yang perlu dites manual di HP.
+- Jangan mengubah file di luar cakupan tugas. Jangan hardcode path perangkat.
+- Commit per fitur/tahap dengan pesan jelas.
+- Perbarui `docs/PRD.md` (kolom status) saat fitur selesai.
