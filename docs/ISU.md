@@ -150,7 +150,7 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 ### ISU-019 — Potong klip: preview kadang tidak ikut handle; loading saat putar
 
-- **Jenis:** Alur / Performa · **Status:** Terbuka · **Prioritas:** sedang
+- **Jenis:** Alur / Performa · **Status:** Selesai (Tahap 6D, lolos uji HP) · **Prioritas:** sedang
 - **Gejala (uji HP 20 Nov 2026, 5b bagian 1):** saat handle trimmer
   digeser, frame preview umumnya ikut berubah, tapi sesekali tidak berubah;
   ketuk putar sesudahnya sempat loading. Kemungkinan saat handle digeser
@@ -165,7 +165,7 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 ### ISU-020 — Potong klip: tampilan mirip editor GIF, alur kurang
 
-- **Jenis:** Alur · **Status:** Terbuka · **Prioritas:** sedang
+- **Jenis:** Alur · **Status:** Selesai (Tahap 6D, lolos uji HP) · **Prioritas:** sedang
 - **Masukan pemilik (20 Nov 2026):** tampilan editor klip mirip editor GIF
   dan alurnya kurang; tidak menghalangi 5b, diperbaiki ke depan (bahas di
   review pemilik, baris R PRD).

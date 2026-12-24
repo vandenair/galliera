@@ -12,12 +12,15 @@ import '../../core/theme/app_theme.dart';
 import '../../data/cinematic_store.dart';
 import '../../data/clip_cutter.dart';
 import '../../data/clip_origin_store.dart';
+import '../../data/media_edit.dart';
 import '../../data/media_kit_init.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
+import '../../data/media_tools.dart';
 import '../cinematic/cinematic_editor_page.dart';
 import '../gif/gif_trimmer.dart';
 import '../virtual_albums/virtual_album_scope.dart';
+import 'zoomable_timeline.dart';
 
 /// Waktu presisi `mm:ss.mmm` (atau `h:mm:ss.mmm`).
 String formatClipTime(Duration d) {
@@ -34,9 +37,13 @@ String formatClipTime(Duration d) {
 
 enum _Handle { start, end }
 
-/// Potong klip (Fase 5b): pilih rentang dari satu video, simpan sebagai
-/// video baru di folder Klip. Halaman tetap terbuka setelah simpan agar bisa
-/// memotong lagi / membagikan klip terakhir. Selalu gelap, seperti viewer.
+enum _EditorTab { trim, cinematic, audio }
+
+/// Editor video "CapCut Lite" (Fase 5b + Tahap 6D):
+/// - Timeline zoomable (1×–16×) dengan penggaris waktu dan penanda sinematik.
+/// - Scrub presisi langsung di preview maupun penggaris timeline.
+/// - Perbaikan `ISU-019`: preview strip cepat saat drag & final seek terjamin.
+/// - Panel alat bertab: Potong · Sinematik · Audio.
 class ClipEditorPage extends StatefulWidget {
   const ClipEditorPage({
     super.key,
@@ -63,7 +70,8 @@ class ClipEditorPage extends StatefulWidget {
 
 class _ClipEditorPageState extends State<ClipEditorPage> {
   static const _minLength = Duration(milliseconds: 500);
-  static const _stripFrames = 12;
+  static const _stripFrames = 16;
+  static const _previewScrubDpPerFrame = 6.0;
 
   late final Player _player;
   late final VideoController _controller;
@@ -73,6 +81,7 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   String? _path;
   bool _ready = false;
   bool _failed = false;
+  VideoTechInfo? _techInfo;
 
   Duration _total = Duration.zero;
   Duration _start = Duration.zero;
@@ -80,24 +89,45 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   Duration _initialStart = Duration.zero;
   Duration _initialEnd = Duration.zero;
   _Handle _active = _Handle.start;
+  _EditorTab _tab = _EditorTab.trim;
+  int _zoomIndex = 0;
 
   List<Uint8List> _strip = const [];
   ClipMode _mode = ClipMode.precise;
   bool _burnCinematic = false;
 
   ClipJob? _job;
+  AudioExtractJob? _audioJob;
+  double _audioProgress = 0;
+  bool _audioBusy = false;
 
   /// Rentang + mode yang terakhir disimpan (null = belum pernah simpan).
   (Duration, Duration, ClipMode)? _saved;
   AssetEntity? _lastSaved;
   Uint8List? _savedPreview;
+  bool _savedAudioBadge = false;
   Timer? _savedPreviewTimer;
 
+  // --- Seek & ISU-019 ---
   bool _seekInFlight = false;
   Duration? _pendingSeek;
+  Duration? _lastTarget;
+  bool _isDraggingTimeline = false;
+  Uint8List? _dragPreviewFrame;
   bool _looping = false;
 
-  bool get _busy => _job != null;
+  // --- Scrub langsung di preview ---
+  bool _previewScrubbing = false;
+  bool _previewScrubWasPlaying = false;
+  Duration _previewScrubOrigin = Duration.zero;
+  Duration _previewScrubTarget = Duration.zero;
+  int _previewScrubFrames = 0;
+  double _previewScrubDx = 0;
+  bool _previewScrubAtBound = false;
+
+  bool get _busy => _job != null || _audioBusy;
+
+  double get _zoom => kTimelineZoomLevels[_zoomIndex];
 
   /// Rentang berubah sejak dibuka / sejak simpan terakhir.
   bool get _dirty {
@@ -123,6 +153,7 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   @override
   void dispose() {
     unawaited(_job?.cancel());
+    unawaited(_audioJob?.cancel());
     for (final sub in _subs) {
       sub.cancel();
     }
@@ -147,6 +178,11 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       return;
     }
     _path = file.path;
+    unawaited(
+      VideoTechProbe.probe(file.path).then((info) {
+        if (mounted && info != null) setState(() => _techInfo = info);
+      }),
+    );
     _subs
       ..add(_player.stream.duration.listen(_onDuration))
       ..add(_player.stream.position.listen(_onPosition))
@@ -187,11 +223,21 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   }
 
   void _onPosition(Duration position) {
-    _playhead.value = position;
+    if (!_isDraggingTimeline && !_previewScrubbing) {
+      _playhead.value = position;
+    }
     // Putar rentang berulang.
     if (_player.state.playing && position >= _end && !_looping) {
       _looping = true;
       _player.seek(_start).whenComplete(() => _looping = false);
+    }
+  }
+
+  Future<void> _waitForPendingSeek() async {
+    var waited = 0;
+    while (_seekInFlight && waited < 500) {
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+      waited += 16;
     }
   }
 
@@ -201,15 +247,26 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       await _player.pause();
       return;
     }
-    final pos = _player.state.position;
-    if (pos < _start || pos >= _end - _frameStep) await _player.seek(_start);
-    await _player.play();
+    // ISU-019: tunggu seek terakhir selesai sebelum mulai memutar.
+    await _waitForPendingSeek();
+    if (!mounted) return;
+    if (_dragPreviewFrame != null) {
+      setState(() => _dragPreviewFrame = null);
+    }
+    final pos = _playhead.value ?? _player.state.position;
+    if (pos < _start || pos >= _end - _frameStep) {
+      await _player.seek(_start);
+    } else if ((pos - _player.state.position).abs() >
+        const Duration(milliseconds: 250)) {
+      await _player.seek(pos);
+    }
+    if (mounted) await _player.play();
   }
 
   /// Durasi satu frame dari fps track video; cadangan 30 fps.
   Duration get _frameStep {
     final state = _player.state;
-    var fps = state.track.video.fps;
+    var fps = state.track.video.fps ?? _techInfo?.fps;
     if (fps == null || fps <= 0) {
       fps = state.tracks.video
           .map((t) => t.fps)
@@ -220,14 +277,35 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     );
   }
 
-  /// Seek berantai: satu seek berjalan, sisanya hanya target terakhir.
+  Uint8List? _nearestStripFrame(Duration target) {
+    if (_strip.isEmpty || _total <= Duration.zero) return null;
+    final ratio =
+        (target.inMilliseconds / _total.inMilliseconds).clamp(0.0, 1.0);
+    final idx = (ratio * (_strip.length - 1)).round().clamp(
+      0,
+      _strip.length - 1,
+    );
+    return _strip[idx];
+  }
+
+  /// Seek berantai (ISU-019): langsung perbarui playhead & tampilkan frame
+  /// strip terdekat selama seek sibuk; satu seek berjalan, sisanya target terakhir.
   Future<void> _requestSeek(Duration target) async {
+    final clamped = _clamp(target, Duration.zero, _total);
+    _lastTarget = clamped;
+    _playhead.value = clamped;
     if (_seekInFlight) {
-      _pendingSeek = target;
+      _pendingSeek = clamped;
+      if (_isDraggingTimeline || _previewScrubbing) {
+        final frame = _nearestStripFrame(clamped);
+        if (frame != null && frame != _dragPreviewFrame && mounted) {
+          setState(() => _dragPreviewFrame = frame);
+        }
+      }
       return;
     }
     _seekInFlight = true;
-    var next = target;
+    var next = clamped;
     while (mounted) {
       try {
         await _player.seek(next);
@@ -240,6 +318,12 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       next = pending;
     }
     _seekInFlight = false;
+    if (mounted &&
+        !_isDraggingTimeline &&
+        !_previewScrubbing &&
+        _dragPreviewFrame != null) {
+      setState(() => _dragPreviewFrame = null);
+    }
   }
 
   static Duration _clamp(Duration v, Duration lo, Duration hi) =>
@@ -255,12 +339,13 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   }
 
   // ---------------------------------------------------------------------------
-  // Rentang
+  // Rentang & timeline zoomable
   // ---------------------------------------------------------------------------
 
   void _onTrimChanged(Duration start, Duration end) {
     final handle = start == _start && end != _end ? _Handle.end : _Handle.start;
     if (_player.state.playing) _player.pause();
+    _isDraggingTimeline = true;
     setState(() {
       _start = start;
       _end = end;
@@ -269,11 +354,70 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     _requestSeek(handle == _Handle.start ? start : end);
   }
 
+  void _onTrimEnd() {
+    _isDraggingTimeline = false;
+    final target = _active == _Handle.start ? _start : _end;
+    unawaited(_requestSeek(target));
+    if (mounted && !_seekInFlight && _dragPreviewFrame != null) {
+      setState(() => _dragPreviewFrame = null);
+    }
+  }
+
+  void _onPlayheadChanged(Duration target) {
+    if (_player.state.playing) _player.pause();
+    _isDraggingTimeline = true;
+    _requestSeek(target);
+  }
+
+  void _onPlayheadEnd() {
+    _isDraggingTimeline = false;
+    final target = _lastTarget ?? _playhead.value;
+    if (target != null) {
+      unawaited(_requestSeek(target));
+    }
+    if (mounted && !_seekInFlight && _dragPreviewFrame != null) {
+      setState(() => _dragPreviewFrame = null);
+    }
+  }
+
   void _selectHandle(_Handle handle) {
     if (!_ready || _busy) return;
     if (_player.state.playing) _player.pause();
     setState(() => _active = handle);
     _requestSeek(handle == _Handle.start ? _start : _end);
+  }
+
+  void _setStartAtPlayhead() {
+    if (!_ready || _busy) return;
+    if (_player.state.playing) _player.pause();
+    final cur = _playhead.value ?? _start;
+    final next = clampTrimStart(cur, _end, _minLength);
+    HapticFeedback.selectionClick();
+    setState(() {
+      _start = next;
+      _active = _Handle.start;
+    });
+    _requestSeek(next);
+  }
+
+  void _setEndAtPlayhead() {
+    if (!_ready || _busy) return;
+    if (_player.state.playing) _player.pause();
+    final cur = _playhead.value ?? _end;
+    final next = clampTrimEnd(cur, _start, _total, _minLength);
+    HapticFeedback.selectionClick();
+    setState(() {
+      _end = next;
+      _active = _Handle.end;
+    });
+    _requestSeek(next);
+  }
+
+  void _changeZoom(int delta) {
+    final next = (_zoomIndex + delta).clamp(0, kTimelineZoomLevels.length - 1);
+    if (next == _zoomIndex) return;
+    HapticFeedback.selectionClick();
+    setState(() => _zoomIndex = next);
   }
 
   /// Geser handle aktif satu frame ([direction] −1 / 1).
@@ -299,7 +443,71 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   void _atBound() => HapticFeedback.heavyImpact();
 
   // ---------------------------------------------------------------------------
-  // Simpan
+  // Scrub langsung di preview video (Tahap 6D)
+  // ---------------------------------------------------------------------------
+
+  void _onPreviewScrubStart(DragStartDetails _) {
+    if (!_ready || _busy) return;
+    _previewScrubWasPlaying = _player.state.playing;
+    if (_previewScrubWasPlaying) _player.pause();
+    _previewScrubOrigin = _playhead.value ?? _player.state.position;
+    _previewScrubTarget = _previewScrubOrigin;
+    _previewScrubFrames = 0;
+    _previewScrubDx = 0;
+    _previewScrubAtBound = false;
+    HapticFeedback.lightImpact();
+    setState(() => _previewScrubbing = true);
+  }
+
+  void _onPreviewScrubUpdate(DragUpdateDetails details) {
+    if (!_previewScrubbing) return;
+    _previewScrubDx += details.delta.dx;
+    final frames = (_previewScrubDx / _previewScrubDpPerFrame).round();
+    if (frames == _previewScrubFrames) return;
+
+    var target = _previewScrubOrigin + _frameStep * frames;
+    var atBound = false;
+    if (target <= Duration.zero) {
+      target = Duration.zero;
+      atBound = true;
+    } else if (_total > Duration.zero && target >= _total) {
+      target = _total;
+      atBound = true;
+    }
+
+    if (atBound) {
+      if (!_previewScrubAtBound) HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.selectionClick();
+    }
+    _previewScrubAtBound = atBound;
+    if (target == _previewScrubTarget) return;
+
+    setState(() {
+      _previewScrubTarget = target;
+      _previewScrubFrames =
+          ((target - _previewScrubOrigin).inMicroseconds /
+                  _frameStep.inMicroseconds)
+              .round();
+    });
+    _requestSeek(target);
+  }
+
+  Future<void> _onPreviewScrubEnd() async {
+    if (!_previewScrubbing) return;
+    final finalTarget = _previewScrubTarget;
+    final resume = _previewScrubWasPlaying;
+    setState(() => _previewScrubbing = false);
+    await _requestSeek(finalTarget);
+    await _waitForPendingSeek();
+    if (mounted && _dragPreviewFrame != null) {
+      setState(() => _dragPreviewFrame = null);
+    }
+    if (resume && mounted) await _player.play();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Simpan klip & ambil audio
   // ---------------------------------------------------------------------------
 
   Future<void> _applyRange() async {
@@ -317,7 +525,7 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       MaterialPageRoute(
         builder: (_) => CinematicEditorPage(
           asset: widget.asset,
-          initialPosition: _start,
+          initialPosition: _playhead.value ?? _start,
         ),
       ),
     );
@@ -334,7 +542,7 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     ];
   }
 
-  Future<void> _save() async {
+  Future<void> _save({bool shareAfter = false}) async {
     final path = _path;
     if (path == null || _busy || !_ready) return;
     await _player.pause();
@@ -372,12 +580,12 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       _job = null;
       if (temp != null) _saved = (start, end, mode);
     });
-    if (temp != null) unawaited(_store(temp));
+    if (temp != null) unawaited(_store(temp, shareAfter: shareAfter));
   }
 
   /// Simpan ke galeri di latar, catat asal klip, masukkan ke album virtual
   /// video asalnya, lalu thumbnail konfirmasi kiri bawah.
-  Future<void> _store(String temp) async {
+  Future<void> _store(String temp, {bool shareAfter = false}) async {
     final clips = ClipOriginScope.of(context);
     final albums = VirtualAlbumScope.of(context);
     try {
@@ -396,6 +604,10 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       if (!mounted) return;
       setState(() => _lastSaved = asset);
       if (thumb != null) _showSavedPreview(thumb);
+      if (shareAfter) {
+        final error = await MediaShare.share([asset.id]);
+        if (error != null) _showError(error);
+      }
     } catch (e) {
       debugPrint('[Klip] simpan gagal: $e');
       _showError('Klip gagal disimpan ke galeri');
@@ -404,11 +616,68 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     }
   }
 
+  Future<void> _extractAudio() async {
+    final path = _path;
+    if (path == null || _busy || !_ready) return;
+    await _player.pause();
+    if (!mounted) return;
+
+    final job = AudioExtractor.extract(
+      inputPath: path,
+      totalDuration: _total,
+      onProgress: (v) {
+        if (mounted) setState(() => _audioProgress = v);
+      },
+    );
+    setState(() {
+      _audioJob = job;
+      _audioBusy = true;
+      _audioProgress = 0;
+    });
+
+    String? tempPath;
+    try {
+      tempPath = await job.result;
+      if (tempPath == null || !mounted) return;
+      await MediaSaver.saveAudio(tempPath, sourceTitle: widget.asset.title);
+      if (!mounted) return;
+      _showSavedAudioBadge();
+    } on AudioExtractException catch (e) {
+      _showError(e.message);
+    } catch (e) {
+      debugPrint('[Audio] gagal: $e');
+      _showError('Gagal mengambil audio');
+    } finally {
+      await GifRenderer.deleteTemp(tempPath);
+      if (mounted) {
+        setState(() {
+          _audioJob = null;
+          _audioBusy = false;
+          _audioProgress = 0;
+        });
+      }
+    }
+  }
+
   void _showSavedPreview(Uint8List bytes) {
     _savedPreviewTimer?.cancel();
-    setState(() => _savedPreview = bytes);
+    setState(() {
+      _savedAudioBadge = false;
+      _savedPreview = bytes;
+    });
     _savedPreviewTimer = Timer(const Duration(milliseconds: 2500), () {
       if (mounted) setState(() => _savedPreview = null);
+    });
+  }
+
+  void _showSavedAudioBadge() {
+    _savedPreviewTimer?.cancel();
+    setState(() {
+      _savedPreview = null;
+      _savedAudioBadge = true;
+    });
+    _savedPreviewTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) setState(() => _savedAudioBadge = false);
     });
   }
 
@@ -431,10 +700,10 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     final leave = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(busy ? 'Batalkan pembuatan klip?' : 'Buang perubahan?'),
+        title: Text(busy ? 'Batalkan proses?' : 'Buang perubahan?'),
         content: Text(
           busy
-              ? 'Klip yang sedang dibuat tidak akan disimpan.'
+              ? 'Proses yang sedang berjalan tidak akan disimpan.'
               : 'Rentang potongan belum disimpan.',
         ),
         actions: [
@@ -451,6 +720,7 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     );
     if (leave != true || !mounted) return;
     await _job?.cancel();
+    await _audioJob?.cancel();
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -464,6 +734,15 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       data: AppTheme.dark(),
       child: Builder(builder: _buildScaffold),
     );
+  }
+
+  String _techBadge() {
+    final h = widget.asset.orientatedHeight;
+    final res = h > 0 ? '${h}p' : null;
+    final fps = _techInfo?.fps;
+    final fpsLabel = (fps != null && fps > 0) ? InfoFormat.fps(fps) : null;
+    if (res != null && fpsLabel != null) return '$res · $fpsLabel';
+    return res ?? fpsLabel ?? '';
   }
 
   Widget _buildScaffold(BuildContext context) {
@@ -482,29 +761,52 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
             tooltip: 'Tutup',
             onPressed: () => Navigator.of(context).maybePop(),
           ),
-          title: Text(widget.pickRangeOnly ? 'Edit rentang klip' : 'Potong klip'),
+          title: Text(widget.pickRangeOnly ? 'Edit rentang klip' : 'Edit video'),
           actions: [
-            if (!widget.pickRangeOnly)
-              IconButton(
-                tooltip: 'Atur momen sinematik',
-                icon: const Icon(Symbols.theaters_rounded),
-                onPressed: _busy ? null : _openCinematicEditor,
-              ),
             if (!widget.pickRangeOnly && _lastSaved != null)
               IconButton(
                 tooltip: 'Bagikan klip terakhir',
                 icon: const Icon(Symbols.share_rounded),
                 onPressed: _busy ? null : _shareLast,
               ),
-            Padding(
-              padding: const EdgeInsets.only(right: AppSpacing.sm),
-              child: FilledButton(
-                onPressed: widget.pickRangeOnly
-                    ? (!_ready || _busy ? null : _applyRange)
-                    : (!_ready || _busy || _alreadySaved ? null : _save),
-                child: Text(widget.pickRangeOnly ? 'Terapkan' : 'Simpan'),
+            if (widget.pickRangeOnly)
+              Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.sm),
+                child: FilledButton(
+                  onPressed: !_ready || _busy ? null : _applyRange,
+                  child: const Text('Terapkan'),
+                ),
+              )
+            else ...[
+              FilledButton(
+                onPressed: !_ready || _busy || _alreadySaved
+                    ? null
+                    : () => _save(),
+                child: const Text('Simpan'),
               ),
-            ),
+              PopupMenuButton<String>(
+                tooltip: 'Opsi simpan',
+                enabled: _ready && !_busy,
+                icon: const Icon(Symbols.more_vert_rounded),
+                onSelected: (value) {
+                  if (value == 'save_share') {
+                    _save(shareAfter: true);
+                  } else if (value == 'save') {
+                    _save();
+                  }
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'save',
+                    child: Text('Simpan salinan'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'save_share',
+                    child: Text('Simpan & kirim ke editor'),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
         body: SafeArea(
@@ -512,32 +814,45 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final preview = _buildPreview(context);
-              final controls = _buildControls(context);
+              final timelineAndBar = _buildTimelineSection(context);
+              final tabPanel = _buildTabPanel(context);
+              final tabBar = widget.pickRangeOnly ? null : _buildTabBar(context);
+
               if (constraints.maxWidth > constraints.maxHeight) {
-                return Row(
+                return Column(
                   children: [
-                    Expanded(flex: 5, child: preview),
                     Expanded(
-                      flex: 6,
-                      child: Center(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: AppSpacing.lg,
+                      child: Row(
+                        children: [
+                          Expanded(flex: 5, child: preview),
+                          Expanded(
+                            flex: 6,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: AppSpacing.sm,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ...timelineAndBar,
+                                  if (!widget.pickRangeOnly) tabPanel,
+                                ],
+                              ),
+                            ),
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: controls,
-                          ),
-                        ),
+                        ],
                       ),
                     ),
+                    ?tabBar,
                   ],
                 );
               }
               return Column(
                 children: [
                   Expanded(child: preview),
-                  ...controls,
+                  ...timelineAndBar,
+                  if (!widget.pickRangeOnly) tabPanel,
+                  ?tabBar,
                 ],
               );
             },
@@ -568,36 +883,56 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       );
     }
     final playing = _player.state.playing;
+    final tech = _techBadge();
+    final dragFrame = _dragPreviewFrame;
     return Stack(
       fit: StackFit.expand,
       children: [
         Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
+          padding: const EdgeInsets.all(AppSpacing.md),
           child: Semantics(
             button: true,
             label: playing ? 'Jeda' : 'Putar rentang',
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _togglePlay,
-              child: Video(
-                controller: _controller,
-                controls: NoVideoControls,
-                fill: Colors.transparent,
+              onHorizontalDragStart: _onPreviewScrubStart,
+              onHorizontalDragUpdate: _onPreviewScrubUpdate,
+              onHorizontalDragEnd: (_) => _onPreviewScrubEnd(),
+              onHorizontalDragCancel: _onPreviewScrubEnd,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Video(
+                    controller: _controller,
+                    controls: NoVideoControls,
+                    fill: Colors.transparent,
+                  ),
+                  if (dragFrame != null)
+                    IgnorePointer(
+                      child: Image.memory(
+                        dragFrame,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.low,
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
         ),
         if (!_ready)
           const Center(child: CircularProgressIndicator())
-        else
+        else if (!_previewScrubbing)
           IgnorePointer(
             child: Center(
               child: AnimatedOpacity(
                 opacity: playing ? 0 : 1,
                 duration: const Duration(milliseconds: 150),
                 child: Container(
-                  width: 64,
-                  height: 64,
+                  width: 60,
+                  height: 60,
                   decoration: const BoxDecoration(
                     color: Color(0x66000000),
                     shape: BoxShape.circle,
@@ -605,25 +940,83 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
                   child: const Icon(
                     Symbols.play_arrow_rounded,
                     fill: 1,
-                    size: 40,
+                    size: 38,
                     color: Colors.white,
                   ),
                 ),
               ),
             ),
           ),
-        // Konfirmasi simpan: thumbnail berborder putih di kiri bawah.
+        // Overlay scrub langsung di preview.
+        if (_previewScrubbing)
+          Center(
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      formatClipTime(_previewScrubTarget),
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        color: Colors.white,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _previewScrubFrames == 0
+                          ? '0 frame'
+                          : '${_previewScrubFrames > 0 ? '+' : '−'}${_previewScrubFrames.abs()} frame',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: Colors.white70,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        // HUD posisi playhead (kiri bawah).
+        if (_ready)
+          Positioned(
+            left: AppSpacing.md,
+            bottom: AppSpacing.md,
+            child: IgnorePointer(
+              child: ValueListenableBuilder<Duration?>(
+                valueListenable: _playhead,
+                builder: (context, pos, _) => _HudPill(
+                  text: formatClipTime(pos ?? Duration.zero),
+                ),
+              ),
+            ),
+          ),
+        // HUD resolusi · fps (kanan bawah).
+        if (tech.isNotEmpty)
+          Positioned(
+            right: AppSpacing.md,
+            bottom: AppSpacing.md,
+            child: IgnorePointer(child: _HudPill(text: tech)),
+          ),
+        // Konfirmasi simpan klip / audio (kiri bawah, di atas HUD).
         Positioned(
-          left: AppSpacing.lg,
-          bottom: AppSpacing.lg,
+          left: AppSpacing.md,
+          bottom: AppSpacing.md + 36,
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),
-            child: _savedPreview == null
-                ? const SizedBox.shrink()
-                : Container(
+            child: _savedPreview != null
+                ? Container(
                     key: ValueKey(_savedPreview),
-                    width: 64,
-                    height: 64,
+                    width: 60,
+                    height: 60,
                     decoration: BoxDecoration(
                       border: Border.all(color: Colors.white, width: 2),
                       borderRadius: BorderRadius.circular(AppRadius.sm),
@@ -635,297 +1028,510 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
                       gaplessPlayback: true,
                       semanticLabel: 'Klip tersimpan',
                     ),
-                  ),
+                  )
+                : _savedAudioBadge
+                ? Container(
+                    key: const ValueKey('audio_saved'),
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.8),
+                      border: Border.all(color: Colors.white, width: 2),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: const Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Symbols.audiotrack_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'M4A',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
         ),
       ],
     );
   }
 
-  List<Widget> _buildControls(BuildContext context) {
+  List<Widget> _buildTimelineSection(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final enabled = _ready && !_busy;
     final playing = _player.state.playing;
+    final cinematicSegments = CinematicScope.of(context).segmentsOf(
+      widget.asset.id,
+    );
 
     return [
+      // Ringkasan rentang & kontrol zoom timeline.
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         child: Row(
           children: [
             Expanded(
-              child: _HandleLabel(
-                label: 'Awal',
-                time: _start,
-                active: _active == _Handle.start,
-                alignment: CrossAxisAlignment.start,
-                onTap: enabled ? () => _selectHandle(_Handle.start) : null,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                onTap: enabled
+                    ? () => _selectHandle(
+                        _active == _Handle.start ? _Handle.end : _Handle.start,
+                      )
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                    vertical: 4,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${formatClipTime(_start)} – ${formatClipTime(_end)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: Colors.white,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Text(
+                        'Durasi ${formatGifLength(_end - _start)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-            Text(
-              formatGifLength(_end - _start),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            IconButton(
+              tooltip: 'Perkecil timeline',
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              iconSize: 20,
+              icon: const Icon(Symbols.zoom_out_rounded),
+              onPressed: enabled && _zoomIndex > 0
+                  ? () => _changeZoom(-1)
+                  : null,
+            ),
+            SizedBox(
+              width: 34,
+              child: Text(
+                '${_zoom.round()}×',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: _zoomIndex > 0 ? scheme.primary : Colors.white70,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
-            Expanded(
-              child: _HandleLabel(
-                label: 'Akhir',
-                time: _end,
-                active: _active == _Handle.end,
-                alignment: CrossAxisAlignment.end,
-                onTap: enabled ? () => _selectHandle(_Handle.end) : null,
-              ),
+            IconButton(
+              tooltip: 'Perbesar timeline',
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              iconSize: 20,
+              icon: const Icon(Symbols.zoom_in_rounded),
+              onPressed: enabled && _zoomIndex < kTimelineZoomLevels.length - 1
+                  ? () => _changeZoom(1)
+                  : null,
             ),
           ],
         ),
       ),
-      const SizedBox(height: AppSpacing.sm),
+      const SizedBox(height: 4),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         child: _ready
-            ? GifTrimmer(
-                windowStart: Duration.zero,
-                windowEnd: _total,
+            ? ZoomableTimeline(
+                total: _total,
                 start: _start,
                 end: _end,
                 minLength: _minLength,
-                maxLength: _total,
-                enabled: enabled,
-                strip: _ClipStrip(frames: _strip),
+                zoom: _zoom,
+                frames: _strip,
                 playhead: _playhead,
-                onChanged: _onTrimChanged,
+                cinematicSegments: cinematicSegments,
+                enabled: enabled,
+                onTrimChanged: _onTrimChanged,
+                onTrimEnd: _onTrimEnd,
+                onPlayheadChanged: _onPlayheadChanged,
+                onPlayheadEnd: _onPlayheadEnd,
               )
-            : const SizedBox(height: 60),
+            : const SizedBox(height: 86),
       ),
-      const SizedBox(height: AppSpacing.sm),
+      const SizedBox(height: 4),
+      // Baris presisi: Awal di sini · ‹ · Play · › · Akhir di sini.
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
         child: Row(
           children: [
-            IconButton(
-              tooltip: playing ? 'Jeda' : 'Putar rentang',
-              icon: Icon(
-                playing ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
-                fill: 1,
-              ),
-              onPressed: enabled ? _togglePlay : null,
+            TextButton.icon(
+              onPressed: enabled ? _setStartAtPlayhead : null,
+              icon: const Icon(Symbols.first_page_rounded, size: 18),
+              label: const Text('Awal'),
             ),
             const Spacer(),
-            Text(
-              _active == _Handle.start ? 'Awal per frame' : 'Akhir per frame',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
             IconButton(
               tooltip: 'Mundur 1 frame',
               icon: const Icon(Symbols.chevron_left_rounded),
               onPressed: enabled ? () => _nudge(-1) : null,
             ),
             IconButton(
+              tooltip: playing ? 'Jeda' : 'Putar rentang',
+              iconSize: 32,
+              icon: Icon(
+                playing
+                    ? Symbols.pause_circle_rounded
+                    : Symbols.play_circle_rounded,
+                fill: 1,
+                color: Colors.white,
+              ),
+              onPressed: enabled ? _togglePlay : null,
+            ),
+            IconButton(
               tooltip: 'Maju 1 frame',
               icon: const Icon(Symbols.chevron_right_rounded),
               onPressed: enabled ? () => _nudge(1) : null,
             ),
+            const Spacer(),
+            TextButton.icon(
+              onPressed: enabled ? _setEndAtPlayhead : null,
+              icon: const Icon(Symbols.last_page_rounded, size: 18),
+              label: const Text('Akhir'),
+            ),
           ],
         ),
       ),
-      if (!widget.pickRangeOnly) ...[
-        const SizedBox(height: AppSpacing.sm),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<ClipMode>(
-              segments: const [
-                ButtonSegment(value: ClipMode.precise, label: Text('Presisi')),
-                ButtonSegment(value: ClipMode.fast, label: Text('Cepat')),
-              ],
-              selected: {_mode},
-              showSelectedIcon: false,
-              onSelectionChanged: _busy
-                  ? null
-                  : (value) {
-                      HapticFeedback.selectionClick();
-                      setState(() => _mode = value.first);
-                    },
-            ),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text(
-          _mode == ClipMode.precise
-              ? 'Tepat di frame yang dipilih'
-              : 'Tanpa render · bisa meleset ±1–2 detik',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        if (_overlappingCinematicSegments(context).isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.xs),
-          FilterChip(
-            avatar: const Icon(Symbols.theaters_rounded, size: 18),
-            label: const Text('Bakar bar sinematik'),
-            selected: _burnCinematic,
-            onSelected: _busy
-                ? null
-                : (value) {
-                    HapticFeedback.selectionClick();
-                    setState(() {
-                      _burnCinematic = value;
-                      _saved = null;
-                    });
-                  },
-          ),
-        ],
-        const SizedBox(height: AppSpacing.sm),
-        _buildRenderPanel(context),
-      ] else
-        const SizedBox(height: AppSpacing.lg),
     ];
   }
 
-  /// Progres + Batal saat memotong; ruang kosong setinggi sama bila tidak.
-  Widget _buildRenderPanel(BuildContext context) {
+  Widget _buildTabPanel(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final job = _job;
+
     return SizedBox(
-      height: 72,
+      height: 122,
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 200),
-        child: job == null
-            ? const SizedBox.expand()
-            : Padding(
-                key: const ValueKey('render'),
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-                child: Row(
+        duration: const Duration(milliseconds: 180),
+        child: switch (_tab) {
+          _EditorTab.trim => Padding(
+            key: const ValueKey('tab_trim'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xs,
+            ),
+            child: job != null
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: ValueListenableBuilder<double?>(
+                          valueListenable: job.progress,
+                          builder: (context, progress, _) => Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                progress == null
+                                    ? 'Membuat klip…'
+                                    : 'Membuat klip… ${(progress * 100).round()}%',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              LinearProgressIndicator(
+                                value: progress,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.lg),
+                      OutlinedButton(
+                        onPressed: () => job.cancel(),
+                        child: const Text('Batal'),
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<ClipMode>(
+                          segments: const [
+                            ButtonSegment(
+                              value: ClipMode.precise,
+                              label: Text('Presisi'),
+                            ),
+                            ButtonSegment(
+                              value: ClipMode.fast,
+                              label: Text('Cepat'),
+                            ),
+                          ],
+                          selected: {_mode},
+                          showSelectedIcon: false,
+                          onSelectionChanged: _busy
+                              ? null
+                              : (value) {
+                                  HapticFeedback.selectionClick();
+                                  setState(() => _mode = value.first);
+                                },
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        _mode == ClipMode.precise
+                            ? 'Tepat di frame yang dipilih · kualitas tinggi'
+                            : 'Tanpa render · bisa meleset ±1–2 detik',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+          _EditorTab.cinematic => Padding(
+            key: const ValueKey('tab_cinematic'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xs,
+            ),
+            child: Builder(
+              builder: (context) {
+                final overlapping = _overlappingCinematicSegments(context);
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Expanded(
-                      child: ValueListenableBuilder<double?>(
-                        valueListenable: job.progress,
-                        builder: (context, progress, _) => Column(
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            overlapping.isEmpty
+                                ? 'Belum ada momen sinematik di rentang ini'
+                                : '${overlapping.length} momen sinematik di rentang ini',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _busy ? null : _openCinematicEditor,
+                          icon: const Icon(Symbols.theaters_rounded, size: 18),
+                          label: const Text('Atur momen'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FilterChip(
+                        avatar: const Icon(Symbols.theaters_rounded, size: 18),
+                        label: const Text('Bakar bar sinematik saat ekspor'),
+                        selected: _burnCinematic,
+                        onSelected: _busy || overlapping.isEmpty
+                            ? null
+                            : (value) {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _burnCinematic = value;
+                                  _saved = null;
+                                });
+                              },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          _EditorTab.audio => Padding(
+            key: const ValueKey('tab_audio'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xs,
+            ),
+            child: _audioBusy
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              progress == null
-                                  ? 'Membuat klip…'
-                                  : 'Membuat klip… ${(progress * 100).round()}%',
+                              _audioProgress > 0
+                                  ? 'Mengambil audio… ${(_audioProgress * 100).round()}%'
+                                  : 'Menyiapkan trek audio…',
                               style: theme.textTheme.bodyMedium?.copyWith(
                                 color: Colors.white,
                               ),
                             ),
                             const SizedBox(height: AppSpacing.sm),
                             LinearProgressIndicator(
-                              value: progress,
+                              value: _audioProgress > 0 ? _audioProgress : null,
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ],
                         ),
                       ),
-                    ),
-                    const SizedBox(width: AppSpacing.lg),
-                    OutlinedButton(
-                      onPressed: () => job.cancel(),
-                      child: const Text('Batal'),
-                    ),
-                  ],
-                ),
-              ),
+                      const SizedBox(width: AppSpacing.lg),
+                      OutlinedButton(
+                        onPressed: () => _audioJob?.cancel(),
+                        child: const Text('Batal'),
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: !_ready || _busy ? null : _extractAudio,
+                        icon: const Icon(Symbols.audiotrack_rounded, size: 20),
+                        label: const Text('Ambil audio (.m4a)'),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        'Disimpan ke Music/Galliera/',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        },
       ),
     );
   }
-}
 
-/// Label waktu handle (Awal / Akhir); ketuk = jadikan handle aktif (yang
-/// digeser tombol ‹ ›).
-class _HandleLabel extends StatelessWidget {
-  const _HandleLabel({
-    required this.label,
-    required this.time,
-    required this.active,
-    required this.alignment,
-    required this.onTap,
-  });
-
-  final String label;
-  final Duration time;
-  final bool active;
-  final CrossAxisAlignment alignment;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final color = active ? scheme.primary : Colors.white;
-    return Semantics(
-      button: true,
-      selected: active,
-      label: '$label ${formatClipTime(time)}',
-      excludeSemantics: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.xs,
-              vertical: AppSpacing.xs,
+  Widget _buildTabBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: SizedBox(
+        height: 64,
+        child: Row(
+          children: [
+            _ToolTabButton(
+              icon: Symbols.content_cut_rounded,
+              label: 'Potong',
+              selected: _tab == _EditorTab.trim,
+              onTap: () => setState(() => _tab = _EditorTab.trim),
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: alignment,
-              children: [
-                Text(
-                  label,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: active ? scheme.primary : scheme.onSurfaceVariant,
-                  ),
-                ),
-                Text(
-                  formatClipTime(time),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: color,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
+            _ToolTabButton(
+              icon: Symbols.theaters_rounded,
+              label: 'Sinematik',
+              selected: _tab == _EditorTab.cinematic,
+              onTap: () => setState(() => _tab = _EditorTab.cinematic),
             ),
-          ),
+            _ToolTabButton(
+              icon: Symbols.audiotrack_rounded,
+              label: 'Audio',
+              selected: _tab == _EditorTab.audio,
+              onTap: () => setState(() => _tab = _EditorTab.audio),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// Strip frame trimmer: frame JPEG kecil merata sepanjang video.
-class _ClipStrip extends StatelessWidget {
-  const _ClipStrip({required this.frames});
+class _HudPill extends StatelessWidget {
+  const _HudPill({required this.text});
 
-  final List<Uint8List> frames;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    if (frames.isEmpty) return const SizedBox.shrink();
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    return Row(
-      children: [
-        for (final bytes in frames)
-          Expanded(
-            child: Image.memory(
-              bytes,
-              fit: BoxFit.cover,
-              cacheHeight: (60 * dpr).round(),
-              gaplessPlayback: true,
-              excludeFromSemantics: true,
-              filterQuality: FilterQuality.low,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: Colors.white,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolTabButton extends StatelessWidget {
+  const _ToolTabButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = selected ? scheme.primary : scheme.onSurfaceVariant;
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (selected)
+              Positioned(
+                top: 0,
+                width: 36,
+                height: 3,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    borderRadius: const BorderRadius.vertical(
+                      bottom: Radius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: color, fill: selected ? 1 : 0, size: 22),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: color,
+                  ),
+                ),
+              ],
             ),
-          ),
-      ],
+          ],
+        ),
+      ),
     );
   }
 }
