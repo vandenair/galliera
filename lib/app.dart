@@ -18,6 +18,8 @@ import 'data/media_index_cache.dart';
 import 'data/media_trash.dart';
 import 'data/original_backup_store.dart';
 import 'data/tag_store.dart';
+import 'data/thumb_disk_cache.dart';
+import 'data/thumb_prewarmer.dart';
 import 'data/virtual_album_store.dart';
 import 'data/watch_progress_store.dart';
 import 'features/album_groups/album_group_scope.dart';
@@ -50,6 +52,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final AlbumSortStore _albumSort = AlbumSortStore(_db);
   late final WatchProgressStore _watchProgress = WatchProgressStore(_db);
   late final TrashStore _trash = TrashStore(_controller);
+  final ThumbPrewarmer _prewarmer = ThumbPrewarmer();
   late final BackupService _backup = BackupService(
     db: _db,
     favorites: _favorites,
@@ -65,11 +68,12 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Batasi imageCache Flutter agar tidak menumpuk di perangkat ber-RAM ketat.
     final imageCache = PaintingBinding.instance.imageCache;
-    imageCache.maximumSize = 250;
-    imageCache.maximumSizeBytes = 70 << 20;
+    imageCache.maximumSize = 600;
+    imageCache.maximumSizeBytes = 110 << 20;
     // Prioritaskan bootstrap galeri & media_cache sebelum store sekunder agar
     // pembacaan index grid tidak mengantre di executor sqflite.
     _controller.addListener(_onGalleryStatus);
+    _controller.addListener(_onGalleryForPrewarm);
     unawaited(_controller.bootstrap());
     unawaited(_controller.initialCacheReady.then((_) => _loadSecondaryStores()));
   }
@@ -81,6 +85,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   void _loadSecondaryStores() {
     if (!mounted || _secondaryLoaded) return;
     _secondaryLoaded = true;
+    unawaited(ThumbDiskCache.instance.warmIndexInBackground());
     final favoritesLoaded = _favorites.load();
     final tagsLoaded = _tags.load();
     final groupsLoaded = _groups.load();
@@ -127,10 +132,19 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     unawaited(_trash.load());
   }
 
+  void _onGalleryForPrewarm() {
+    if (!_controller.hasAccess) return;
+    final recents = _controller.recents;
+    if (recents.isNotEmpty) {
+      _prewarmer.schedule(recents);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      _prewarmer.pause();
       // Pangkas cache gambar di RAM saat keluar ke Home agar proses tidak
       // mudah dimatikan OS / LMK.
       final imageCache = PaintingBinding.instance.imageCache;
@@ -138,6 +152,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
       imageCache.clearLiveImages();
       ThumbnailCache.trimTo(60);
     } else if (state == AppLifecycleState.resumed) {
+      _prewarmer.resume();
       _controller.refreshOnResume();
     }
   }
@@ -146,6 +161,8 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onGalleryStatus);
+    _controller.removeListener(_onGalleryForPrewarm);
+    _prewarmer.dispose();
     _controller.dispose();
     _favorites.dispose();
     _tags.dispose();

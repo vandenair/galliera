@@ -186,6 +186,34 @@ void main() {
       expect(await cache.get('asset/123:456_789'), isNull);
     });
 
+    test('cachedFileSync, getFile, markCached, dan warmIndexInBackground', () async {
+      final cache = ThumbDiskCache.forTest(tempDir);
+      final rawFile = File(
+        '${tempDir.path}${Platform.pathSeparator}${ThumbDiskCache.fileNameFor('preexisting_99')}',
+      )..writeAsBytesSync([7, 8, 9]);
+
+      // Sebelum warm index, cachedFileSync masih null.
+      expect(cache.cachedFileSync('preexisting_99'), isNull);
+
+      await cache.warmIndexInBackground();
+      expect(cache.cachedFileSync('preexisting_99')?.path, rawFile.path);
+
+      // getFile untuk file yang baru dibuat setelah warm index langsung menandainya.
+      final laterFile = File(
+        '${tempDir.path}${Platform.pathSeparator}${ThumbDiskCache.fileNameFor('later_100')}',
+      )..writeAsBytesSync([4, 5, 6]);
+      expect(cache.cachedFileSync('later_100'), isNull);
+      expect((await cache.getFile('later_100'))?.path, laterFile.path);
+      expect(cache.cachedFileSync('later_100')?.path, laterFile.path);
+
+      // markCached menandai path secara sinkron.
+      cache.markCached('manual_101');
+      expect(
+        cache.cachedFileSync('manual_101')?.path,
+        '${tempDir.path}${Platform.pathSeparator}${ThumbDiskCache.fileNameFor('manual_101')}',
+      );
+    });
+
     test('memangkas file tertua secara otomatis saat melebihi maxFiles', () async {
       final cache = ThumbDiskCache.forTest(tempDir, maxFiles: 5, pruneTo: 3);
       final bytes = Uint8List.fromList([9, 8, 7]);

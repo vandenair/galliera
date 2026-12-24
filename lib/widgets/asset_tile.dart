@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -51,7 +52,7 @@ class AssetTile extends StatefulWidget {
 /// `Uint8List` yang sama juga membuat `MemoryImage` kena image cache Flutter.
 /// ±400 px JPEG q82 ≈ 20–40 KB → 400 entri ≈ 8–16 MB.
 abstract final class ThumbnailCache {
-  static const _capacity = 400;
+  static const _capacity = 500;
   static final _entries = <String, Uint8List>{};
 
   /// Kunci memuat waktu ubah agar file yang diedit mendapat thumbnail baru.
@@ -203,6 +204,7 @@ class _ThumbJob {
 
 class _AssetTileState extends State<AssetTile> {
   Uint8List? _bytes;
+  File? _file;
 
   /// Thumbnail tidak bisa dibuat (file rusak / format tidak dikenal).
   bool _failed = false;
@@ -210,7 +212,7 @@ class _AssetTileState extends State<AssetTile> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _initOrLoad();
   }
 
   @override
@@ -219,27 +221,39 @@ class _AssetTileState extends State<AssetTile> {
     if (ThumbnailCache.keyOf(oldWidget.asset) !=
         ThumbnailCache.keyOf(widget.asset)) {
       _bytes = null;
+      _file = null;
       _failed = false;
-      _load();
+      _initOrLoad();
     }
   }
 
-  Future<void> _load() async {
+  void _initOrLoad() {
     final asset = widget.asset;
     final key = ThumbnailCache.keyOf(asset);
-
-    // Cache hit: tampil di frame pertama, tanpa placeholder.
     final isVideo = asset.type == AssetType.video;
+
+    // 1. RAM hit (sinkron, instan pada frame 1).
     final cached = ThumbnailCache.get(key);
     if (cached != null) {
       _bytes = cached;
-      // Bisa jadi belum sempat diperiksa (antrean dibuang saat scroll cepat).
       if (isVideo && VideoThumbs.instance.needsCheck(asset)) {
         _checkVideo(key, asset, cached);
       }
       return;
     }
 
+    // 2. Disk path hit (sinkron via indeks `_knownPresent`, decode IO thread).
+    final syncFile = ThumbDiskCache.instance.cachedFileSync(key);
+    if (syncFile != null) {
+      _file = syncFile;
+      return;
+    }
+
+    // 3. Fallback asinkron.
+    unawaited(_load(key, asset, isVideo));
+  }
+
+  Future<void> _load(String key, AssetEntity asset, bool isVideo) async {
     // Video yang sudah punya thumbnail pintar (sampul / frame terang).
     if (isVideo) {
       final smart = await VideoThumbs.instance.cachedSmall(asset);
@@ -250,17 +264,35 @@ class _AssetTileState extends State<AssetTile> {
       }
     }
 
-    // Cache disk (cold start instan tanpa memanggil MediaStore).
-    final disk = await ThumbDiskCache.instance.get(key);
+    // Cache disk (tanpa alokasi Uint8List di heap Dart).
+    final diskFile = await ThumbDiskCache.instance.getFile(key);
     if (!mounted || ThumbnailCache.keyOf(widget.asset) != key) return;
-    if (disk != null && disk.isNotEmpty) {
-      _show(key, disk);
-      if (isVideo && VideoThumbs.instance.needsCheck(asset)) {
-        _checkVideo(key, asset, disk);
-      }
+    if (diskFile != null) {
+      setState(() => _file = diskFile);
       return;
     }
 
+    _enqueueWhenIdle(key, asset, isVideo);
+  }
+
+  /// Tunda permintaan MediaStore saat pengguna sedang fling sangat cepat agar
+  /// scroll tetap 90Hz dan tidak membanjiri MethodChannel.
+  void _enqueueWhenIdle(String key, AssetEntity asset, bool isVideo) {
+    if (!mounted || ThumbnailCache.keyOf(widget.asset) != key) return;
+    if (Scrollable.recommendDeferredLoadingForContext(context)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _enqueueWhenIdle(key, asset, isVideo);
+      });
+      return;
+    }
+    unawaited(_fetchFromMediaStore(key, asset, isVideo));
+  }
+
+  Future<void> _fetchFromMediaStore(
+    String key,
+    AssetEntity asset,
+    bool isVideo,
+  ) async {
     Uint8List? data;
     try {
       data = await ThumbLoadQueue.instance.enqueue(
@@ -326,7 +358,18 @@ class _AssetTileState extends State<AssetTile> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (_bytes != null)
+              if (_file != null)
+                Image.file(
+                  _file!,
+                  fit: BoxFit.cover,
+                  cacheWidth:
+                      ((MediaQuery.sizeOf(context).width / 3) *
+                              MediaQuery.devicePixelRatioOf(context))
+                          .round()
+                          .clamp(160, 256),
+                  gaplessPlayback: true,
+                )
+              else if (_bytes != null)
                 Image.memory(
                   _bytes!,
                   fit: BoxFit.cover,
@@ -334,7 +377,7 @@ class _AssetTileState extends State<AssetTile> {
                       ((MediaQuery.sizeOf(context).width / 3) *
                               MediaQuery.devicePixelRatioOf(context))
                           .round()
-                          .clamp(160, 320),
+                          .clamp(160, 256),
                   gaplessPlayback: true,
                 )
               else if (_failed)
