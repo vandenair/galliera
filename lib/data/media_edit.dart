@@ -244,4 +244,24 @@ abstract final class InfoFormat {
     final s = d.inSeconds.remainder(60);
     return h > 0 ? '$h:${_two(m)}:${_two(s)}' : '$m:${_two(s)}';
   }
+
+  /// "30 fps", "29,97 fps", "60 fps".
+  static String fps(double value) {
+    if (!value.isFinite || value <= 0) return '—';
+    if ((value - value.round()).abs() < 0.01) return '${value.round()} fps';
+    var text = value.toStringAsFixed(2);
+    text = text.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+    return '${text.replaceAll('.', ',')} fps';
+  }
+
+  /// "14,2 Mbps", "850 Kbps".
+  static String bitrate(int bps) {
+    if (bps <= 0) return '—';
+    if (bps >= 1000000) {
+      var text = (bps / 1000000).toStringAsFixed(1);
+      text = text.replaceAll(RegExp(r'\.0$'), '');
+      return '${text.replaceAll('.', ',')} Mbps';
+    }
+    return '${(bps / 1000).round()} Kbps';
+  }
 }

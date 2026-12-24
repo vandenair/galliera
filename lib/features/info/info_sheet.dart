@@ -4,7 +4,9 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/clip_origin_store.dart';
 import '../../data/media_edit.dart';
+import '../../data/media_tools.dart';
 
 /// Buka panel Info untuk [asset] (foto atau video).
 ///
@@ -14,6 +16,7 @@ import '../../data/media_edit.dart';
 Future<AssetEntity?> showInfoSheet(
   BuildContext context, {
   required AssetEntity asset,
+  ValueChanged<AssetEntity>? onOpenSource,
 }) async {
   AssetEntity? updated;
   await showModalBottomSheet<void>(
@@ -21,17 +24,25 @@ Future<AssetEntity?> showInfoSheet(
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
-    builder: (_) =>
-        _InfoSheet(asset: asset, onChanged: (value) => updated = value),
+    builder: (_) => _InfoSheet(
+      asset: asset,
+      onChanged: (value) => updated = value,
+      onOpenSource: onOpenSource,
+    ),
   );
   return updated;
 }
 
 class _InfoSheet extends StatefulWidget {
-  const _InfoSheet({required this.asset, required this.onChanged});
+  const _InfoSheet({
+    required this.asset,
+    required this.onChanged,
+    this.onOpenSource,
+  });
 
   final AssetEntity asset;
   final ValueChanged<AssetEntity> onChanged;
+  final ValueChanged<AssetEntity>? onOpenSource;
 
   @override
   State<_InfoSheet> createState() => _InfoSheetState();
@@ -47,6 +58,12 @@ class _InfoSheetState extends State<_InfoSheet> {
 
   late AssetEntity _asset = widget.asset;
   MediaFileInfo? _info;
+  VideoTechInfo? _techInfo;
+  bool _techLoaded = false;
+
+  ClipOrigin? _clipOrigin;
+  AssetEntity? _sourceAsset;
+  bool _sourceLoaded = false;
 
   /// Pemuatan info selesai (berhasil atau gagal): "…" berganti "—".
   bool _infoLoaded = false;
@@ -58,16 +75,59 @@ class _InfoSheetState extends State<_InfoSheet> {
   void initState() {
     super.initState();
     _loadInfo();
+    if (_isVideo) {
+      _loadClipOrigin();
+    }
   }
 
   Future<void> _loadInfo() async {
     final info = await MediaEdit.info(_asset);
+    if (!mounted) return;
+    setState(() {
+      _info = info;
+      _infoLoaded = true;
+    });
+    if (_isVideo && !_techLoaded) {
+      _loadVideoTech(info?.path);
+    }
+  }
+
+  Future<void> _loadVideoTech(String? knownPath) async {
+    var path = knownPath;
+    if (path == null || path.isEmpty) {
+      try {
+        path = (await _asset.file)?.path;
+      } catch (_) {}
+    }
+    final tech = (path != null && path.isNotEmpty)
+        ? await VideoTechProbe.probe(path)
+        : null;
     if (mounted) {
       setState(() {
-        _info = info;
-        _infoLoaded = true;
+        _techInfo = tech;
+        _techLoaded = true;
       });
     }
+  }
+
+  void _loadClipOrigin() {
+    final origin = ClipOriginScope.maybeOf(context)?.originOf(_asset.id);
+    if (origin == null) return;
+    _clipOrigin = origin;
+    AssetEntity.fromId(origin.sourceId)
+        .then((entity) {
+          if (mounted) {
+            setState(() {
+              _sourceAsset = entity;
+              _sourceLoaded = true;
+            });
+          }
+        })
+        .catchError((_) {
+          if (mounted) {
+            setState(() => _sourceLoaded = true);
+          }
+        });
   }
 
   String get _fileName => _info?.name ?? _asset.title ?? '';
@@ -218,11 +278,37 @@ class _InfoSheetState extends State<_InfoSheet> {
           megapixel: !_isVideo,
         ),
       ),
-      if (_isVideo)
+      if (_isVideo) ...[
         _InfoRow(
           icon: Symbols.timer_rounded,
           label: 'Durasi',
           value: InfoFormat.duration(_asset.videoDuration),
+        ),
+        _InfoRow(
+          icon: Symbols.video_settings_rounded,
+          label: 'Format video',
+          value: _techLoaded ? (_techInfo?.formatSummary() ?? '—') : '…',
+        ),
+      ],
+      if (_clipOrigin != null)
+        _InfoRow(
+          icon: Symbols.content_cut_rounded,
+          label: 'Dipotong dari',
+          value: !_sourceLoaded
+              ? '…'
+              : (_sourceAsset != null
+                    ? (_sourceAsset!.title ?? 'Video asal')
+                    : 'Video asal sudah dihapus'),
+          onTap: (_sourceAsset != null && widget.onOpenSource != null)
+              ? () {
+                  final source = _sourceAsset!;
+                  Navigator.pop(context);
+                  widget.onOpenSource!(source);
+                }
+              : null,
+          trailing: (_sourceAsset != null && widget.onOpenSource != null)
+              ? const Icon(Symbols.chevron_right_rounded)
+              : null,
         ),
       _InfoRow(
         icon: Symbols.folder_rounded,
@@ -273,7 +359,7 @@ class _InfoSheetState extends State<_InfoSheet> {
   }
 }
 
-/// Satu baris info: ikon, label kecil, nilai; opsional tombol ✎.
+/// Satu baris info: ikon, label kecil, nilai; opsional tombol ✎ atau aksi tap.
 class _InfoRow extends StatelessWidget {
   const _InfoRow({
     required this.icon,
@@ -281,6 +367,8 @@ class _InfoRow extends StatelessWidget {
     required this.value,
     this.editTooltip,
     this.onEdit,
+    this.onTap,
+    this.trailing,
     this.busy = false,
   });
 
@@ -289,6 +377,8 @@ class _InfoRow extends StatelessWidget {
   final String value;
   final String? editTooltip;
   final VoidCallback? onEdit;
+  final VoidCallback? onTap;
+  final Widget? trailing;
   final bool busy;
 
   @override
@@ -297,7 +387,7 @@ class _InfoRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final editable = editTooltip != null;
     return InkWell(
-      onTap: onEdit,
+      onTap: onTap ?? onEdit,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 64),
         child: Padding(
@@ -344,6 +434,15 @@ class _InfoRow extends StatelessWidget {
                         icon: const Icon(Symbols.edit_rounded),
                         onPressed: onEdit,
                       )
+              else if (trailing != null)
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: IconTheme(
+                    data: IconThemeData(color: scheme.onSurfaceVariant),
+                    child: Center(child: trailing!),
+                  ),
+                )
               else
                 const SizedBox(width: 48),
             ],

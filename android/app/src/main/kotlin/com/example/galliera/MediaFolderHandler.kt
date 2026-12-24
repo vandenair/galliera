@@ -86,6 +86,24 @@ class MediaFolderHandler(private val activity: Activity) : MethodChannel.MethodC
                     moveAll(items, target, result)
                 }
             }
+            "saveAudio" -> {
+                val filePath = call.argument<String>("filePath")
+                val displayName = call.argument<String>("displayName")
+                if (filePath.isNullOrEmpty() || displayName.isNullOrEmpty()) {
+                    result.error("bad_args", "filePath/displayName kosong", null)
+                    return
+                }
+                io.execute {
+                    val outcome = runCatching { saveAudioToMusic(File(filePath), displayName) }
+                    main.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure {
+                                Log.e(TAG, "saveAudio gagal", it)
+                                result.error("save_failed", it.message, null)
+                            }
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -439,6 +457,44 @@ class MediaFolderHandler(private val activity: Activity) : MethodChannel.MethodC
             mime?.let { arrayOf(it) },
         ) { _, _ -> latch.countDown() }
         latch.await(10, TimeUnit.SECONDS)
+    }
+
+    private fun saveAudioToMusic(source: File, displayName: String): String {
+        if (!source.exists()) throw IllegalStateException("File audio sementara tidak ditemukan")
+        val relativePath = "Music/Galliera/"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = cr.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore menolak insert audio")
+            try {
+                cr.openOutputStream(uri)?.use { out ->
+                    source.inputStream().use { input -> input.copyTo(out) }
+                } ?: throw IllegalStateException("Gagal membuka output stream audio")
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                cr.update(uri, values, null, null)
+            } catch (t: Throwable) {
+                runCatching { cr.delete(uri, null, null) }
+                throw t
+            }
+            return "$relativePath$displayName"
+        }
+
+        @Suppress("DEPRECATION")
+        val musicRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        val dir = File(musicRoot, "Galliera")
+        if (!dir.exists()) dir.mkdirs()
+        val dest = uniqueFile(dir, displayName)
+        source.inputStream().use { input ->
+            dest.outputStream().use { out -> input.copyTo(out) }
+        }
+        scanAndWait(dest.absolutePath, "audio/mp4")
+        return "$relativePath${dest.name}"
     }
 
     private fun resultMap(

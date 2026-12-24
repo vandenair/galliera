@@ -9,6 +9,8 @@ import 'package:ffmpeg_kit_flutter_new_min_gpl/statistics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'media_edit.dart';
+
 /// Titik masuk FFmpeg untuk fitur edit/export nanti (trim, compress, thumbnail).
 class MediaTools {
   Future<String?> compressVideo(String inputPath) async {
@@ -532,5 +534,247 @@ abstract final class GifRenderer {
       final file = File(path);
       if (await file.exists()) await file.delete();
     } catch (_) {}
+  }
+}
+
+// ===========================================================================
+// Info teknis video (Tahap 6C)
+// ===========================================================================
+
+/// Ringkasan metadata teknis video dari FFprobe.
+@immutable
+class VideoTechInfo {
+  const VideoTechInfo({
+    this.videoCodec,
+    this.audioCodec,
+    this.fps,
+    this.bitrateBps,
+    this.hasAudio = false,
+  });
+
+  final String? videoCodec;
+  final String? audioCodec;
+  final double? fps;
+  final int? bitrateBps;
+  final bool hasAudio;
+
+  /// Parse string frame rate FFprobe (`"30000/1001"`, `"60/1"`, `"24"`).
+  static double? parseFrameRate(String? raw) {
+    if (raw == null) return null;
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    double? value;
+    if (text.contains('/')) {
+      final parts = text.split('/');
+      if (parts.length != 2) return null;
+      final num = double.tryParse(parts[0].trim());
+      final den = double.tryParse(parts[1].trim());
+      if (num == null || den == null || den <= 0) return null;
+      value = num / den;
+    } else {
+      value = double.tryParse(text);
+    }
+    if (value == null || !value.isFinite || value <= 0) return null;
+    return value;
+  }
+
+  /// Format nama codec agar mudah dibaca pengguna.
+  static String? formatCodec(String? raw) {
+    if (raw == null) return null;
+    final key = raw.trim().toLowerCase();
+    if (key.isEmpty || key == 'unknown') return null;
+    return switch (key) {
+      'h264' || 'avc' || 'avc1' => 'H.264',
+      'hevc' || 'h265' || 'hvc1' || 'hev1' => 'HEVC',
+      'vp9' => 'VP9',
+      'vp8' => 'VP8',
+      'av1' || 'av01' => 'AV1',
+      'mpeg4' => 'MPEG-4',
+      'aac' => 'AAC',
+      'opus' => 'Opus',
+      'mp3' => 'MP3',
+      'flac' => 'FLAC',
+      'vorbis' => 'Vorbis',
+      _ => raw.trim().toUpperCase(),
+    };
+  }
+
+  /// Ringkasan satu baris: `H.264 · 60 fps · 14,2 Mbps · AAC`.
+  String formatSummary() {
+    final parts = <String>[];
+    final vCodec = formatCodec(videoCodec);
+    if (vCodec != null) parts.add(vCodec);
+    final frameRate = fps;
+    if (frameRate != null && frameRate > 0) {
+      parts.add(InfoFormat.fps(frameRate));
+    }
+    final br = bitrateBps;
+    if (br != null && br > 0) {
+      parts.add(InfoFormat.bitrate(br));
+    }
+    final aCodec = formatCodec(audioCodec);
+    if (aCodec != null) parts.add(aCodec);
+    return parts.isEmpty ? '—' : parts.join(' · ');
+  }
+}
+
+/// Probe metadata teknis video via FFprobe (hasil di-cache per path).
+abstract final class VideoTechProbe {
+  static final Map<String, Future<VideoTechInfo?>> _cache = {};
+
+  static Future<VideoTechInfo?> probe(String path) {
+    if (path.isEmpty) return Future.value();
+    return _cache[path] ??= _probe(path);
+  }
+
+  static Future<VideoTechInfo?> _probe(String path) async {
+    try {
+      final session = await FFprobeKit.getMediaInformation(path);
+      final info = session.getMediaInformation();
+      if (info == null) return null;
+
+      String? videoCodec;
+      String? audioCodec;
+      double? fps;
+      int? bitrateBps;
+      var hasAudio = false;
+
+      for (final stream in info.getStreams()) {
+        final type = stream.getType()?.toLowerCase();
+        if (type == 'video' && videoCodec == null) {
+          videoCodec = stream.getCodec();
+          fps =
+              VideoTechInfo.parseFrameRate(stream.getAverageFrameRate()) ??
+              VideoTechInfo.parseFrameRate(stream.getRealFrameRate());
+          bitrateBps ??= int.tryParse(stream.getBitrate() ?? '');
+        } else if (type == 'audio') {
+          hasAudio = true;
+          audioCodec ??= stream.getCodec();
+        }
+      }
+
+      if (bitrateBps == null || bitrateBps <= 0) {
+        bitrateBps = int.tryParse(info.getBitrate() ?? '');
+      }
+
+      return VideoTechInfo(
+        videoCodec: videoCodec,
+        audioCodec: audioCodec,
+        fps: fps,
+        bitrateBps: (bitrateBps != null && bitrateBps > 0) ? bitrateBps : null,
+        hasAudio: hasAudio,
+      );
+    } catch (e) {
+      debugPrint('[TechProbe] gagal membaca info video: $e');
+      return null;
+    }
+  }
+}
+
+// ===========================================================================
+// Ekstraksi audio (.m4a) (Tahap 6C)
+// ===========================================================================
+
+/// Ekstraksi audio gagal (bukan dibatalkan).
+class AudioExtractException implements Exception {
+  AudioExtractException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'AudioExtractException: $message';
+}
+
+/// Satu proses ekstraksi audio yang sedang berjalan.
+class AudioExtractJob {
+  AudioExtractJob._(this.result, this._cancel);
+
+  /// Path file `.m4a` sementara; `null` bila dibatalkan.
+  /// Error → [AudioExtractException].
+  final Future<String?> result;
+  final Future<void> Function() _cancel;
+
+  Future<void> cancel() => _cancel();
+}
+
+/// Ekstrak trek audio dari file video ke format `.m4a` (stream copy bila AAC,
+/// fallback encode AAC 192 kbps).
+abstract final class AudioExtractor {
+  static AudioExtractJob extract({
+    required String inputPath,
+    required Duration totalDuration,
+    ValueChanged<double>? onProgress,
+  }) {
+    final run = _FfmpegRun();
+
+    Future<String?> work() async {
+      final tech = await VideoTechProbe.probe(inputPath);
+      if (run.cancelled) return null;
+      if (tech != null && !tech.hasAudio) {
+        throw AudioExtractException('Video ini tidak memiliki trek audio');
+      }
+
+      final dir = await getTemporaryDirectory();
+      final output =
+          '${dir.path}/galliera_audio_${DateTime.now().microsecondsSinceEpoch}.m4a';
+      final totalMs = totalDuration.inMilliseconds;
+
+      void report(Statistics stats) {
+        if (totalMs <= 0 || onProgress == null) return;
+        final t = stats.getTime();
+        if (t >= 0) onProgress((t / totalMs).clamp(0.0, 1.0));
+      }
+
+      final isAac = tech?.audioCodec?.trim().toLowerCase() == 'aac';
+      String? error;
+
+      if (isAac) {
+        error = await run.exec([
+          '-y',
+          '-i', inputPath,
+          '-vn',
+          '-c:a', 'copy',
+          '-movflags', '+faststart',
+          output,
+        ], onStatistics: report);
+        if (error != null && error.isNotEmpty && !run.cancelled) {
+          debugPrint('[Audio] stream copy gagal, fallback AAC encode: $error');
+          await GifRenderer.deleteTemp(output);
+          error = null;
+        } else {
+          if (error == null && await File(output).exists()) {
+            onProgress?.call(1.0);
+            return output;
+          }
+          await GifRenderer.deleteTemp(output);
+          if (run.cancelled || error == '') return null;
+          throw AudioExtractException('Gagal mengambil audio dari video');
+        }
+      }
+
+      error = await run.exec([
+        '-y',
+        '-i', inputPath,
+        '-vn',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-movflags', '+faststart',
+        output,
+      ], onStatistics: report);
+
+      if (error == null && await File(output).exists()) {
+        onProgress?.call(1.0);
+        return output;
+      }
+      await GifRenderer.deleteTemp(output);
+      if (run.cancelled || error == '') return null;
+      throw AudioExtractException('Gagal mengambil audio dari video');
+    }
+
+    final result = work().catchError((Object e) {
+      if (e is AudioExtractException) throw e;
+      throw AudioExtractException(e.toString());
+    });
+    return AudioExtractJob._(result, run.cancel);
   }
 }

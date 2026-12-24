@@ -12,7 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/media_edit.dart';
 import '../../data/media_kit_init.dart';
+import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
+import '../../data/media_tools.dart';
 import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
 import '../../data/favorites_store.dart';
@@ -333,6 +335,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   /// Thumbnail konfirmasi simpan (kiri bawah, di atas bar bawah).
   Uint8List? _savedThumb;
+  bool _savedAudioBadge = false;
   Timer? _savedThumbTimer;
 
   bool get _landscape => _paddingOrientation == Orientation.landscape;
@@ -457,12 +460,160 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// change listener).
   Future<void> _openInfo() async {
     final asset = _current;
-    final updated = await showInfoSheet(context, asset: asset);
+    final updated = await showInfoSheet(
+      context,
+      asset: asset,
+      onOpenSource: _openSourceVideo,
+    );
     if (updated == null || !mounted) return;
     final index = _assets.indexWhere((a) => a.id == asset.id);
     if (index < 0) return;
     // Salin: daftar ini bisa milik grid asal.
     setState(() => _assets = List.of(_assets)..[index] = updated);
+  }
+
+  /// Buka video asal dari baris "Dipotong dari" di panel Info klip (6C).
+  void _openSourceVideo(AssetEntity source) {
+    if (!mounted) return;
+    final index = _assets.indexWhere((a) => a.id == source.id);
+    if (index >= 0) {
+      _showIndex(_assets, index);
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MediaViewerPage(
+          assets: [source],
+          initialIndex: 0,
+          favorites: widget.favorites,
+        ),
+      ),
+    );
+  }
+
+  /// Ambil trek audio `.m4a` dari video yang tampil (6C), dengan dialog
+  /// progres + tombol Batal; simpan ke `Music/Galliera/` tanpa snackbar sukses.
+  Future<void> _extractAudio() async {
+    if (!_isVideo) return;
+    final asset = _current;
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+
+    File? file;
+    try {
+      file = await asset.file;
+    } catch (_) {}
+    if (!mounted) return;
+    if (file == null || !file.existsSync()) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('File video tidak ditemukan'),
+            behavior: SnackBarBehavior.floating,
+            margin: margin,
+          ),
+        );
+      return;
+    }
+
+    final progress = ValueNotifier<double>(0);
+    var cancelledByUser = false;
+    final job = AudioExtractor.extract(
+      inputPath: file.path,
+      totalDuration: asset.videoDuration,
+      onProgress: (v) => progress.value = v,
+    );
+
+    final navigator = Navigator.of(context);
+    var dialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('Mengambil audio…'),
+          content: ValueListenableBuilder<double>(
+            valueListenable: progress,
+            builder: (_, value, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                LinearProgressIndicator(value: value > 0 ? value : null),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  value > 0
+                      ? '${(value * 100).round()}%'
+                      : 'Menyiapkan trek audio…',
+                  textAlign: TextAlign.end,
+                  style: Theme.of(dialogContext).textTheme.labelMedium,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                cancelledByUser = true;
+                unawaited(job.cancel());
+                if (dialogOpen) {
+                  dialogOpen = false;
+                  navigator.pop();
+                }
+              },
+              child: const Text('Batal'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    String? tempPath;
+    try {
+      tempPath = await job.result;
+      if (tempPath == null || cancelledByUser) return;
+      await MediaSaver.saveAudio(tempPath, sourceTitle: asset.title);
+      if (!mounted) return;
+      _savedThumbTimer?.cancel();
+      setState(() {
+        _savedThumb = null;
+        _savedAudioBadge = true;
+      });
+      _savedThumbTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) setState(() => _savedAudioBadge = false);
+      });
+    } on AudioExtractException catch (e) {
+      if (!mounted || cancelledByUser) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            behavior: SnackBarBehavior.floating,
+            margin: margin,
+          ),
+        );
+    } catch (e) {
+      debugPrint('[Audio] simpan audio gagal: $e');
+      if (!mounted || cancelledByUser) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('Gagal mengambil audio'),
+            behavior: SnackBarBehavior.floating,
+            margin: margin,
+          ),
+        );
+    } finally {
+      if (dialogOpen && mounted) {
+        dialogOpen = false;
+        navigator.pop();
+      }
+      progress.dispose();
+      await GifRenderer.deleteTemp(tempPath);
+    }
   }
 
   /// Margin snackbar: di atas bar bawah preview (64 dp).
@@ -841,8 +992,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       actions: [
                         _PreviewMoreMenu(
                           assetId: _current.id,
+                          isVideo: _isVideo,
                           snackBarMargin: _snackBarMargin(),
                           onRestoreOriginal: _confirmRestoreOriginal,
+                          onExtractAudio: _extractAudio,
                         ),
                       ],
                     ),
@@ -885,8 +1038,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                 ),
               ),
             ),
-          // Konfirmasi simpan editor foto: thumbnail berborder putih di kiri
-          // bawah, di atas bar bawah.
+          // Konfirmasi simpan editor foto / audio: thumbnail atau badge
+          // berborder putih di kiri bawah, di atas bar bawah.
           if (_savedThumb case final thumb?)
             Positioned(
               left: AppSpacing.lg,
@@ -904,6 +1057,44 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                     thumb,
                     fit: BoxFit.cover,
                     semanticLabel: 'Salinan tersimpan',
+                  ),
+                ),
+              ),
+            )
+          else if (_savedAudioBadge)
+            Positioned(
+              left: AppSpacing.lg,
+              bottom: 64 + MediaQuery.paddingOf(context).bottom + AppSpacing.md,
+              child: IgnorePointer(
+                child: Semantics(
+                  label: 'Audio M4A tersimpan di Music/Galliera',
+                  child: Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.8),
+                      border: Border.all(color: Colors.white, width: 2),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: const Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Symbols.audiotrack_rounded,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'M4A',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -940,15 +1131,21 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 class _PreviewMoreMenu extends StatelessWidget {
   const _PreviewMoreMenu({
     required this.assetId,
+    required this.isVideo,
     required this.snackBarMargin,
     required this.onRestoreOriginal,
+    required this.onExtractAudio,
   });
 
   final String assetId;
+  final bool isVideo;
   final EdgeInsets snackBarMargin;
 
   /// "Kembalikan ke asli" (tampil selama cadangan Timpa asli masih ada).
   final VoidCallback onRestoreOriginal;
+
+  /// "Ambil audio (.m4a)" untuk video (Tahap 6C).
+  final VoidCallback onExtractAudio;
 
   @override
   Widget build(BuildContext context) {
@@ -997,6 +1194,15 @@ class _PreviewMoreMenu extends StatelessWidget {
           VirtualAlbumScope.of(context).inAnyAlbum(assetId),
           hasSubmenu: true,
         ),
+        if (isVideo) ...[
+          const PopupMenuDivider(),
+          item(
+            'audio',
+            Symbols.audiotrack_rounded,
+            'Ambil audio (.m4a)',
+            false,
+          ),
+        ],
         if (OriginalBackupScope.of(context).has(assetId)) ...[
           const PopupMenuDivider(),
           item(
@@ -1017,6 +1223,8 @@ class _PreviewMoreMenu extends StatelessWidget {
               assetIds: [assetId],
               snackBarMargin: snackBarMargin,
             );
+          case 'audio':
+            onExtractAudio();
           case 'restore':
             onRestoreOriginal();
         }

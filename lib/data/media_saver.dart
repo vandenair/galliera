@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 /// Menyimpan hasil aplikasi (screenshot frame, GIF, kolase, klip) ke folder
@@ -26,6 +27,8 @@ abstract final class MediaSaver {
 
   static const _clipNames = {'klip', 'clip', 'clips'};
   static const _clipFallback = 'Movies/Klip/';
+
+  static const _folderChannel = MethodChannel('galliera/media_folder');
 
   // Hasil pencarian folder di-cache selama aplikasi berjalan.
   static Future<String>? _screenshotFolder;
@@ -111,6 +114,40 @@ abstract final class MediaSaver {
       title: 'GIF_${DateTime.now().millisecondsSinceEpoch}.gif',
       relativePath: folder,
     );
+  }
+
+  /// Susun nama file audio `.m4a` dari nama video asal.
+  @visibleForTesting
+  static String buildAudioFileName(String? sourceTitle) {
+    var base = (sourceTitle ?? '').trim();
+    if (base.isEmpty) {
+      base = 'Audio_${DateTime.now().millisecondsSinceEpoch}';
+    } else {
+      final dot = base.lastIndexOf('.');
+      if (dot > 0) base = base.substring(0, dot);
+      base = base.trim();
+      if (base.isEmpty) {
+        base = 'Audio_${DateTime.now().millisecondsSinceEpoch}';
+      }
+    }
+    return '$base.m4a';
+  }
+
+  /// Simpan file audio `.m4a` (hasil [AudioExtractor]) ke `Music/Galliera/`.
+  /// Mengembalikan lokasi simpan relatif (mis. `Music/Galliera/video.m4a`).
+  static Future<String> saveAudio(
+    String filePath, {
+    String? sourceTitle,
+  }) async {
+    final displayName = buildAudioFileName(sourceTitle);
+    final saved = await _folderChannel.invokeMethod<String>('saveAudio', {
+      'filePath': filePath,
+      'displayName': displayName,
+    });
+    if (saved == null || saved.isEmpty) {
+      throw StateError('Gagal menyimpan file audio');
+    }
+    return saved;
   }
 
   /// Salinan hasil editor foto (5a): folder & tanggal sama dengan [source]
