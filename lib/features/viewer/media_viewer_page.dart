@@ -23,6 +23,7 @@ import '../../player/widgets/cinematic_bars.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../albums/add_to_album_flow.dart';
+import '../cinematic/cinematic_editor_page.dart';
 import '../clip/clip_editor_page.dart';
 import '../photo_editor/photo_editor_page.dart';
 import '../info/info_sheet.dart';
@@ -96,6 +97,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     const CinematicVisualState(),
   );
 
+  /// Mode Kunci Video (Tahap 6B): blokir gestur, swipe, dan tombol kembali.
+  final ValueNotifier<bool> _videoLocked = ValueNotifier(false);
+  final ValueNotifier<int> _unlockPromptTrigger = ValueNotifier(0);
+
   bool? _immersive;
 
   /// Foto ukuran layar/zoom yang di-decode viewer ini. Masuk image cache
@@ -161,6 +166,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.addListener(_syncSystemUi);
     _barsVisible.addListener(_syncSystemUi);
     _cinematic.addListener(_syncSystemUi);
+    _videoLocked.addListener(_onVideoLockedChanged);
     if (widget.autoPlay && _assets[_index].type == AssetType.video) {
       _playerMode = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -207,8 +213,18 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     return null;
   }
 
+  void _onVideoLockedChanged() {
+    if (!mounted) return;
+    _syncSystemUi();
+    setState(() {});
+  }
+
   void _onVideoCompleted() {
-    if (!mounted || !widget.fromAlbum || !_autoPlayNext || !_playerMode) {
+    if (!mounted ||
+        !widget.fromAlbum ||
+        !_autoPlayNext ||
+        !_playerMode ||
+        _videoLocked.value) {
       return;
     }
     _maybeLoadMore();
@@ -272,11 +288,14 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.removeListener(_syncSystemUi);
     _barsVisible.removeListener(_syncSystemUi);
     _cinematic.removeListener(_syncSystemUi);
+    _videoLocked.removeListener(_onVideoLockedChanged);
     _controlsVisible.dispose();
     _barsVisible.dispose();
     _videoFit.dispose();
     _ambient.dispose();
     _cinematic.dispose();
+    _videoLocked.dispose();
+    _unlockPromptTrigger.dispose();
     _adjust.dispose();
     _pages.dispose();
     for (final image in _decodedImages) {
@@ -322,7 +341,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Mode Sinematik aktif (poin 7), atau preview dengan bar tersembunyi.
   void _syncSystemUi() {
     final immersive = _playerMode
-        ? !_controlsVisible.value || _landscape || _cinematic.value.active
+        ? !_controlsVisible.value ||
+              _landscape ||
+              _cinematic.value.active ||
+              _videoLocked.value
         : !_barsVisible.value;
     if (immersive == _immersive) return;
     _immersive = immersive;
@@ -370,6 +392,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   void _exitPlayer() {
     if (!_playerMode) return;
     _cancelAutoPlayCountdown();
+    _videoLocked.value = false;
     _controlsVisible.value = false;
     final wasCinematic = _cinematic.value.active;
     _cinematic.value = const CinematicVisualState();
@@ -402,6 +425,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
       _photoZoomed = false;
     });
     _controlsVisible.value = false;
+    _videoLocked.value = false;
     _cinematic.value = const CinematicVisualState();
     if (wasPlayer && !_playerMode) _barsVisible.value = true;
     _syncSystemUi();
@@ -583,6 +607,20 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     );
   }
 
+  /// Buka editor momen sinematik (Fase 6A-2) dari menu pemutar.
+  Future<void> _openCinematicEditor([Duration? start]) async {
+    if (!_isVideo) return;
+    final asset = _current;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => CinematicEditorPage(
+          asset: asset,
+          initialPosition: start,
+        ),
+      ),
+    );
+  }
+
   /// Bagikan item yang tampil lewat share sheet Android.
   /// Tanpa konfirmasi sukses; snackbar hanya bila gagal.
   Future<void> _share() async {
@@ -645,6 +683,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
       _photoZoomed = false;
     });
     _controlsVisible.value = false;
+    _videoLocked.value = false;
     _cinematic.value = const CinematicVisualState();
     _barsVisible.value = true;
     if (_pages.hasClients && _pages.page?.round() != index) {
@@ -658,9 +697,17 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   Widget build(BuildContext context) {
     return PopScope(
       // Kembali dari pemutar = kembali ke preview, bukan keluar viewer.
+      // Saat terkunci, tombol kembali memunculkan tombol "Buka kunci".
       canPop: !_playerMode,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _exitPlayer();
+        if (!didPop) {
+          if (_playerMode && _videoLocked.value) {
+            HapticFeedback.lightImpact();
+            _unlockPromptTrigger.value++;
+            return;
+          }
+          _exitPlayer();
+        }
       },
       // Preview dengan bar tampil = latar & bar mengikuti tema (putih di tema
       // terang); bar disembunyikan atau pemutar video = gelap.
@@ -714,7 +761,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
               style: TextStyle(color: foreground),
               child: PageView.builder(
                 controller: _pages,
-                physics: _photoZoomed
+                physics: (_photoZoomed || _videoLocked.value)
                     ? const NeverScrollableScrollPhysics()
                     : null,
                 itemCount: _assets.length,
@@ -733,9 +780,12 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       fit: _videoFit,
                       ambient: _ambient,
                       cinematic: _cinematic,
+                      videoLocked: _videoLocked,
+                      unlockPromptTrigger: _unlockPromptTrigger,
                       safePadding: safePadding,
                       adjust: _adjust,
                       onTrimFrom: _openClipEditor,
+                      onEditCinematic: _openCinematicEditor,
                       onCompleted: _onVideoCompleted,
                       autoPlayNext: widget.fromAlbum ? _autoPlayNext : null,
                       onToggleAutoPlayNext: widget.fromAlbum
@@ -1287,9 +1337,12 @@ class _VideoPage extends StatefulWidget {
     required this.fit,
     required this.ambient,
     required this.cinematic,
+    required this.videoLocked,
+    required this.unlockPromptTrigger,
     required this.safePadding,
     required this.adjust,
     required this.onTrimFrom,
+    this.onEditCinematic,
     this.onCompleted,
     this.autoPlayNext,
     this.onToggleAutoPlayNext,
@@ -1299,6 +1352,9 @@ class _VideoPage extends StatefulWidget {
 
   /// Menu ⋮ pemutar "Potong dari sini".
   final ValueChanged<Duration> onTrimFrom;
+
+  /// Menu ⋮ pemutar "Atur momen sinematik".
+  final ValueChanged<Duration>? onEditCinematic;
 
   /// Callback saat pemutaran selesai tanpa loop (Fase 8).
   final VoidCallback? onCompleted;
@@ -1317,6 +1373,8 @@ class _VideoPage extends StatefulWidget {
   final ValueNotifier<BoxFit> fit;
   final ValueNotifier<bool> ambient;
   final ValueNotifier<CinematicVisualState> cinematic;
+  final ValueNotifier<bool> videoLocked;
+  final ValueNotifier<int> unlockPromptTrigger;
   final EdgeInsets safePadding;
   final VideoAdjustController adjust;
 
@@ -1351,6 +1409,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   bool _manualCinematic = false;
   bool _manualOverride = false;
   bool _orientationLocked = false;
+  bool _orientationLockedByVideoLock = false;
   bool _transitionBusy = false;
   Orientation? _lastOrientation;
   Orientation? _orientationBeforeCinematic;
@@ -1385,7 +1444,45 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.videoLocked.addListener(_onVideoLockedChanged);
     if (widget.playing) _startPlayback();
+  }
+
+  void _onVideoLockedChanged() {
+    if (!mounted) return;
+    if (widget.videoLocked.value && widget.playing) {
+      _rotateSuggestionTimer?.cancel();
+      if (_rotateSuggestion.value != null) _rotateSuggestion.value = null;
+      if (!_orientationLocked) {
+        final portrait =
+            MediaQuery.orientationOf(context) == Orientation.portrait;
+        _orientationLockedByVideoLock = true;
+        unawaited(
+          SystemChrome.setPreferredOrientations(
+            portrait
+                ? const [DeviceOrientation.portraitUp]
+                : const [
+                    DeviceOrientation.landscapeLeft,
+                    DeviceOrientation.landscapeRight,
+                  ],
+          ),
+        );
+      }
+      return;
+    }
+
+    if (!widget.videoLocked.value && _orientationLockedByVideoLock) {
+      _orientationLockedByVideoLock = false;
+      if (!_orientationLocked) {
+        unawaited(
+          SystemRotationSettings.isAutoRotateEnabled().then((enabled) {
+            if (enabled && mounted) {
+              SystemChrome.setPreferredOrientations(const []);
+            }
+          }),
+        );
+      }
+    }
   }
 
   @override
@@ -1448,16 +1545,24 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant _VideoPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoLocked != widget.videoLocked) {
+      oldWidget.videoLocked.removeListener(_onVideoLockedChanged);
+      widget.videoLocked.addListener(_onVideoLockedChanged);
+    }
     if (widget.playing && !oldWidget.playing) {
       _startPlayback();
       _syncAutoCinematic(force: true);
     }
     // Keluar pemutar (kembali / swipe): jeda di frame terakhir & reset sesi
-    // sinematik agar segmen otomatis aktif lagi bila video dibuka ulang.
+    // sinematik serta kecepatan putar ke 1×.
     if (!widget.playing && oldWidget.playing) {
       _saveWatchProgress(force: true);
       _hideResumeBanner();
       _player?.pause();
+      if (_player != null && _player!.state.rate != 1.0) {
+        unawaited(_player!.setRate(1.0));
+      }
+      _orientationLockedByVideoLock = false;
       _stopPhysicalOrientationWatch();
       _resumeAfterRotateTimer?.cancel();
       _manualCinematic = false;
@@ -1637,6 +1742,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.videoLocked.removeListener(_onVideoLockedChanged);
     _saveWatchProgress(force: true);
     _resumeBannerTimer?.cancel();
     _openTimeout?.cancel();
@@ -2184,8 +2290,11 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
               frameKey: _frameKey,
               videoRect: controller.rect,
               onTrimFrom: widget.onTrimFrom,
+              onEditCinematic: widget.onEditCinematic,
               autoPlayNext: widget.autoPlayNext,
               onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
+              locked: widget.videoLocked,
+              unlockPromptTrigger: widget.unlockPromptTrigger,
             ),
           )
         else if (playing)

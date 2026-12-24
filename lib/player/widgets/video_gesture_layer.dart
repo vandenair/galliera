@@ -156,6 +156,7 @@ class VideoGestureLayer extends StatefulWidget {
     required this.onScrubStart,
     required this.onScrubUpdate,
     required this.onScrubEnd,
+    this.locked = false,
     required this.child,
   });
 
@@ -174,6 +175,10 @@ class VideoGestureLayer extends StatefulWidget {
   /// saat nilainya berubah.
   final ValueChanged<int> onScrubUpdate;
   final VoidCallback onScrubEnd;
+
+  /// Saat `true` (Mode Kunci Video), double-tap ±10 detik dan geser vertikal
+  /// kecerahan/volume diblokir; tap dan scrub tahan-lalu-geser tetap aktif.
+  final bool locked;
   final Widget child;
 
   @override
@@ -194,6 +199,14 @@ class _VideoGestureLayerState extends State<VideoGestureLayer> {
   Offset? _doubleTapPosition;
   bool _scrubbing = false;
   int _scrubFrames = 0;
+
+  @override
+  void didUpdateWidget(covariant VideoGestureLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.locked && widget.locked) {
+      _onVerticalDragEnd();
+    }
+  }
 
   void _onScrubStart() {
     _scrubbing = true;
@@ -258,22 +271,31 @@ class _VideoGestureLayerState extends State<VideoGestureLayer> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
+        final locked = widget.locked;
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTap: widget.onTap,
-          onDoubleTapDown: (d) => _doubleTapPosition = d.localPosition,
-          onDoubleTap: () {
-            final x = _doubleTapPosition?.dx ?? size.width / 2;
-            if (x < size.width / 2) {
-              widget.onDoubleTapLeft();
-            } else {
-              widget.onDoubleTapRight();
-            }
-          },
-          onVerticalDragStart: (d) => _onVerticalDragStart(d, size),
-          onVerticalDragUpdate: (d) => _onVerticalDragUpdate(d, size),
-          onVerticalDragEnd: (_) => _onVerticalDragEnd(),
-          onVerticalDragCancel: _onVerticalDragEnd,
+          onDoubleTapDown: locked
+              ? null
+              : (d) => _doubleTapPosition = d.localPosition,
+          onDoubleTap: locked
+              ? null
+              : () {
+                  final x = _doubleTapPosition?.dx ?? size.width / 2;
+                  if (x < size.width / 2) {
+                    widget.onDoubleTapLeft();
+                  } else {
+                    widget.onDoubleTapRight();
+                  }
+                },
+          onVerticalDragStart: locked
+              ? null
+              : (d) => _onVerticalDragStart(d, size),
+          onVerticalDragUpdate: locked
+              ? null
+              : (d) => _onVerticalDragUpdate(d, size),
+          onVerticalDragEnd: locked ? null : (_) => _onVerticalDragEnd(),
+          onVerticalDragCancel: locked ? null : _onVerticalDragEnd,
           onLongPressStart: (_) => _onScrubStart(),
           onLongPressMoveUpdate: _onScrubMove,
           onLongPressEnd: (_) => _onScrubEnd(),

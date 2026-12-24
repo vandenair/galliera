@@ -9,11 +9,13 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/cinematic_store.dart';
 import '../../data/clip_cutter.dart';
 import '../../data/clip_origin_store.dart';
 import '../../data/media_kit_init.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
+import '../cinematic/cinematic_editor_page.dart';
 import '../gif/gif_trimmer.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 
@@ -81,6 +83,7 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
 
   List<Uint8List> _strip = const [];
   ClipMode _mode = ClipMode.precise;
+  bool _burnCinematic = false;
 
   ClipJob? _job;
 
@@ -306,19 +309,49 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     Navigator.of(context).pop((_start, _end));
   }
 
+  Future<void> _openCinematicEditor() async {
+    if (_busy) return;
+    await _player.pause();
+    if (!mounted) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => CinematicEditorPage(
+          asset: widget.asset,
+          initialPosition: _start,
+        ),
+      ),
+    );
+    if (mounted) setState(() => _saved = null);
+  }
+
+  List<CinematicSegment> _overlappingCinematicSegments(BuildContext context) {
+    final segments = CinematicScope.of(context).segmentsOf(widget.asset.id);
+    final sMs = _start.inMilliseconds;
+    final eMs = _end.inMilliseconds;
+    return [
+      for (final seg in segments)
+        if (seg.endMs > sMs && seg.startMs < eMs) seg,
+    ];
+  }
+
   Future<void> _save() async {
     final path = _path;
     if (path == null || _busy || !_ready) return;
     await _player.pause();
+    if (!mounted) return;
     final start = _start;
     final end = _end;
     final mode = _mode;
+    final burnSegments = _burnCinematic
+        ? _overlappingCinematicSegments(context)
+        : const <CinematicSegment>[];
     final job = ClipCutter.cut(
       assetId: widget.asset.id,
       path: path,
       start: start,
       end: end,
       mode: mode,
+      cinematicSegments: burnSegments,
     );
     setState(() => _job = job);
 
@@ -451,6 +484,12 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
           ),
           title: Text(widget.pickRangeOnly ? 'Edit rentang klip' : 'Potong klip'),
           actions: [
+            if (!widget.pickRangeOnly)
+              IconButton(
+                tooltip: 'Atur momen sinematik',
+                icon: const Icon(Symbols.theaters_rounded),
+                onPressed: _busy ? null : _openCinematicEditor,
+              ),
             if (!widget.pickRangeOnly && _lastSaved != null)
               IconButton(
                 tooltip: 'Bagikan klip terakhir',
@@ -724,6 +763,23 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
             color: scheme.onSurfaceVariant,
           ),
         ),
+        if (_overlappingCinematicSegments(context).isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.xs),
+          FilterChip(
+            avatar: const Icon(Symbols.theaters_rounded, size: 18),
+            label: const Text('Bakar bar sinematik'),
+            selected: _burnCinematic,
+            onSelected: _busy
+                ? null
+                : (value) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _burnCinematic = value;
+                      _saved = null;
+                    });
+                  },
+          ),
+        ],
         const SizedBox(height: AppSpacing.sm),
         _buildRenderPanel(context),
       ] else

@@ -45,8 +45,8 @@ Konvensi jalur:
 | R1–R4 | R | Review tampilan & alur versi pemilik (peningkatan tahap 1) | Sedang berjalan — R1–R4 lolos uji HP |
 | I1 | I | Backup kurasi lokal (Auto Backup, ekspor JSON via SAF, pulihkan) | Selesai (lolos uji HP) |
 | I2 | I | Audit migrasi DB (v1→terbaru, backup otomatis sebelum migrasi, aman bila gagal) | Selesai (lolos uji HP) |
-| 6 | Fitur | Mode Sinematik, mode kunci, alat clipper & Editor video "CapCut lite" | Sedang berjalan — 6a Bagian 1 (Mode Sinematik di pemutar: 3 status MATI/AKTIF/DITANGGUHKAN, koreografi 500/350/150 ms, sensor rotasi, Kunci orientasi, DB v8 `cinematic_segments` + logika otomatis) selesai, lolos uji HP |
-| R5 | R | Review Fase 6: editor video & mode sinematik | Dijadwalkan setelah Fase 6 |
+| 6 | Fitur | Mode Sinematik, mode kunci, alat clipper & Editor video "CapCut lite" | Sedang berjalan — 6a Bagian 1 (Mode Sinematik di pemutar: 3 status MATI/AKTIF/DITANGGUHKAN, koreografi 500/350/150 ms, sensor rotasi, Kunci orientasi, DB v8 `cinematic_segments` + logika otomatis) selesai, lolos uji HP; **6A-2** (editor momen sinematik + deteksi letterbox Rust) selesai, lolos uji HP; **6B** (Mode Kunci Video & Kecepatan Putar 0.5×–2×) selesai, lolos uji HP |
+| R5 | R | Review Fase 6: editor video, mode sinematik & tata letak kontrol pemutar | Dijadwalkan setelah Fase 6 — termasuk: judul video di pemutar hanya tampil sesaat di awal lalu diganti slot tombol kontrol lain (boleh kosong sementara); urutan posisi tombol sisi kiri (dekat kembali) dan sisi kanan (dekat ⋮) didiskusikan di R5 |
 | 7 | Fitur | Keranjang klip di pemutar | Selesai (lolos uji HP) |
 | 8 | Fitur | Maraton album | Selesai (lolos uji HP) |
 
@@ -96,7 +96,7 @@ Konvensi jalur:
 - Warna video "meluber" ke bar hitam, seperti ambient bioskop/YouTube. Hanya aktif di ukuran Pas dan bila memang ada bar (rasio video ≠ layar); paling terasa untuk video landscape di layar portrait (dan sebaliknya, bar kiri/kanan).
 - Implementasi ringan: tiap ±0,5 detik frame kecil dari lapisan video diringkas ke grid warna 6×4 (saturasi diperkuat 1,5×), warna bergerak halus menuju sampel baru (±0,7 detik), digambar sebagai gradasi per-titik (`drawVertices`) tanpa blur per frame; opacity 55%. Pengambilan berhenti saat dijeda / halaman tidak aktif.
 
-**Mode kunci video (backlog, belum dikerjakan)** — "mode tangkap": menonton bersih tanpa sentuhan tak sengaja, tapi alat tangkap tetap siap.
+**Mode kunci video (6B — selesai, lolos uji HP)** — "mode tangkap": menonton bersih tanpa sentuhan tak sengaja, tapi alat tangkap tetap siap.
 - Masuk: tombol kunci di baris bawah kontrol (bilah atas sudah penuh); kontrol langsung disembunyikan.
 - Tetap aktif saat terkunci: tombol **Screenshot**, **GIF**, dan **Play/Pause** kecil semi-transparan yang selalu tampil di tepi layar (target sentuh tetap 48dp; hanya di mode kunci agar menonton biasa tetap bersih), dan **scrub** tahan-lalu-geser.
 - Dikunci: tap tampil kontrol, double-tap ±10 detik, swipe ganti video, geser kecerahan/volume, ukuran tampilan, putar layar (orientasi dikunci seperti saat itu), tombol kembali Android (agar geser-kembali tidak menutup viewer).

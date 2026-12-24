@@ -15,6 +15,7 @@ import '../../data/media_tools.dart';
 import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
 import '../../features/gif/gif_trimmer.dart';
+import '../playback_rate.dart';
 import 'ambient_backdrop.dart';
 import 'cinematic_bars.dart';
 import 'video_gesture_layer.dart';
@@ -73,9 +74,19 @@ class CustomVideoControls extends StatefulWidget {
   /// Menu ⋮ "Potong dari sini": buka Potong klip mulai dari posisi ini.
   final ValueChanged<Duration>? onTrimFrom;
 
+  /// Menu ⋮ "Atur momen sinematik": buka editor segmen sinematik (Fase 6A-2).
+  final ValueChanged<Duration>? onEditCinematic;
+
   /// Putar otomatis video berikutnya di album (Fase 8); null = bukan dari album.
   final bool? autoPlayNext;
   final VoidCallback? onToggleAutoPlayNext;
+
+  /// Mode Kunci Video (Tahap 6B). Bila null, state dikelola secara internal.
+  final ValueNotifier<bool>? locked;
+
+  /// Pemicu (mis. tombol kembali Android saat terkunci) untuk memunculkan
+  /// tombol "Buka kunci" selama ±3 detik.
+  final ValueListenable<int>? unlockPromptTrigger;
 
   const CustomVideoControls({
     super.key,
@@ -101,8 +112,11 @@ class CustomVideoControls extends StatefulWidget {
     required this.frameKey,
     required this.videoRect,
     this.onTrimFrom,
+    this.onEditCinematic,
     this.autoPlayNext,
     this.onToggleAutoPlayNext,
+    this.locked,
+    this.unlockPromptTrigger,
   });
 
   @override
@@ -183,12 +197,28 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   Duration? _markIn;
   Duration? _lastScrubbedPosition;
 
+  // --- Mode Kunci Video & Kecepatan Putar (Tahap 6B) ---
+  late ValueNotifier<bool> _lockedNotifier;
+  bool _ownsLockedNotifier = false;
+  bool _unlockPromptVisible = false;
+  Timer? _unlockPromptTimer;
+  bool _speedPickerOpen = false;
+
   bool get _visible => widget.visible.value;
+  bool get _isLocked => _lockedNotifier.value;
 
   @override
   void initState() {
     super.initState();
     widget.visible.addListener(_onVisibilityChanged);
+    if (widget.locked != null) {
+      _lockedNotifier = widget.locked!;
+    } else {
+      _lockedNotifier = ValueNotifier(false);
+      _ownsLockedNotifier = true;
+    }
+    _lockedNotifier.addListener(_onLockedChanged);
+    widget.unlockPromptTrigger?.addListener(_onUnlockPromptTriggered);
     // Panaskan jalur screenshot setelah video tampil (tidak mengganggu
     // pembukaan video).
     _warmUpTimer = Timer(const Duration(seconds: 1), _warmUpScreenshot);
@@ -210,16 +240,41 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       oldWidget.visible.removeListener(_onVisibilityChanged);
       widget.visible.addListener(_onVisibilityChanged);
     }
+    if (oldWidget.locked != widget.locked) {
+      _lockedNotifier.removeListener(_onLockedChanged);
+      if (_ownsLockedNotifier) {
+        _lockedNotifier.dispose();
+        _ownsLockedNotifier = false;
+      }
+      if (widget.locked != null) {
+        _lockedNotifier = widget.locked!;
+      } else {
+        _lockedNotifier = ValueNotifier(false);
+        _ownsLockedNotifier = true;
+      }
+      _lockedNotifier.addListener(_onLockedChanged);
+    }
+    if (oldWidget.unlockPromptTrigger != widget.unlockPromptTrigger) {
+      oldWidget.unlockPromptTrigger?.removeListener(_onUnlockPromptTriggered);
+      widget.unlockPromptTrigger?.addListener(_onUnlockPromptTriggered);
+    }
     if (oldWidget.assetId != widget.assetId ||
         oldWidget.player != widget.player) {
       _markIn = null;
       _lastScrubbedPosition = null;
+      _speedPickerOpen = false;
+      _unlockPromptVisible = false;
+      _unlockPromptTimer?.cancel();
     }
   }
 
   @override
   void dispose() {
     widget.visible.removeListener(_onVisibilityChanged);
+    _lockedNotifier.removeListener(_onLockedChanged);
+    if (_ownsLockedNotifier) _lockedNotifier.dispose();
+    widget.unlockPromptTrigger?.removeListener(_onUnlockPromptTriggered);
+    _unlockPromptTimer?.cancel();
     _warmUpTimer?.cancel();
     _hideTimer?.cancel();
     _modeToastTimer?.cancel();
@@ -235,18 +290,85 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   void _onVisibilityChanged() {
     if (!mounted) return;
+    if (!_visible && _speedPickerOpen) {
+      _speedPickerOpen = false;
+    }
     setState(() {});
-    if (_visible) {
+    if (_visible && !_isLocked) {
       _scheduleAutoHide();
     } else {
       _hideTimer?.cancel();
     }
   }
 
+  void _onLockedChanged() {
+    if (!mounted) return;
+    if (!_isLocked) {
+      _unlockPromptTimer?.cancel();
+      _unlockPromptVisible = false;
+    } else {
+      _hideTimer?.cancel();
+      _speedPickerOpen = false;
+    }
+    setState(() {});
+  }
+
+  void _onUnlockPromptTriggered() {
+    if (!mounted || !_isLocked) return;
+    _showUnlockPrompt();
+  }
+
+  void _onScreenTap() {
+    if (_isLocked) {
+      _showUnlockPrompt();
+    } else {
+      _toggleControls();
+    }
+  }
+
+  void _showUnlockPrompt() {
+    _unlockPromptTimer?.cancel();
+    setState(() => _unlockPromptVisible = true);
+    _unlockPromptTimer = Timer(_autoHideDelay, () {
+      if (mounted) setState(() => _unlockPromptVisible = false);
+    });
+  }
+
+  void _enterLockMode() {
+    HapticFeedback.mediumImpact();
+    _hideTimer?.cancel();
+    setState(() {
+      _speedPickerOpen = false;
+      _unlockPromptVisible = false;
+    });
+    widget.visible.value = false;
+    _lockedNotifier.value = true;
+    _showModeToast(Symbols.lock_rounded, 'Layar terkunci');
+  }
+
+  void _exitLockMode() {
+    HapticFeedback.lightImpact();
+    _unlockPromptTimer?.cancel();
+    setState(() => _unlockPromptVisible = false);
+    _lockedNotifier.value = false;
+    _setVisible(true);
+  }
+
+  void _selectPlaybackRate(double rate) {
+    HapticFeedback.selectionClick();
+    unawaited(widget.player.setRate(rate));
+    setState(() => _speedPickerOpen = false);
+    _showModeToast(Symbols.speed_rounded, formatPlaybackRate(rate));
+    _scheduleAutoHide();
+  }
+
   void _scheduleAutoHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(_autoHideDelay, () {
-      if (mounted && widget.player.state.playing && !_isDragging) {
+      if (mounted &&
+          widget.player.state.playing &&
+          !_isDragging &&
+          !_speedPickerOpen) {
         widget.visible.value = false;
       }
     });
@@ -372,8 +494,12 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     while (_seekInFlight) {
       await Future<void>.delayed(const Duration(milliseconds: 16));
     }
-    _lastScrubbedPosition = _scrubWasPlaying ? null : _scrubTarget;
-    if (_scrubWasPlaying) await widget.player.play();
+    final resumePlay = shouldResumeAfterScrub(
+      wasPlaying: _scrubWasPlaying,
+      isLocked: _isLocked,
+    );
+    _lastScrubbedPosition = resumePlay ? null : _scrubTarget;
+    if (resumePlay) await widget.player.play();
     if (mounted) setState(() => _scrubbing = false);
   }
 
@@ -742,12 +868,16 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   @override
   Widget build(BuildContext context) {
     final safe = widget.safePadding;
+    final locked = _isLocked;
+    final showControls = _visible && !locked;
 
-    // Tap = tampil/sembunyi kontrol; double-tap kiri/kanan = ±10 detik;
-    // geser vertikal kiri/kanan = kecerahan/volume.
+    // Tap = tampil/sembunyi kontrol (atau tampilkan tombol Buka kunci saat
+    // terkunci); double-tap kiri/kanan = ±10 detik; geser vertikal kiri/kanan
+    // = kecerahan/volume (diblokir saat terkunci).
     return VideoGestureLayer(
       adjust: widget.adjust,
-      onTap: _toggleControls,
+      locked: locked,
+      onTap: _onScreenTap,
       // Double-tap tidak memunculkan kontrol (yang tampil malah disembunyikan);
       // umpan baliknya penanda "10 detik" di sisi yang diketuk.
       onDoubleTapLeft: () => _doubleTapSeek(-1),
@@ -761,10 +891,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           children: [
             // Kontrol overlay
             AnimatedOpacity(
-              opacity: _visible ? 1.0 : 0.0,
+              opacity: showControls ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 250),
               child: IgnorePointer(
-                ignoring: !_visible,
+                ignoring: !showControls,
                 child: ValueListenableBuilder<CinematicVisualState>(
                   valueListenable: widget.cinematic,
                   builder: (context, cState, _) {
@@ -792,7 +922,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                                 Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _buildClipActionRow(compact: cState.active),
+                                    _buildBottomActionRow(
+                                      compact: cState.active,
+                                    ),
                                     _buildSeekBar(compact: cState.active),
                                   ],
                                 ),
@@ -808,7 +940,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
             ),
 
             // Indikator kecil saat titik In aktif meski kontrol tersembunyi.
-            if (_markIn != null && !_visible)
+            if (_markIn != null && !_visible && !locked)
               Positioned(
                 left: 16 + safe.left,
                 top: 12 + safe.top,
@@ -862,11 +994,98 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               ),
 
             // Badge mengambang jumlah keranjang saat kontrol tersembunyi.
-            if (!_visible)
+            if (!_visible && !locked)
               _FloatingBasketBadge(
                 left: 16 + safe.left,
                 bottom: (_savedPreview != null ? 116 : 24) + safe.bottom,
                 onTap: _openCheckout,
+              ),
+
+            // Tombol tepi semi-transparan saat Mode Kunci Video aktif:
+            // Play/Pause, Screenshot, dan GIF tetap aktif.
+            if (locked)
+              Positioned(
+                right: 12 + safe.right,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: IgnorePointer(
+                    ignoring: _scrubbing,
+                    child: AnimatedOpacity(
+                      opacity: _scrubbing ? 0 : 1,
+                      duration: const Duration(milliseconds: 150),
+                      child: _LockedEdgeToolbar(
+                        player: widget.player,
+                        onTogglePlay: () {
+                          if (!widget.player.state.playing) {
+                            _lastScrubbedPosition = null;
+                          }
+                          widget.player.playOrPause();
+                        },
+                        onScreenshot: _takeScreenshot,
+                        onOpenGif: _openGifEditor,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            // Tombol Buka kunci dua langkah (muncul ±3 detik setelah layar
+            // di-tap atau tombol kembali ditekan saat terkunci).
+            if (locked)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 28 + safe.bottom,
+                child: Center(
+                  child: IgnorePointer(
+                    ignoring: !_unlockPromptVisible,
+                    child: AnimatedOpacity(
+                      opacity: _unlockPromptVisible ? 1 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      child: Tooltip(
+                        message: 'Buka kunci layar',
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          shape: const StadiumBorder(
+                            side: BorderSide(color: Colors.white24),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: _exitLockMode,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 12,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Symbols.lock_open_rounded,
+                                      size: 20,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Buka kunci',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(color: Colors.white),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
 
             // Chip 2 detik "Layar diputar mengikuti video" sekali pakai (poin 10)
@@ -894,37 +1113,38 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
             // Tombol putar layar melayang 48dp (~3 dtk) saat HP diputar
             // berlawanan selama Mode Sinematik terkunci.
-            ValueListenableBuilder<Orientation?>(
-              valueListenable: widget.rotateSuggestion,
-              builder: (context, target, _) => Positioned(
-                right: 16 + safe.right,
-                bottom: 24 + safe.bottom,
-                child: IgnorePointer(
-                  ignoring: target == null,
-                  child: AnimatedOpacity(
-                    opacity: target == null ? 0 : 1,
-                    duration: const Duration(milliseconds: 180),
-                    child: Material(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      shape: const CircleBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: IconButton(
-                        tooltip: target == Orientation.landscape
-                            ? 'Putar ke landscape'
-                            : 'Putar ke portrait',
-                        constraints: const BoxConstraints.tightFor(
-                          width: 48,
-                          height: 48,
+            if (!locked)
+              ValueListenableBuilder<Orientation?>(
+                valueListenable: widget.rotateSuggestion,
+                builder: (context, target, _) => Positioned(
+                  right: 16 + safe.right,
+                  bottom: 24 + safe.bottom,
+                  child: IgnorePointer(
+                    ignoring: target == null,
+                    child: AnimatedOpacity(
+                      opacity: target == null ? 0 : 1,
+                      duration: const Duration(milliseconds: 180),
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: IconButton(
+                          tooltip: target == Orientation.landscape
+                              ? 'Putar ke landscape'
+                              : 'Putar ke portrait',
+                          constraints: const BoxConstraints.tightFor(
+                            width: 48,
+                            height: 48,
+                          ),
+                          color: Colors.white,
+                          icon: const Icon(Symbols.screen_rotation_rounded),
+                          onPressed: widget.onApplyRotateSuggestion,
                         ),
-                        color: Colors.white,
-                        icon: const Icon(Symbols.screen_rotation_rounded),
-                        onPressed: widget.onApplyRotateSuggestion,
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
 
             // Overlay scrub: waktu presisi ms + selisih frame
             if (_scrubbing)
@@ -1122,6 +1342,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           await widget.player.pause();
           widget.onTrimFrom?.call(widget.player.state.position);
           return;
+        } else if (value == 'edit_cinematic') {
+          await widget.player.pause();
+          widget.onEditCinematic?.call(widget.player.state.position);
+          return;
         }
         _scheduleAutoHide();
       },
@@ -1148,12 +1372,18 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           checked: widget.orientationLocked,
           child: const Text('Kunci orientasi'),
         ),
-        if (widget.onTrimFrom != null) ...[
+        if (widget.onTrimFrom != null || widget.onEditCinematic != null) ...[
           const PopupMenuDivider(),
-          const PopupMenuItem(
-            value: 'trim',
-            child: Text('Potong dari sini'),
-          ),
+          if (widget.onEditCinematic != null)
+            const PopupMenuItem(
+              value: 'edit_cinematic',
+              child: Text('Atur momen sinematik'),
+            ),
+          if (widget.onTrimFrom != null)
+            const PopupMenuItem(
+              value: 'trim',
+              child: Text('Potong dari sini'),
+            ),
         ],
       ],
     );
@@ -1220,10 +1450,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
-  Widget _buildClipActionRow({bool compact = false}) {
+  Widget _buildBottomActionRow({bool compact = false}) {
     final basket = ClipBasketScope.maybeOf(context);
-    if (basket == null) return const SizedBox.shrink();
     final primary = Theme.of(context).colorScheme.primary;
+    final onPrimary = Theme.of(context).colorScheme.onPrimary;
     final markIn = _markIn;
 
     return Padding(
@@ -1232,74 +1462,225 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         right: 16,
         bottom: compact ? 2 : 4,
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (markIn == null)
-            _QuickMarkPill(
-              icon: Symbols.content_cut_rounded,
-              label: 'Tandai',
-              background: Colors.black.withValues(alpha: 0.55),
-              foreground: Colors.white,
-              onTap: _onQuickMarkTap,
-            )
-          else
-            StreamBuilder<Duration>(
-              stream: widget.player.stream.position,
-              initialData: widget.player.state.position,
-              builder: (context, snap) {
-                final cur = _scrubbing
-                    ? _scrubTarget
-                    : (!_isDragging &&
-                              _lastScrubbedPosition != null &&
-                              !widget.player.state.playing)
-                          ? _lastScrubbedPosition!
-                          : (snap.data ?? widget.player.state.position);
-                final span = (cur - markIn).abs();
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _QuickMarkPill(
-                      icon: Symbols.flag_rounded,
-                      label: 'Set Out · ${formatGifLength(span)}',
-                      background: primary,
-                      foreground: Theme.of(context).colorScheme.onPrimary,
-                      onTap: _onQuickMarkTap,
-                    ),
-                    const SizedBox(width: 6),
-                    Material(
-                      color: Colors.black.withValues(alpha: 0.6),
-                      shape: const CircleBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: IconButton(
-                        tooltip: 'Batalkan titik In',
-                        constraints: const BoxConstraints.tightFor(
-                          width: 40,
-                          height: 40,
-                        ),
-                        iconSize: 18,
-                        color: Colors.white,
-                        icon: const Icon(Symbols.close_rounded),
-                        onPressed: _cancelMarkIn,
+          if (_speedPickerOpen)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: StreamBuilder<double>(
+                stream: widget.player.stream.rate,
+                initialData: widget.player.state.rate,
+                builder: (context, snap) {
+                  final active = normalizePlaybackRate(
+                    snap.data ?? widget.player.state.rate,
+                  );
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final rate in kPlaybackRates)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                              ),
+                              child: Material(
+                                color: (rate - active).abs() < 0.01
+                                    ? primary
+                                    : Colors.transparent,
+                                shape: const StadiumBorder(),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () => _selectPlaybackRate(rate),
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minWidth: 48,
+                                      minHeight: 40,
+                                    ),
+                                    child: Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        child: Text(
+                                          formatPlaybackRate(rate),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelLarge
+                                              ?.copyWith(
+                                                color:
+                                                    (rate - active).abs() < 0.01
+                                                    ? onPrimary
+                                                    : Colors.white,
+                                                fontFeatures: const [
+                                                  ui.FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ],
-                );
-              },
+                  );
+                },
+              ),
             ),
-          const Spacer(),
-          ListenableBuilder(
-            listenable: basket,
-            builder: (context, _) {
-              if (basket.count == 0) return const SizedBox.shrink();
-              return _QuickMarkPill(
-                icon: Symbols.shopping_bag_rounded,
-                label: '${basket.count} klip',
-                background: Colors.black.withValues(alpha: 0.65),
-                foreground: Colors.white,
-                borderColor: primary.withValues(alpha: 0.8),
-                onTap: _openCheckout,
-              );
-            },
+          Row(
+            children: [
+              Expanded(
+                child: basket == null
+                    ? const SizedBox.shrink()
+                    : SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: markIn == null
+                            ? _QuickMarkPill(
+                                icon: Symbols.content_cut_rounded,
+                                label: 'Tandai',
+                                background: Colors.black.withValues(
+                                  alpha: 0.55,
+                                ),
+                                foreground: Colors.white,
+                                onTap: _onQuickMarkTap,
+                              )
+                            : StreamBuilder<Duration>(
+                                stream: widget.player.stream.position,
+                                initialData: widget.player.state.position,
+                                builder: (context, snap) {
+                                  final cur = _scrubbing
+                                      ? _scrubTarget
+                                      : (!_isDragging &&
+                                                _lastScrubbedPosition != null &&
+                                                !widget.player.state.playing)
+                                            ? _lastScrubbedPosition!
+                                            : (snap.data ??
+                                                  widget.player.state.position);
+                                  final span = (cur - markIn).abs();
+                                  return Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _QuickMarkPill(
+                                        icon: Symbols.flag_rounded,
+                                        label:
+                                            'Set Out · ${formatGifLength(span)}',
+                                        background: primary,
+                                        foreground: onPrimary,
+                                        onTap: _onQuickMarkTap,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Material(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.6,
+                                        ),
+                                        shape: const CircleBorder(),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: IconButton(
+                                          tooltip: 'Batalkan titik In',
+                                          constraints:
+                                              const BoxConstraints.tightFor(
+                                                width: 40,
+                                                height: 40,
+                                              ),
+                                          iconSize: 18,
+                                          color: Colors.white,
+                                          icon: const Icon(
+                                            Symbols.close_rounded,
+                                          ),
+                                          onPressed: _cancelMarkIn,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                      ),
+              ),
+              const SizedBox(width: 8),
+              if (basket != null)
+                ListenableBuilder(
+                  listenable: basket,
+                  builder: (context, _) {
+                    if (basket.count == 0) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _QuickMarkPill(
+                        icon: Symbols.shopping_bag_rounded,
+                        label: '${basket.count} klip',
+                        background: Colors.black.withValues(alpha: 0.65),
+                        foreground: Colors.white,
+                        borderColor: primary.withValues(alpha: 0.8),
+                        onTap: _openCheckout,
+                      ),
+                    );
+                  },
+                ),
+              StreamBuilder<double>(
+                stream: widget.player.stream.rate,
+                initialData: widget.player.state.rate,
+                builder: (context, snap) {
+                  final rate = normalizePlaybackRate(
+                    snap.data ?? widget.player.state.rate,
+                  );
+                  final modified = (rate - kDefaultPlaybackRate).abs() > 0.01;
+                  return Tooltip(
+                    message: 'Kecepatan putar',
+                    child: Semantics(
+                      button: true,
+                      label: 'Kecepatan putar ${formatPlaybackRate(rate)}',
+                      child: _QuickMarkPill(
+                        icon: Symbols.speed_rounded,
+                        label: formatPlaybackRate(rate),
+                        background: Colors.black.withValues(
+                          alpha: _speedPickerOpen ? 0.78 : 0.55,
+                        ),
+                        foreground: Colors.white,
+                        borderColor: (modified || _speedPickerOpen)
+                            ? primary
+                            : null,
+                        onTap: () {
+                          setState(() => _speedPickerOpen = !_speedPickerOpen);
+                          if (_speedPickerOpen) {
+                            _hideTimer?.cancel();
+                          } else {
+                            _scheduleAutoHide();
+                          }
+                        },
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 6),
+              Material(
+                color: Colors.black.withValues(alpha: 0.55),
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: IconButton(
+                  tooltip: 'Kunci layar',
+                  constraints: const BoxConstraints.tightFor(
+                    width: 48,
+                    height: 48,
+                  ),
+                  iconSize: 22,
+                  color: Colors.white,
+                  icon: const Icon(Symbols.lock_open_rounded),
+                  onPressed: _enterLockMode,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1684,6 +2065,74 @@ class _QuickMarkPill extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _LockedEdgeToolbar extends StatelessWidget {
+  const _LockedEdgeToolbar({
+    required this.player,
+    required this.onTogglePlay,
+    required this.onScreenshot,
+    required this.onOpenGif,
+  });
+
+  final Player player;
+  final VoidCallback onTogglePlay;
+  final VoidCallback onScreenshot;
+  final VoidCallback onOpenGif;
+
+  Widget _edgeButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    double fill = 0,
+  }) => Material(
+    color: Colors.black.withValues(alpha: 0.42),
+    shape: const CircleBorder(),
+    clipBehavior: Clip.antiAlias,
+    child: IconButton(
+      tooltip: tooltip,
+      constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+      color: Colors.white,
+      icon: Icon(icon, fill: fill),
+      onPressed: onPressed,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        StreamBuilder<bool>(
+          stream: player.stream.playing,
+          initialData: player.state.playing,
+          builder: (context, snapshot) {
+            final playing = snapshot.data ?? player.state.playing;
+            return _edgeButton(
+              icon: playing
+                  ? Symbols.pause_rounded
+                  : Symbols.play_arrow_rounded,
+              fill: 1,
+              tooltip: playing ? 'Jeda' : 'Putar',
+              onPressed: onTogglePlay,
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        _edgeButton(
+          icon: Symbols.photo_camera_rounded,
+          tooltip: 'Screenshot frame',
+          onPressed: onScreenshot,
+        ),
+        const SizedBox(height: 12),
+        _edgeButton(
+          icon: Symbols.gif_box_rounded,
+          tooltip: 'Buat GIF',
+          onPressed: onOpenGif,
+        ),
+      ],
     );
   }
 }

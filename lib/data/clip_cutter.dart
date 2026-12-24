@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'cinematic_store.dart';
+
 /// Mode simpan Potong klip (Fase 5b).
 enum ClipMode {
   /// Tepat di frame yang dipilih: Media3 Transformer (encoder hardware,
@@ -102,6 +104,39 @@ abstract final class ClipCutter {
     }
   }
 
+  /// Bangun filter FFmpeg `drawbox` untuk membakar bar hitam sinematik dari
+  /// [segments] yang beririsan dengan `[clipStart, clipEnd]`. Mengembalikan
+  /// `null` jika tidak ada segmen yang beririsan.
+  @visibleForTesting
+  static String? buildCinematicVideoFilter(
+    List<CinematicSegment> segments,
+    Duration clipStart,
+    Duration clipEnd,
+  ) {
+    final startMs = clipStart.inMilliseconds;
+    final endMs = clipEnd.inMilliseconds;
+    if (segments.isEmpty || endMs <= startMs) return null;
+
+    final filters = <String>[];
+    for (final seg in segments) {
+      final overlapStart = seg.startMs > startMs ? seg.startMs : startMs;
+      final overlapEnd = seg.endMs < endMs ? seg.endMs : endMs;
+      if (overlapEnd <= overlapStart) continue;
+
+      final relStart = ((overlapStart - startMs) / 1000.0).toStringAsFixed(3);
+      final relEnd = ((overlapEnd - startMs) / 1000.0).toStringAsFixed(3);
+      final pct = seg.barPct.clamp(0.04, 0.25).toStringAsFixed(3);
+
+      filters.add(
+        "drawbox=x=0:y=0:w=iw:h=ih*$pct:color=black:t=fill:enable='between(t,$relStart,$relEnd)'",
+      );
+      filters.add(
+        "drawbox=x=0:y=ih*(1-$pct):w=iw:h=ih*$pct:color=black:t=fill:enable='between(t,$relStart,$relEnd)'",
+      );
+    }
+    return filters.isEmpty ? null : filters.join(',');
+  }
+
   /// Potong `[start, end]` dari video [assetId] (file di [path]).
   static ClipJob cut({
     required String assetId,
@@ -109,9 +144,10 @@ abstract final class ClipCutter {
     required Duration start,
     required Duration end,
     required ClipMode mode,
+    List<CinematicSegment> cinematicSegments = const [],
   }) {
     final job = ClipJob._(ValueNotifier<double?>(null));
-    job.result = _run(job, assetId, path, start, end, mode);
+    job.result = _run(job, assetId, path, start, end, mode, cinematicSegments);
     return job;
   }
 
@@ -122,12 +158,25 @@ abstract final class ClipCutter {
     Duration start,
     Duration end,
     ClipMode mode,
+    List<CinematicSegment> cinematicSegments,
   ) async {
     final dir = Directory('${(await getTemporaryDirectory()).path}/clips');
     await dir.create(recursive: true);
     final output = '${dir.path}/clip_${DateTime.now().millisecondsSinceEpoch}.mp4';
     try {
-      if (mode == ClipMode.precise) {
+      final videoFilter = buildCinematicVideoFilter(
+        cinematicSegments,
+        start,
+        end,
+      );
+      if (videoFilter != null) {
+        // Burn-in bar sinematik selalu lewat filter FFmpeg agar akurat.
+        await _ffmpeg(
+          job,
+          _preciseArgs(path, start, end, output, videoFilter: videoFilter),
+          end - start,
+        );
+      } else if (mode == ClipMode.precise) {
         final ok = await _media3(job, assetId, start, end, output);
         if (!ok) {
           // Media3 gagal (codec/format tidak didukung) → re-encode CPU.
@@ -229,14 +278,16 @@ abstract final class ClipCutter {
     String path,
     Duration start,
     Duration end,
-    String output,
-  ) => [
+    String output, {
+    String? videoFilter,
+  }) => [
     '-y',
     '-ss', _seconds(start),
     '-i', path,
     '-t', _seconds(end - start),
     '-map', '0:v:0',
     '-map', '0:a:0?',
+    if (videoFilter != null) ...['-vf', videoFilter],
     '-c:v', 'libx264',
     '-preset', 'veryfast',
     '-crf', '18',
