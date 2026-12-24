@@ -14,6 +14,7 @@ import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
 import 'data/gallery_controller_scope.dart';
 import 'data/local_db.dart';
+import 'data/media_index_cache.dart';
 import 'data/media_trash.dart';
 import 'data/original_backup_store.dart';
 import 'data/tag_store.dart';
@@ -34,8 +35,10 @@ class GallieraApp extends StatefulWidget {
 }
 
 class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
-  late final GalleryController _controller = GalleryController();
   final LocalDb _db = LocalDb();
+  late final GalleryController _controller = GalleryController(
+    indexCache: MediaIndexCache(_db),
+  );
   late final FavoritesStore _favorites = FavoritesStore(_db);
   late final TagStore _tags = TagStore(_db);
   late final ClipOriginStore _clips = ClipOriginStore(_db);
@@ -64,8 +67,20 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     final imageCache = PaintingBinding.instance.imageCache;
     imageCache.maximumSize = 250;
     imageCache.maximumSizeBytes = 70 << 20;
-    // Favorit dimuat sekali (paralel dengan galeri); cover kartu Favorit
-    // dimuat ulang setelah izin galeri pasti ada.
+    // Prioritaskan bootstrap galeri & media_cache sebelum store sekunder agar
+    // pembacaan index grid tidak mengantre di executor sqflite.
+    _controller.addListener(_onGalleryStatus);
+    unawaited(_controller.bootstrap());
+    unawaited(_controller.initialCacheReady.then((_) => _loadSecondaryStores()));
+  }
+
+  final Completer<void> _virtualAlbumsLoaded = Completer<void>();
+  bool _secondaryLoaded = false;
+  bool _coversLoaded = false;
+
+  void _loadSecondaryStores() {
+    if (!mounted || _secondaryLoaded) return;
+    _secondaryLoaded = true;
     final favoritesLoaded = _favorites.load();
     final tagsLoaded = _tags.load();
     final groupsLoaded = _groups.load();
@@ -75,7 +90,11 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     unawaited(_watchProgress.load());
     unawaited(_backups.load());
     final cinematicLoaded = _cinematic.load();
-    _virtualAlbumsLoaded = _virtualAlbums.load();
+    final valbumFuture = _virtualAlbums.load().whenComplete(() {
+      if (!_virtualAlbumsLoaded.isCompleted) {
+        _virtualAlbumsLoaded.complete();
+      }
+    });
     unawaited(
       _backup.load(
         storesLoaded: Future.wait([
@@ -83,23 +102,16 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
           tagsLoaded,
           groupsLoaded,
           cinematicLoaded,
-          _virtualAlbumsLoaded,
+          valbumFuture,
         ]),
       ),
     );
-    // Cover Favorit & album virtual butuh izin galeri + daftar album. Dimuat
-    // saat galeri pertama kali siap — langsung setelah bootstrap, atau nanti
-    // setelah izin diberikan lewat Pengaturan.
-    _controller.addListener(_onGalleryStatus);
-    unawaited(_controller.bootstrap());
   }
-
-  late final Future<void> _virtualAlbumsLoaded;
-  bool _coversLoaded = false;
 
   void _onGalleryStatus() {
     final status = _controller.status;
     if (_coversLoaded ||
+        !_controller.hasAccess ||
         (status != GalleryStatus.ready && status != GalleryStatus.empty)) {
       return;
     }
@@ -107,7 +119,9 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _controller.removeListener(_onGalleryStatus);
     unawaited(_favorites.refreshCover());
     unawaited(
-      _virtualAlbumsLoaded.then((_) => _virtualAlbums.refreshCoversIfStale()),
+      _virtualAlbumsLoaded.future.then(
+        (_) => _virtualAlbums.refreshCoversIfStale(),
+      ),
     );
     // Jumlah item Sampah untuk baris Sampah di tab Album.
     unawaited(_trash.load());

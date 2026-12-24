@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/media_edit.dart';
+import '../../data/media_kit_init.dart';
 import '../../data/media_share.dart';
 import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
@@ -1470,6 +1471,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   void _startPlayback() {
     if (_failed) return;
     if (_player == null) {
+      ensureMediaKitInitialized();
       final player = Player();
       _player = player;
       _controller = VideoController(player);

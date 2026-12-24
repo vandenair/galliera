@@ -135,11 +135,12 @@ class _PicturesPageState extends State<PicturesPage>
     _onTagsChanged();
   }
 
-  /// Mulai memuat daftar Favorit sekali, setelah galeri siap. Wajib menunggu
-  /// izin galeri: tanpa izin `fromId` gagal dan favorit akan dianggap file
-  /// yang sudah dihapus lalu dibersihkan dari DB.
+  /// Mulai memuat daftar Favorit sekali, setelah galeri & izin siap. Wajib
+  /// menunggu izin galeri: tanpa izin `fromId` gagal dan favorit akan dianggap
+  /// file yang sudah dihapus lalu dibersihkan dari DB.
   void _ensureFavorites() {
     if (_favoritesRequested ||
+        !widget.controller.hasAccess ||
         widget.controller.status != GalleryStatus.ready) {
       return;
     }
@@ -150,7 +151,10 @@ class _PicturesPageState extends State<PicturesPage>
   }
 
   Future<void> _loadFavorites() async {
-    if (widget.controller.status != GalleryStatus.ready) return;
+    if (!widget.controller.hasAccess ||
+        widget.controller.status != GalleryStatus.ready) {
+      return;
+    }
     final generation = ++_favoritesGeneration;
     final known = {
       for (final a in _favoriteAssets ?? const <AssetEntity>[]) a.id: a,
@@ -412,7 +416,7 @@ class _PicturesPageState extends State<PicturesPage>
               // loadMore dan membangun ulang seluruh grid.
               if (notification.metrics.axis == Axis.vertical &&
                   notification.metrics.pixels >
-                      notification.metrics.maxScrollExtent - 800) {
+                      notification.metrics.maxScrollExtent - 2400) {
                 controller.loadMore();
               }
               return false;
@@ -528,7 +532,35 @@ class _PicturesPageState extends State<PicturesPage>
                     opacity: _fadeCurve,
                     sliver: SliverMainAxisGroup(
                       slivers: [
-                        if (tagList)
+                        if (controller.status == GalleryStatus.unknown)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.lg,
+                              vertical: AppSpacing.sm,
+                            ),
+                            sliver: SliverGrid(
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: columns,
+                                    mainAxisSpacing: AppSpacing.grid,
+                                    crossAxisSpacing: AppSpacing.grid,
+                                  ),
+                              delegate: SliverChildBuilderDelegate(
+                                (context, _) => DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.surfaceContainerLow,
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.xs,
+                                    ),
+                                  ),
+                                ),
+                                childCount: 24,
+                              ),
+                            ),
+                          )
+                        else if (tagList)
                           _TagSearchResults(
                             tags: _tags,
                             query: controller.searchQuery,

@@ -11,6 +11,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/clip_cutter.dart';
 import '../../data/clip_origin_store.dart';
+import '../../data/media_kit_init.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
 import '../gif/gif_trimmer.dart';
@@ -62,8 +63,8 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   static const _minLength = Duration(milliseconds: 500);
   static const _stripFrames = 12;
 
-  final Player _player = Player();
-  late final VideoController _controller = VideoController(_player);
+  late final Player _player;
+  late final VideoController _controller;
   final List<StreamSubscription<Object?>> _subs = [];
   final ValueNotifier<Duration?> _playhead = ValueNotifier(null);
 
@@ -109,6 +110,9 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   @override
   void initState() {
     super.initState();
+    ensureMediaKitInitialized();
+    _player = Player();
+    _controller = VideoController(_player);
     unawaited(_open());
     unawaited(_loadStrip());
   }

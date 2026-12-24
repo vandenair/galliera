@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -6,6 +8,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../core/theme/app_theme.dart';
 import '../data/clip_origin_store.dart';
 import '../data/favorites_store.dart';
+import '../data/thumb_disk_cache.dart';
 import '../data/video_thumbs.dart';
 import '../data/watch_progress_store.dart';
 import '../features/selection/drag_select_region.dart';
@@ -81,6 +84,123 @@ abstract final class ThumbnailCache {
   static void clear() => _entries.clear();
 }
 
+/// Antrean terbatas dengan prioritas LIFO untuk permintaan thumbnail ke
+/// MediaStore/`photo_manager` agar scroll cepat ke bawah tidak membanjiri
+/// MethodChannel dan thread decode Android.
+class ThumbLoadQueue {
+  ThumbLoadQueue({
+    this.maxConcurrent = 6,
+    this.maxVideoConcurrent = 2,
+    this.maxPending = 96,
+  });
+
+  static final ThumbLoadQueue instance = ThumbLoadQueue();
+
+  final int maxConcurrent;
+  final int maxVideoConcurrent;
+  final int maxPending;
+
+  final List<_ThumbJob> _pending = [];
+  int _active = 0;
+  int _activeVideo = 0;
+
+  @visibleForTesting
+  int get activeCount => _active;
+
+  @visibleForTesting
+  int get pendingCount => _pending.length;
+
+  Future<Uint8List?> enqueue({
+    required bool Function() isStillNeeded,
+    required Future<Uint8List?> Function() task,
+    bool isVideo = false,
+  }) {
+    if (!isStillNeeded()) return Future<Uint8List?>.value(null);
+    final job = _ThumbJob(
+      isStillNeeded: isStillNeeded,
+      task: task,
+      completer: Completer<Uint8List?>(),
+      isVideo: isVideo,
+    );
+    if (_active < maxConcurrent &&
+        (!isVideo || _activeVideo < maxVideoConcurrent)) {
+      unawaited(_run(job));
+      return job.completer.future;
+    }
+    if (_pending.length >= maxPending) {
+      // Hanya bersihkan job yang sudah keluar layar; jangan membuang tile
+      // yang masih tampil agar tidak tertinggal kosong.
+      for (var i = _pending.length - 1; i >= 0; i--) {
+        if (!_pending[i].isStillNeeded()) {
+          final stale = _pending.removeAt(i);
+          if (!stale.completer.isCompleted) {
+            stale.completer.complete(null);
+          }
+        }
+      }
+    }
+    _pending.add(job);
+    return job.completer.future;
+  }
+
+  void _pump() {
+    while (_active < maxConcurrent && _pending.isNotEmpty) {
+      var dispatched = false;
+      for (var i = _pending.length - 1; i >= 0; i--) {
+        final job = _pending[i];
+        if (!job.isStillNeeded()) {
+          _pending.removeAt(i);
+          if (!job.completer.isCompleted) {
+            job.completer.complete(null);
+          }
+          continue;
+        }
+        if (job.isVideo && _activeVideo >= maxVideoConcurrent) {
+          continue;
+        }
+        _pending.removeAt(i);
+        unawaited(_run(job));
+        dispatched = true;
+        break;
+      }
+      if (!dispatched) break;
+    }
+  }
+
+  Future<void> _run(_ThumbJob job) async {
+    _active++;
+    if (job.isVideo) _activeVideo++;
+    try {
+      final result = await job.task();
+      if (!job.completer.isCompleted) {
+        job.completer.complete(result);
+      }
+    } catch (e, st) {
+      if (!job.completer.isCompleted) {
+        job.completer.completeError(e, st);
+      }
+    } finally {
+      _active--;
+      if (job.isVideo) _activeVideo--;
+      _pump();
+    }
+  }
+}
+
+class _ThumbJob {
+  const _ThumbJob({
+    required this.isStillNeeded,
+    required this.task,
+    required this.completer,
+    required this.isVideo,
+  });
+
+  final bool Function() isStillNeeded;
+  final Future<Uint8List?> Function() task;
+  final Completer<Uint8List?> completer;
+  final bool isVideo;
+}
+
 class _AssetTileState extends State<AssetTile> {
   Uint8List? _bytes;
 
@@ -123,17 +243,34 @@ class _AssetTileState extends State<AssetTile> {
     // Video yang sudah punya thumbnail pintar (sampul / frame terang).
     if (isVideo) {
       final smart = await VideoThumbs.instance.cachedSmall(asset);
+      if (!mounted || ThumbnailCache.keyOf(widget.asset) != key) return;
       if (smart != null) {
         _show(key, smart);
         return;
       }
     }
 
+    // Cache disk (cold start instan tanpa memanggil MediaStore).
+    final disk = await ThumbDiskCache.instance.get(key);
+    if (!mounted || ThumbnailCache.keyOf(widget.asset) != key) return;
+    if (disk != null && disk.isNotEmpty) {
+      _show(key, disk);
+      if (isVideo && VideoThumbs.instance.needsCheck(asset)) {
+        _checkVideo(key, asset, disk);
+      }
+      return;
+    }
+
     Uint8List? data;
     try {
-      data = await asset.thumbnailDataWithSize(
-        const ThumbnailSize.square(400),
-        quality: 82,
+      data = await ThumbLoadQueue.instance.enqueue(
+        isVideo: isVideo,
+        isStillNeeded: () =>
+            mounted && ThumbnailCache.keyOf(widget.asset) == key,
+        task: () => asset.thumbnailDataWithSize(
+          const ThumbnailSize.square(256),
+          quality: 78,
+        ),
       );
     } catch (e) {
       // File rusak: tile menampilkan ikon gagal, bukan error tak tertangani.
@@ -144,7 +281,9 @@ class _AssetTileState extends State<AssetTile> {
       }
       return;
     }
+    if (data == null || data.isEmpty) return;
     _show(key, data);
+    unawaited(ThumbDiskCache.instance.put(key, data));
 
     if (isVideo) _checkVideo(key, asset, data);
   }
@@ -188,21 +327,15 @@ class _AssetTileState extends State<AssetTile> {
             fit: StackFit.expand,
             children: [
               if (_bytes != null)
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final dpr = MediaQuery.devicePixelRatioOf(context);
-                    final decodeSize =
-                        constraints.maxWidth.isFinite &&
-                            constraints.maxWidth > 0
-                        ? (constraints.maxWidth * dpr).round().clamp(96, 400)
-                        : null;
-                    return Image.memory(
-                      _bytes!,
-                      fit: BoxFit.cover,
-                      cacheWidth: decodeSize,
-                      gaplessPlayback: true,
-                    );
-                  },
+                Image.memory(
+                  _bytes!,
+                  fit: BoxFit.cover,
+                  cacheWidth:
+                      ((MediaQuery.sizeOf(context).width / 3) *
+                              MediaQuery.devicePixelRatioOf(context))
+                          .round()
+                          .clamp(160, 320),
+                  gaplessPlayback: true,
                 )
               else if (_failed)
               Icon(

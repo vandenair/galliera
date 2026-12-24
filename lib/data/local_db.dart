@@ -19,7 +19,7 @@ class LocalDb {
     : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 10;
+  static const version = 11;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -204,6 +204,29 @@ class LocalDb {
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_album_item_order_album '
         'ON album_item_order(album_key)',
+      );
+    },
+    // Cache metadata indeks grid (Selipan 1B): agar cold start langsung
+    // menampilkan foto/video terbaru tanpa menunggu kueri penuh MediaStore.
+    11: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS media_cache(
+          asset_id TEXT PRIMARY KEY,
+          type_int INTEGER NOT NULL,
+          title TEXT,
+          width INTEGER NOT NULL,
+          height INTEGER NOT NULL,
+          duration INTEGER NOT NULL,
+          orientation INTEGER NOT NULL,
+          create_dt INTEGER NOT NULL,
+          modified_dt INTEGER NOT NULL,
+          mime_type TEXT,
+          position INTEGER NOT NULL
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_media_cache_pos '
+        'ON media_cache(position)',
       );
     },
   };

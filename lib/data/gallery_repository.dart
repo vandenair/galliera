@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 class GalleryRepository {
-  static const pageSize = 120;
+  static const pageSize = 240;
 
   /// Path "semua" per jenis media: `common` (foto + video), `image`, `video`.
   /// Dikosongkan setiap [loadAlbums] agar mengikuti isi galeri terbaru.

@@ -8,6 +8,7 @@ import '../models/date_section.dart';
 import 'album_sections.dart';
 import 'gallery_repository.dart';
 import 'media_edit.dart';
+import 'media_index_cache.dart';
 
 export 'album_sections.dart' show ImportantFolder;
 
@@ -38,15 +39,26 @@ class AlbumSummary {
 }
 
 class GalleryController extends ChangeNotifier {
-  GalleryController({GalleryRepository? repository})
-    : _repository = repository ?? GalleryRepository() {
+  GalleryController({
+    GalleryRepository? repository,
+    MediaIndexCache? indexCache,
+  }) : _repository = repository ?? GalleryRepository(),
+       _indexCache = indexCache {
     MediaEdit.changes.addListener(refreshNow);
   }
 
   final GalleryRepository _repository;
+  final MediaIndexCache? _indexCache;
+  final Completer<void> _initialCacheCompleter = Completer<void>();
+
+  /// Selesai segera setelah pembacaan awal `media_cache` selesai, dipakai
+  /// oleh [GallieraApp] untuk menunda store sekunder agar `media_cache` tidak
+  /// berebut executor tunggal `sqflite` saat cold start.
+  Future<void> get initialCacheReady => _initialCacheCompleter.future;
 
   GalleryStatus status = GalleryStatus.unknown;
   PermissionState? permission;
+  bool get hasAccess => permission?.hasAccess ?? false;
   String? errorMessage;
   String searchQuery = '';
 
@@ -278,27 +290,91 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> bootstrap() async {
-    status = GalleryStatus.loading;
-    notifyListeners();
-    await _loadGridColumns();
+    if (_indexCache == null) {
+      status = GalleryStatus.loading;
+      notifyListeners();
+    }
+
+    final permFuture = _repository.requestAccess();
+    final gridFuture = _loadGridColumns();
+    final cacheFuture =
+        _indexCache?.loadRecents() ?? Future.value(const <AssetEntity>[]);
+
+    await gridFuture;
+    final cached = await cacheFuture;
+    if (!_initialCacheCompleter.isCompleted) {
+      _initialCacheCompleter.complete();
+    }
+
+    final hadCached = cached.isNotEmpty;
+    if (hadCached) {
+      final cachedPages =
+          (cached.length / GalleryRepository.pageSize).ceil() - 1;
+      _feeds[RequestType.common]!
+        ..items = cached
+        ..page = cachedPages < 0 ? 0 : cachedPages
+        ..hasMore = true
+        ..loaded = true
+        ..loadingMore = false;
+      _feeds[RequestType.image]!
+        ..items = [
+          for (final a in cached)
+            if (a.type == AssetType.image) a,
+        ]
+        ..page = 0
+        ..hasMore = true
+        ..loaded = true
+        ..loadingMore = false;
+      _feeds[RequestType.video]!
+        ..items = [
+          for (final a in cached)
+            if (a.type == AssetType.video) a,
+        ]
+        ..page = 0
+        ..hasMore = true
+        ..loaded = true
+        ..loadingMore = false;
+      status = GalleryStatus.ready;
+      notifyListeners();
+    } else if (status != GalleryStatus.loading) {
+      status = GalleryStatus.loading;
+      notifyListeners();
+    }
 
     try {
-      permission = await _repository.requestAccess();
-      await _startIfGranted();
+      permission = await permFuture;
+      if (!(permission?.hasAccess ?? false)) {
+        if (hadCached) {
+          unawaited(_indexCache?.clear());
+          for (final feed in _feeds.values) {
+            feed
+              ..items = const []
+              ..page = 0
+              ..hasMore = false
+              ..loaded = false
+              ..loadingMore = false;
+          }
+        }
+      }
+      await _startIfGranted(silent: hadCached);
     } catch (error) {
-      _fail(error);
-      notifyListeners();
+      if (!hadCached) {
+        _fail(error);
+        notifyListeners();
+      } else {
+        debugPrint('Bootstrap galeri gagal (memakai cache): $error');
+      }
     }
   }
 
   /// Izin sudah ada → muat galeri + dengarkan perubahan; belum → `denied`.
-  Future<void> _startIfGranted() async {
+  Future<void> _startIfGranted({bool silent = false}) async {
     if (!(permission?.hasAccess ?? false)) {
       status = GalleryStatus.denied;
       notifyListeners();
       return;
     }
-    await refresh();
+    await refresh(silent: silent);
     if (!_listening) {
       _listening = true;
       _repository.addChangeListener(_onLibraryChanged);
@@ -436,8 +512,17 @@ class GalleryController extends ChangeNotifier {
       final top = recents.firstOrNull;
       _lastKnownTopId = top?.id;
       _lastKnownTopModified = top?.modifiedDateSecond;
+      if (recents.isNotEmpty) {
+        unawaited(_indexCache?.saveRecents(recents));
+      } else {
+        unawaited(_indexCache?.clear());
+      }
     } catch (error) {
-      _fail(error);
+      if (!silent || recents.isEmpty) {
+        _fail(error);
+      } else {
+        debugPrint('Silent refresh galeri gagal: $error');
+      }
     }
     notifyListeners();
     if (silent) {
