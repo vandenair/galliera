@@ -1,8 +1,11 @@
 package com.example.galliera
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
 import android.os.Parcelable
 import android.net.Uri
@@ -59,6 +62,71 @@ class MediaShareHandler(private val activity: Activity) : MethodChannel.MethodCa
                                 .onFailure { Log.w(TAG, "bagikan gagal", it) }
                                 .getOrDefault("failed"),
                         )
+                    }
+                }
+            }
+            "openWith" -> {
+                val id = call.argument<String>("id")?.toLongOrNull()
+                if (id == null) {
+                    result.success("failed")
+                    return
+                }
+                io.execute {
+                    val entry = runCatching { resolve(listOf(id)) }
+                        .onFailure { Log.w(TAG, "kueri openWith gagal", it) }
+                        .getOrDefault(emptyList())
+                        .firstOrNull()
+                    if (entry == null) {
+                        main.post { result.success("failed") }
+                        return@execute
+                    }
+                    val (uri, isVideo) = entry
+                    val mime = activity.contentResolver.getType(uri)
+                        ?: if (isVideo) "video/*" else "image/*"
+                    main.post {
+                        result.success(openWith(uri, mime))
+                    }
+                }
+            }
+            "copyImage" -> {
+                val id = call.argument<String>("id")?.toLongOrNull()
+                if (id == null) {
+                    result.success("failed")
+                    return
+                }
+                io.execute {
+                    val entry = runCatching { resolve(listOf(id)) }
+                        .onFailure { Log.w(TAG, "kueri copyImage gagal", it) }
+                        .getOrDefault(emptyList())
+                        .firstOrNull()
+                    if (entry == null || entry.second) {
+                        main.post { result.success("failed") }
+                        return@execute
+                    }
+                    main.post {
+                        result.success(copyImage(entry.first))
+                    }
+                }
+            }
+            "setWallpaper" -> {
+                val id = call.argument<String>("id")?.toLongOrNull()
+                if (id == null) {
+                    result.success("failed")
+                    return
+                }
+                io.execute {
+                    val entry = runCatching { resolve(listOf(id)) }
+                        .onFailure { Log.w(TAG, "kueri setWallpaper gagal", it) }
+                        .getOrDefault(emptyList())
+                        .firstOrNull()
+                    if (entry == null || entry.second) {
+                        main.post { result.success("failed") }
+                        return@execute
+                    }
+                    val uri = entry.first
+                    val mime = activity.contentResolver.getType(uri) ?: "image/*"
+                    main.post {
+                        result.success(setWallpaper(uri, mime))
                     }
                 }
             }
@@ -148,6 +216,52 @@ class MediaShareHandler(private val activity: Activity) : MethodChannel.MethodCa
         }
         activity.startActivity(chooser)
         return "ok"
+    }
+
+    private fun openWith(uri: Uri, mime: String): String {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return try {
+            activity.startActivity(Intent.createChooser(intent, "Buka dengan"))
+            "ok"
+        } catch (_: ActivityNotFoundException) {
+            "no_app"
+        } catch (e: Exception) {
+            Log.w(TAG, "openWith gagal", e)
+            "failed"
+        }
+    }
+
+    private fun copyImage(uri: Uri): String {
+        return try {
+            val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newUri(activity.contentResolver, "Gambar", uri)
+            clipboard.setPrimaryClip(clip)
+            "ok"
+        } catch (e: Exception) {
+            Log.w(TAG, "copyImage gagal", e)
+            "failed"
+        }
+    }
+
+    private fun setWallpaper(uri: Uri, mime: String): String {
+        val intent = Intent(Intent.ACTION_ATTACH_DATA).apply {
+            addCategory(Intent.CATEGORY_DEFAULT)
+            setDataAndType(uri, mime)
+            putExtra("mimeType", mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return try {
+            activity.startActivity(Intent.createChooser(intent, "Jadikan wallpaper"))
+            "ok"
+        } catch (_: ActivityNotFoundException) {
+            "no_app"
+        } catch (e: Exception) {
+            Log.w(TAG, "setWallpaper gagal", e)
+            "failed"
+        }
     }
 
     private companion object {

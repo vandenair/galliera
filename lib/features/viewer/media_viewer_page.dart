@@ -790,6 +790,56 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
       );
   }
 
+  Future<void> _openWith() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+    final error = await MediaShare.openWith(_current.id);
+    if (error == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(error),
+          behavior: SnackBarBehavior.floating,
+          margin: margin,
+        ),
+      );
+  }
+
+  Future<void> _copyImage() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+    final error = await MediaShare.copyImage(_current.id);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(error ?? 'Gambar disalin'),
+          duration: error == null
+              ? const Duration(seconds: 2)
+              : const Duration(seconds: 4),
+          behavior: SnackBarBehavior.floating,
+          margin: margin,
+        ),
+      );
+  }
+
+  Future<void> _setWallpaper() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+    final error = await MediaShare.setWallpaper(_current.id);
+    if (error == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(error),
+          behavior: SnackBarBehavior.floating,
+          margin: margin,
+        ),
+      );
+  }
+
   /// Hapus item yang tampil → pindah ke item berikutnya (atau sebelumnya
   /// bila yang terakhir); tutup viewer bila tidak ada item lagi.
   /// "Urungkan" memasukkannya kembali di posisi semula.
@@ -994,6 +1044,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           assetId: _current.id,
                           isVideo: _isVideo,
                           snackBarMargin: _snackBarMargin(),
+                          onOpenWith: _openWith,
+                          onCopyImage: _copyImage,
+                          onSetWallpaper: _setWallpaper,
                           onRestoreOriginal: _confirmRestoreOriginal,
                           onExtractAudio: _extractAudio,
                         ),
@@ -1133,6 +1186,9 @@ class _PreviewMoreMenu extends StatelessWidget {
     required this.assetId,
     required this.isVideo,
     required this.snackBarMargin,
+    required this.onOpenWith,
+    required this.onCopyImage,
+    required this.onSetWallpaper,
     required this.onRestoreOriginal,
     required this.onExtractAudio,
   });
@@ -1140,6 +1196,10 @@ class _PreviewMoreMenu extends StatelessWidget {
   final String assetId;
   final bool isVideo;
   final EdgeInsets snackBarMargin;
+
+  final VoidCallback onOpenWith;
+  final VoidCallback onCopyImage;
+  final VoidCallback onSetWallpaper;
 
   /// "Kembalikan ke asli" (tampil selama cadangan Timpa asli masih ada).
   final VoidCallback onRestoreOriginal;
@@ -1194,15 +1254,33 @@ class _PreviewMoreMenu extends StatelessWidget {
           VirtualAlbumScope.of(context).inAnyAlbum(assetId),
           hasSubmenu: true,
         ),
-        if (isVideo) ...[
-          const PopupMenuDivider(),
+        const PopupMenuDivider(),
+        item(
+          'open_with',
+          Symbols.open_in_new_rounded,
+          'Buka dengan…',
+          false,
+        ),
+        if (!isVideo) ...[
+          item(
+            'copy',
+            Symbols.content_copy_rounded,
+            'Salin gambar',
+            false,
+          ),
+          item(
+            'wallpaper',
+            Symbols.wallpaper_rounded,
+            'Jadikan wallpaper',
+            false,
+          ),
+        ] else
           item(
             'audio',
             Symbols.audiotrack_rounded,
             'Ambil audio (.m4a)',
             false,
           ),
-        ],
         if (OriginalBackupScope.of(context).has(assetId)) ...[
           const PopupMenuDivider(),
           item(
@@ -1223,6 +1301,12 @@ class _PreviewMoreMenu extends StatelessWidget {
               assetIds: [assetId],
               snackBarMargin: snackBarMargin,
             );
+          case 'open_with':
+            onOpenWith();
+          case 'copy':
+            onCopyImage();
+          case 'wallpaper':
+            onSetWallpaper();
           case 'audio':
             onExtractAudio();
           case 'restore':
