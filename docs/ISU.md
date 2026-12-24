@@ -123,13 +123,16 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 ### ISU-017 — Aplikasi berjalan 60 Hz di layar 90 Hz
 
-- **Jenis:** Performa · **Prioritas:** Rendah · **Status:** Terbuka
+- **Jenis:** Performa · **Prioritas:** Rendah · **Status:** Terbuka (dipantau OEM)
 - **Gejala (ukur 15 Nov 2026):** ±115–120 frame per 2 detik saat scroll;
   SurfaceFlinger menunjukkan mode 60 fps walau mode 90 Hz tersedia dan
   dipakai sistem.
-- **Usulan:** coba minta frame rate tinggi lewat `Surface.setFrameRate` /
-  `preferredDisplayModeId` di `MainActivity`; bila Huawei tetap membatasi
-  aplikasi pihak ketiga, biarkan.
+- **Pembaruan (uji HP release ARM64 `R6a-core`, 24 Des 2026):**
+  `MainActivity.kt` kini menyetel `preferredDisplayModeId` **dan**
+  `preferredRefreshRate = bestMode.refreshRate` pada `window.attributes` di
+  `onCreate` & `onResume`. Pada uji HP di perangkat, scroll pelan–sedang
+  sudah terasa lancar; pembatasan ROM/whitelist OEM pada aplikasi pihak
+  ketiga tetap dipantau (sisa *fling* cepat ditangani di `R6b-lib`).
 
 ---
 

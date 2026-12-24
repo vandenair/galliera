@@ -112,7 +112,9 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
   - Selipan 2A–2C — Crate Rust `galliera_core`, parallel thumbnail engine + `ThumbPrewarmer`, `Image.file` sinkron, pixel/black-bar analyzer (`VideoThumbs` + fondasi Fase 6)
   - Fase 6 — **6A-1** Mode Sinematik (DB v8), **6A-2** Editor momen sinematik + deteksi letterbox Rust, **6B** Mode Kunci Video & Kecepatan Putar, **6C** Info teknis video / "Dipotong dari" / Ambil audio `.m4a`, **6D** Editor Video "CapCut Lite" (`zoomable_timeline`, fix `ISU-019`/`ISU-020`)
   - **R5** — Review Fase 6 (tata letak bilah atas pemutar portrait/landscape + judul 2,5 dtk, target sentuh 48 dp & reset zoom 1× Editor Video/Sinematik, perbaikan & optimasi performa filter tanggal album)
-- **Berikutnya:** **F9 — Efek Tampilan Pemutar & Lengkapi Menu `⋮`** (**F9a** & **`F9b-gvf`** selesai → **`F9c-tsf`** Ekspor dengan Efek opsional → **`F9d-xmf`** Personal Preset Sync), diikuti `R6` / `I3` / `F10`–`F12` sesuai `docs/PRD.md`.
+  - **F9** (bagian 1–2) — **F9a** Menu `⋮` utilitas harian & **`F9b-gvf`** Filter Warna Pemutar GPU (`ColorFiltered`) + konvensi tag cakupan
+  - **`R6a-core`** — Lifecycle `imageCache` anti-putih, `warmIndexInBackground` lebih awal, `preferredRefreshRate`, & fix lint Auto Backup (`backup_rules.xml` / `data_extraction_rules.xml`)
+- **Berikutnya:** **`R6b-lib`** (placeholder tonal + fade-in, `cacheHeight`, antrean thumbnail, `cacheExtent` & isolasi `gridColumnsNotifier`) → kembali ke **`F9c-tsf`** (Ekspor dengan Efek opsional) → **`F9d-xmf`** (Personal Preset Sync), diikuti `R6-tsf`/`R6-gvf` / `I3` / `F10`–`F12` sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 

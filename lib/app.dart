@@ -70,6 +70,9 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     final imageCache = PaintingBinding.instance.imageCache;
     imageCache.maximumSize = 600;
     imageCache.maximumSizeBytes = 110 << 20;
+    // Hangatkan indeks cache thumbnail disk sedini mungkin (tidak memakai
+    // executor sqflite) agar `cachedFileSync` sudah hit sejak frame cold start.
+    unawaited(ThumbDiskCache.instance.warmIndexInBackground());
     // Prioritaskan bootstrap galeri & media_cache sebelum store sekunder agar
     // pembacaan index grid tidak mengantre di executor sqflite.
     _controller.addListener(_onGalleryStatus);
@@ -85,7 +88,6 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   void _loadSecondaryStores() {
     if (!mounted || _secondaryLoaded) return;
     _secondaryLoaded = true;
-    unawaited(ThumbDiskCache.instance.warmIndexInBackground());
     final favoritesLoaded = _favorites.load();
     final tagsLoaded = _tags.load();
     final groupsLoaded = _groups.load();
@@ -142,19 +144,26 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
+    if (state == AppLifecycleState.hidden) {
       _prewarmer.pause();
-      // Pangkas cache gambar di RAM saat keluar ke Home agar proses tidak
-      // mudah dimatikan OS / LMK.
-      final imageCache = PaintingBinding.instance.imageCache;
-      imageCache.clear();
-      imageCache.clearLiveImages();
-      ThumbnailCache.trimTo(60);
+    } else if (state == AppLifecycleState.paused) {
+      _prewarmer.pause();
+      // Pangkas ringan cache bytes saja; biarkan `imageCache` & live images
+      // tetap hidup agar kembali dari Home / switch app tidak memutihkan grid.
+      ThumbnailCache.trimTo(180);
     } else if (state == AppLifecycleState.resumed) {
       _prewarmer.resume();
       _controller.refreshOnResume();
     }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    // Pembersihan penuh hanya dijalankan saat OS mengirim sinyal tekanan memori.
+    final imageCache = PaintingBinding.instance.imageCache;
+    imageCache.clear();
+    imageCache.clearLiveImages();
+    ThumbnailCache.trimTo(60);
   }
 
   @override

@@ -59,11 +59,13 @@ class MainActivity : FlutterActivity() {
                 }
                 .maxByOrNull { it.refreshRate }
                 ?: return
-            if (bestMode.modeId != currentMode.modeId &&
-                window.attributes.preferredDisplayModeId != bestMode.modeId
+            if (bestMode.modeId != currentMode.modeId ||
+                window.attributes.preferredDisplayModeId != bestMode.modeId ||
+                window.attributes.preferredRefreshRate != bestMode.refreshRate
             ) {
                 window.attributes = window.attributes.apply {
                     preferredDisplayModeId = bestMode.modeId
+                    preferredRefreshRate = bestMode.refreshRate
                 }
             }
         }
