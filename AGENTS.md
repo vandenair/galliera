@@ -102,7 +102,9 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
   - Fase 8 — Maraton Album (`watch_progress`, `album_sort_prefs`, `album_item_order`, Lanjut Tonton)
   - Selipan 1A–1B — 90/120Hz, anti-kill lifecycle, smart resume, cache-first cold start (`media_cache` DB v11), `ThumbDiskCache`, lazy `MediaKit`, antrean LIFO
   - Selipan 2A–2C — Crate Rust `galliera_core`, parallel thumbnail engine + `ThumbPrewarmer`, `Image.file` sinkron, pixel/black-bar analyzer (`VideoThumbs` + fondasi Fase 6)
-- **Berikutnya:** **Fase 6 — Mode Sinematik** (memanfaatkan `FrameMetrics` dari Rust), lalu review/polish posisi tombol kontrol video & perbaikan performa lanjutan di fase akhir setelah fitur stabil.
+  - Fase 6 — **6A-1** Mode Sinematik (DB v8), **6A-2** Editor momen sinematik + deteksi letterbox Rust, **6B** Mode Kunci Video & Kecepatan Putar, **6C** Info teknis video / "Dipotong dari" / Ambil audio `.m4a`, **6D** Editor Video "CapCut Lite" (`zoomable_timeline`, fix `ISU-019`/`ISU-020`)
+  - **R5** — Review Fase 6 (tata letak bilah atas pemutar portrait/landscape + judul 2,5 dtk, target sentuh 48 dp & reset zoom 1× Editor Video/Sinematik, perbaikan & optimasi performa filter tanggal album)
+- **Berikutnya:** **F9 — Efek Tampilan Pemutar & Lengkapi Menu `⋮`** (F9a → F9b → F9c), diikuti `R6` / `I3` / `F10` sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 
@@ -118,3 +120,12 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
 - Jangan mengubah file di luar cakupan tugas. Jangan hardcode path perangkat.
 - Commit per fitur/tahap dengan pesan jelas.
 - Perbarui `docs/PRD.md` (kolom status) saat fitur selesai.
+
+## Aturan Sinkronisasi Notebook
+
+Setiap kali selesai mengerjakan 1 tahap/fase atau setelah melakukan commit, selalu akhiri laporan dengan blok ringkas bertajuk **"SYNC NOTEBOOK"** berisi:
+- Commit terakhir & branch
+- Versi galliera.db saat ini
+- Fase/task yang baru diselesaikan
+- Isu yang ditutup / baru muncul
+- Antrean fase/task berikutnya

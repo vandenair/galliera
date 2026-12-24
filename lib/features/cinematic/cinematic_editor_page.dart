@@ -531,6 +531,7 @@ class _CinematicEditorPageState extends State<CinematicEditorPage> {
                       child: TextButton.icon(
                         style: TextButton.styleFrom(
                           visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.padded,
                           padding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.sm,
                           ),
@@ -543,6 +544,7 @@ class _CinematicEditorPageState extends State<CinematicEditorPage> {
                   FilledButton.tonalIcon(
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.padded,
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.sm,
                       ),
@@ -599,6 +601,8 @@ class _CinematicEditorPageState extends State<CinematicEditorPage> {
                                     fit: BoxFit.cover,
                                     height: double.infinity,
                                     gaplessPlayback: true,
+                                    filterQuality: FilterQuality.low,
+                                    excludeFromSemantics: true,
                                   ),
                                 ),
                             ],

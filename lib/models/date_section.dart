@@ -87,9 +87,11 @@ abstract final class GalleryGrouping {
     // Tanggal sama: pertahankan urutan masukan (mis. klip di kiri video
     // asalnya di album virtual). List.sort tidak stabil.
     final order = {for (final (i, a) in assets.indexed) a.id: i};
+    final epochMs = <String, int>{};
     final map = <DateTime, List<AssetEntity>>{};
     for (final asset in assets) {
       final created = dateOf(asset);
+      epochMs[asset.id] = created.millisecondsSinceEpoch;
       final key = grouping == DateGrouping.month
           ? DateTime(created.year, created.month)
           : DateTime(created.year);
@@ -105,7 +107,7 @@ abstract final class GalleryGrouping {
               : '${key.year}',
           assets: map[key]!
             ..sort((a, b) {
-              final byDate = dateOf(b).compareTo(dateOf(a));
+              final byDate = epochMs[b.id]!.compareTo(epochMs[a.id]!);
               return byDate != 0 ? byDate : order[a.id]! - order[b.id]!;
             }),
         ),

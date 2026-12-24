@@ -204,8 +204,21 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   Timer? _unlockPromptTimer;
   bool _speedPickerOpen = false;
 
+  // --- R5 poin 1: judul video hanya tampil sesaat di awal ---
+  static const _briefTitleDuration = Duration(milliseconds: 2500);
+  bool _showBriefTitle = true;
+  Timer? _briefTitleTimer;
+
   bool get _visible => widget.visible.value;
   bool get _isLocked => _lockedNotifier.value;
+
+  void _startBriefTitleTimer() {
+    _briefTitleTimer?.cancel();
+    _showBriefTitle = true;
+    _briefTitleTimer = Timer(_briefTitleDuration, () {
+      if (mounted) setState(() => _showBriefTitle = false);
+    });
+  }
 
   @override
   void initState() {
@@ -219,6 +232,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     }
     _lockedNotifier.addListener(_onLockedChanged);
     widget.unlockPromptTrigger?.addListener(_onUnlockPromptTriggered);
+    _startBriefTitleTimer();
     // Panaskan jalur screenshot setelah video tampil (tidak mengganggu
     // pembukaan video).
     _warmUpTimer = Timer(const Duration(seconds: 1), _warmUpScreenshot);
@@ -266,6 +280,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       _unlockPromptVisible = false;
       _unlockPromptTimer?.cancel();
     }
+    if (oldWidget.assetId != widget.assetId ||
+        oldWidget.title != widget.title) {
+      _startBriefTitleTimer();
+    }
   }
 
   @override
@@ -275,6 +293,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     if (_ownsLockedNotifier) _lockedNotifier.dispose();
     widget.unlockPromptTrigger?.removeListener(_onUnlockPromptTriggered);
     _unlockPromptTimer?.cancel();
+    _briefTitleTimer?.cancel();
     _warmUpTimer?.cancel();
     _hideTimer?.cancel();
     _modeToastTimer?.cancel();
@@ -939,6 +958,42 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               ),
             ),
 
+            // R5 poin 1: judul video tampil sesaat di awal saat kontrol
+            // tersembunyi (tidak mengganggu sentuhan), lalu memudar hilang.
+            if (!showControls && !locked)
+              Positioned(
+                left: 16 + safe.left,
+                right: 16 + safe.right,
+                top: 12 + safe.top,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _showBriefTitle ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 250),
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.titleSmall?.copyWith(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
             // Indikator kecil saat titik In aktif meski kontrol tersembunyi.
             if (_markIn != null && !_visible && !locked)
               Positioned(
@@ -1233,9 +1288,12 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     );
   }
 
-  /// Bilah atas: kembali + judul, lalu ukuran tampilan, orientasi, GIF,
-  /// screenshot, dan menu ⋮ di pojok kanan. Favorit hanya di bar preview
-  /// (keputusan pemilik, P4).
+  /// Bilah atas:
+  /// - Kiri (dekat kembali): judul video sesaat (2,5 dtk); setelah memudar,
+  ///   kosong di portrait; di landscape berisi Mode Sinematik (+ 2 slot fitur
+  ///   berikutnya) dengan jarak aman 12 dp dari tombol kembali.
+  /// - Kanan (konsisten portrait & landscape): ukuran tampilan, orientasi,
+  ///   GIF, screenshot, dan menu ⋮ di pojok kanan.
   Widget _buildTopBar(BuildContext context) {
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -1252,13 +1310,43 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               onPressed: () => Navigator.of(context).maybePop(),
             ),
             Expanded(
-              child: Text(
-                widget.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(color: Colors.white),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                child: _showBriefTitle
+                    ? Align(
+                        key: ValueKey('brief_title_${widget.assetId}'),
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.titleMedium?.copyWith(color: Colors.white),
+                        ),
+                      )
+                    : landscape
+                    ? Align(
+                        key: const ValueKey('top_left_landscape_tools'),
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(width: 12),
+                            ValueListenableBuilder<CinematicVisualState>(
+                              valueListenable: widget.cinematic,
+                              builder: (context, cState, _) =>
+                                  _CinematicIconButton(
+                                    state: cState.buttonState,
+                                    portraitVideo: widget.portraitVideo,
+                                    onPressed: _toggleCinematic,
+                                  ),
+                            ),
+                            // 2 slot ikon kiri dicadangkan untuk fitur berikutnya (R5).
+                          ],
+                        ),
+                      )
+                    : const SizedBox.shrink(key: ValueKey('brief_title_empty')),
               ),
             ),
             ListenableBuilder(
@@ -1280,15 +1368,6 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               tooltip: landscape ? 'Putar ke portrait' : 'Putar ke landscape',
               onPressed: _toggleOrientation,
             ),
-            if (landscape)
-              ValueListenableBuilder<CinematicVisualState>(
-                valueListenable: widget.cinematic,
-                builder: (context, cState, _) => _CinematicIconButton(
-                  state: cState.buttonState,
-                  portraitVideo: widget.portraitVideo,
-                  onPressed: _toggleCinematic,
-                ),
-              ),
             IconButton(
               icon: const Icon(Symbols.gif_box_rounded),
               tooltip: 'Buat GIF',

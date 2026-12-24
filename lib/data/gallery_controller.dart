@@ -224,6 +224,11 @@ class GalleryController extends ChangeNotifier {
   static const _albumGroupingKey = 'album_date_grouping_v1';
   DateGrouping albumGrouping = DateGrouping.day;
 
+  /// Notifier khusus pengelompokan tanggal album agar grid album ikut
+  /// rebuild tanpa mendengarkan seluruh [GalleryController] (ISU-011).
+  final ValueNotifier<DateGrouping> albumGroupingNotifier =
+      ValueNotifier<DateGrouping>(DateGrouping.day);
+
   /// Naik setiap kali isi galeri dimuat ulang karena berubah (perubahan
   /// MediaStore yang di-debounce, atau kembali ke aplikasi). Didengar halaman
   /// yang memuat isinya sendiri (isi album folder) — terpisah dari
@@ -625,6 +630,7 @@ class GalleryController extends ChangeNotifier {
         (g) => g.name == grouping,
         orElse: () => DateGrouping.day,
       );
+      albumGroupingNotifier.value = albumGrouping;
     } catch (e) {
       debugPrint('Baca jumlah kolom gagal: $e');
     }
@@ -633,7 +639,11 @@ class GalleryController extends ChangeNotifier {
   void setAlbumGrouping(DateGrouping value) {
     if (value == albumGrouping) return;
     albumGrouping = value;
-    notifyListeners();
+    // Hanya AlbumDetailPage yang membaca albumGrouping lewat
+    // albumGroupingNotifier; jangan panggil notifyListeners() agar tab lain
+    // (PicturesPage, AlbumsPage, ExplorePage, StudioPage) dan ThumbPrewarmer
+    // tidak ikut terpicu saat mengganti filter tanggal.
+    albumGroupingNotifier.value = value;
     unawaited(() async {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -721,6 +731,7 @@ class GalleryController extends ChangeNotifier {
     _searchDebounce?.cancel();
     libraryChanges.dispose();
     gridColumnsNotifier.dispose();
+    albumGroupingNotifier.dispose();
     _repository.dispose();
     super.dispose();
   }

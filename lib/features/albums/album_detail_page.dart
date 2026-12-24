@@ -205,6 +205,32 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     _sortStore ??= AlbumSortScope.maybeOf(context);
   }
 
+  // Memo hasil pengelompokan tanggal agar tidak dihitung ulang tiap rebuild
+  // selama daftar `assets` dan `albumGrouping` belum berubah.
+  List<AssetEntity>? _memoAssets;
+  DateGrouping? _memoGrouping;
+  List<DateSection> _memoSections = const [];
+  List<AssetEntity> _memoOrdered = const [];
+  Map<String, int> _memoIndexOf = const {};
+  List<String> _memoUniverse = const [];
+  List<Map<String, int>> _memoSectionIndexMaps = const [];
+
+  void _syncDateMemo(List<AssetEntity> assets, DateGrouping grouping) {
+    if (identical(assets, _memoAssets) && grouping == _memoGrouping) return;
+    _memoAssets = assets;
+    _memoGrouping = grouping;
+    final sections = _sections(assets);
+    _memoSections = sections;
+    final ordered = [for (final s in sections) ...s.assets];
+    _memoOrdered = ordered;
+    _memoIndexOf = {for (var i = 0; i < ordered.length; i++) ordered[i].id: i};
+    _memoUniverse = [for (final a in ordered) a.id];
+    _memoSectionIndexMaps = [
+      for (final s in sections)
+        {for (var i = 0; i < s.assets.length; i++) s.assets[i].id: i},
+    ];
+  }
+
   /// Kelompok tanggal isi album. Album virtual: klip memakai tanggal video
   /// asalnya (berada di samping videonya).
   List<DateSection> _sections(List<AssetEntity> assets) {
@@ -364,7 +390,16 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
       tooltip: 'Kelompokkan menurut tanggal',
       icon: const Icon(Symbols.filter_list_rounded),
       initialValue: controller.albumGrouping,
-      onSelected: controller.setAlbumGrouping,
+      onSelected: (value) {
+        if (value == controller.albumGrouping) return;
+        // Tunda rebuild struktur sliver ke post-frame agar frame tap dan
+        // animasi tutup popup tidak membeku.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (_scroll.hasClients && _scroll.offset > 0) _scroll.jumpTo(0);
+          controller.setAlbumGrouping(value);
+        });
+      },
       itemBuilder: (context) => [
         for (final g in DateGrouping.values)
           CheckedPopupMenuItem(
@@ -441,7 +476,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           child: ListenableBuilder(
             listenable: Listenable.merge([
               selection,
-              controller,
+              controller.albumGroupingNotifier,
               ?_virtualStore,
               ?_sortStore,
             ]),
@@ -497,6 +532,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             : ListenableBuilder(
                 listenable: Listenable.merge([
                   controller.gridColumnsNotifier,
+                  controller.albumGroupingNotifier,
                   ?_sortStore,
                 ]),
                 builder: (context, _) {
@@ -504,18 +540,26 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                   final sortMode =
                       sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
                   final flatMode = sortMode != AlbumSortMode.date;
-                  final sections = flatMode
-                      ? const <DateSection>[]
-                      : _sections(assets);
-                  // Urutan tampil (lintas kelompok) = urutan swipe viewer
-                  // dan urutan seleksi seret.
-                  final ordered = flatMode && sortStore != null
-                      ? sortStore.sortAssets(_albumKey, assets)
-                      : [for (final s in sections) ...s.assets];
-                  final indexOf = <String, int>{
-                    for (var i = 0; i < ordered.length; i++) ordered[i].id: i,
-                  };
-                  selection.universe = [for (final a in ordered) a.id];
+                  final List<DateSection> sections;
+                  final List<AssetEntity> ordered;
+                  final Map<String, int> indexOf;
+                  if (flatMode) {
+                    sections = const <DateSection>[];
+                    ordered = sortStore != null
+                        ? sortStore.sortAssets(_albumKey, assets)
+                        : assets;
+                    indexOf = {
+                      for (var i = 0; i < ordered.length; i++)
+                        ordered[i].id: i,
+                    };
+                    selection.universe = [for (final a in ordered) a.id];
+                  } else {
+                    _syncDateMemo(assets, controller.albumGrouping);
+                    sections = _memoSections;
+                    ordered = _memoOrdered;
+                    indexOf = _memoIndexOf;
+                    selection.universe = _memoUniverse;
+                  }
                   final theme = Theme.of(context);
                   return PinchGridColumns(
                     columns: controller.gridColumns,
@@ -535,7 +579,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                         child: CustomScrollView(
                           controller: _scroll,
                           physics: physics,
-                          cacheExtent: 900.0,
+                          cacheExtent: 400.0,
                           slivers: [
                             if (flatMode)
                               ListenableBuilder(
@@ -567,16 +611,20 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                 ),
                               )
                             else
-                              for (final section in sections) ...[
+                              for (
+                                var sIdx = 0;
+                                sIdx < sections.length;
+                                sIdx++
+                              ) ...[
                                 SliverToBoxAdapter(
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: AppSpacing.lg,
                                     ),
                                     child: SectionHeader(
-                                      title: section.label,
+                                      title: sections[sIdx].label,
                                       trailing: Text(
-                                        '${section.assets.length} item',
+                                        '${sections[sIdx].assets.length} item',
                                         style: theme.textTheme.labelMedium
                                             ?.copyWith(
                                               color: theme
@@ -588,7 +636,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                   ),
                                 ),
                                 _sectionGrid(
-                                  section,
+                                  sections[sIdx],
+                                  localIndex: _memoSectionIndexMaps[sIdx],
                                   columns: controller.gridColumns,
                                   onTap: (asset) {
                                     if (selection.active) {
@@ -707,13 +756,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
   Widget _sectionGrid(
     DateSection section, {
+    required Map<String, int> localIndex,
     required int columns,
     required void Function(AssetEntity asset) onTap,
   }) {
-    // Peta id → index dalam kelompok untuk findChildIndexCallback (O(1)).
-    final local = <String, int>{
-      for (var i = 0; i < section.assets.length; i++) section.assets[i].id: i,
-    };
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       sliver: SliverGrid(
@@ -736,7 +782,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           childCount: section.assets.length,
           // Aturan performa #1: key + findChildIndexCallback.
           findChildIndexCallback: (key) =>
-              local[(key as ValueKey<String>).value],
+              localIndex[(key as ValueKey<String>).value],
         ),
       ),
     );

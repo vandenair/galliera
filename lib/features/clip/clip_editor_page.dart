@@ -1120,27 +1120,41 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
             ),
             IconButton(
               tooltip: 'Perkecil timeline',
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
               iconSize: 20,
               icon: const Icon(Symbols.zoom_out_rounded),
               onPressed: enabled && _zoomIndex > 0
                   ? () => _changeZoom(-1)
                   : null,
             ),
-            SizedBox(
-              width: 34,
-              child: Text(
-                '${_zoom.round()}×',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: _zoomIndex > 0 ? scheme.primary : Colors.white70,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+            Tooltip(
+              message: _zoomIndex > 0 ? 'Reset zoom ke 1×' : 'Zoom timeline',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                onTap: enabled && _zoomIndex > 0
+                    ? () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _zoomIndex = 0);
+                      }
+                    : null,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
+                  child: Center(
+                    child: Text(
+                      '${_zoom.round()}×',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: _zoomIndex > 0 ? scheme.primary : Colors.white70,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
             IconButton(
               tooltip: 'Perbesar timeline',
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
               iconSize: 20,
               icon: const Icon(Symbols.zoom_in_rounded),
               onPressed: enabled && _zoomIndex < kTimelineZoomLevels.length - 1
@@ -1497,39 +1511,45 @@ class _ToolTabButton extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = selected ? scheme.primary : scheme.onSurfaceVariant;
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (selected)
-              Positioned(
-                top: 0,
-                width: 36,
-                height: 3,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.primary,
-                    borderRadius: const BorderRadius.vertical(
-                      bottom: Radius.circular(2),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (selected)
+                Positioned(
+                  top: 0,
+                  width: 36,
+                  height: 3,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(2),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: color, fill: selected ? 1 : 0, size: 22),
-                const SizedBox(height: 2),
-                Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: color,
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, color: color, fill: selected ? 1 : 0, size: 22),
+                  const SizedBox(height: 2),
+                  Text(
+                    label,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: color,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

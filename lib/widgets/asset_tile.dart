@@ -347,40 +347,42 @@ class _AssetTileState extends State<AssetTile> {
     final isVideo = widget.asset.type == AssetType.video;
     final selection = widget.selection;
 
-    final tile = RepaintBoundary(
-      child: Material(
-        // Placeholder polos (tanpa spinner per tile) sesuai DESIGN.md.
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(widget.radius),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: widget.onTap,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_file != null)
-                Image.file(
-                  _file!,
-                  fit: BoxFit.cover,
-                  cacheWidth:
-                      ((MediaQuery.sizeOf(context).width / 3) *
-                              MediaQuery.devicePixelRatioOf(context))
-                          .round()
-                          .clamp(160, 256),
-                  gaplessPlayback: true,
-                )
-              else if (_bytes != null)
-                Image.memory(
-                  _bytes!,
-                  fit: BoxFit.cover,
-                  cacheWidth:
-                      ((MediaQuery.sizeOf(context).width / 3) *
-                              MediaQuery.devicePixelRatioOf(context))
-                          .round()
-                          .clamp(160, 256),
-                  gaplessPlayback: true,
-                )
-              else if (_failed)
+    // SliverChildBuilderDelegate & SliverReorderableGrid sudah memasang
+    // RepaintBoundary per item secara bawaan (addRepaintBoundaries: true),
+    // jadi tidak perlu membungkus Material dengan RepaintBoundary ganda.
+    final tile = Material(
+      // Placeholder polos (tanpa spinner per tile) sesuai DESIGN.md.
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(widget.radius),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_file != null)
+              Image.file(
+                _file!,
+                fit: BoxFit.cover,
+                cacheWidth:
+                    ((MediaQuery.sizeOf(context).width / 3) *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(160, 256),
+                gaplessPlayback: true,
+              )
+            else if (_bytes != null)
+              Image.memory(
+                _bytes!,
+                fit: BoxFit.cover,
+                cacheWidth:
+                    ((MediaQuery.sizeOf(context).width / 3) *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(160, 256),
+                gaplessPlayback: true,
+              )
+            else if (_failed)
               Icon(
                 isVideo ? Symbols.movie_rounded : Symbols.broken_image_rounded,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -423,8 +425,7 @@ class _AssetTileState extends State<AssetTile> {
                 bottom: 0,
                 child: _WatchProgressBar(assetId: widget.asset.id),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );
