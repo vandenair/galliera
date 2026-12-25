@@ -52,6 +52,7 @@ class VideoThumbs {
   /// Naikkan bila aturan pemilihan frame berubah: hasil lama dibuang dan
   /// video diperiksa ulang.
   static const _cacheVersion = 2;
+  static const String cacheFolderName = 'video_thumbs_v$_cacheVersion';
 
   /// Pekerjaan tertunda maksimum; yang lebih lama (tile sudah lewat saat
   /// scroll) dibuang dan diperiksa lagi saat terlihat kembali.
@@ -100,6 +101,31 @@ class VideoThumbs {
   /// Gambar diam besar (preview) dari cache, bila ada.
   Future<Uint8List?> cachedLarge(AssetEntity asset) =>
       _readCached('${keyOf(asset)}_l.jpg');
+
+  /// Hapus seluruh isi cache thumbnail video (`video_thumbs_v2`) dan
+  /// kosongkan antrean tunggu tanpa menyentuh folder lain.
+  Future<void> clearCache() async {
+    await _ensureInit();
+    while (_queue.isNotEmpty) {
+      final job = _queue.removeFirst();
+      _pending.remove(job.key);
+      if (!job.completer.isCompleted) job.completer.complete(null);
+    }
+    _files.clear();
+    final dir = _dir;
+    if (dir == null) return;
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (e) {
+      debugPrint('Clear VideoThumbs gagal: $e');
+    }
+  }
 
   Future<Uint8List?> _readCached(String name) async {
     await _ensureInit();
