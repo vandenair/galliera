@@ -619,9 +619,9 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _hideTimer?.cancel();
     await widget.player.pause();
     if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const ClipCheckoutPage()),
-    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const ClipCheckoutPage()));
   }
 
   /// Double-tap kiri/kanan = ±10 detik. Kontrol yang sedang tampil langsung
@@ -708,10 +708,13 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
   static bool _captureWarmedUp = false;
 
   /// Inisialisasi sekali-jalan yang membuat take pertama lambat: library
-  /// FFmpegKit, pencarian folder Screenshots, dan jalur toImage GPU.
+  /// FFmpegKit, probe decoder hardware video, folder Screenshots, dan jalur toImage GPU.
   Future<void> _warmUpScreenshot() async {
     if (!mounted) return;
     unawaited(FrameExtractor.warmUp());
+    if (widget.videoPath.isNotEmpty) {
+      unawaited(HwDecoder.forFile(widget.videoPath));
+    }
     MediaSaver.warmUp();
     if (_captureWarmedUp) return;
     _captureWarmedUp = true;
@@ -767,7 +770,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   /// Tangkap lapisan video di layar (resolusi kecil) sebagai PNG, dipotong
   /// ke area video bila mode tampilan "Pas" (tanpa bar hitam).
-  Future<Uint8List?> _captureScreenPreview() async {
+  Future<Uint8List?> _captureScreenPreview({int maxLongSide = 320}) async {
     try {
       final boundary = widget.frameKey.currentContext?.findRenderObject();
       if (boundary is! RenderRepaintBoundary || !boundary.hasSize) return null;
@@ -784,8 +787,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
         crop = Alignment.center.inscribe(fitted.destination, Offset.zero & box);
       }
 
-      // Cukup ±320 px untuk thumbnail 80dp.
-      final ratio = 320 / crop.longestSide;
+      // Skala ringan untuk thumbnail konfirmasi (320 px) / poster instan GIF (480 px).
+      final ratio = maxLongSide / crop.longestSide;
       final image = await boundary.toImage(pixelRatio: ratio);
 
       final recorder = ui.PictureRecorder();
@@ -889,6 +892,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       cinematicSegments: segments,
     );
 
+    final initialPreview = await _captureScreenPreview(
+      maxLongSide: 480,
+    ).timeout(const Duration(milliseconds: 120), onTimeout: () => null);
+    if (!mounted) return;
+
     final result = await Navigator.of(context).push<GifEditorResult>(
       MaterialPageRoute(
         builder: (_) => GifEditorPage(
@@ -896,6 +904,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           totalDuration: totalDuration,
           currentPosition: currentPosition,
           exportEffects: exportEffects,
+          initialPreviewBytes: initialPreview,
         ),
       ),
     );
@@ -1377,9 +1386,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                           widget.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(
-                            context,
-                          ).textTheme.titleMedium?.copyWith(color: Colors.white),
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(color: Colors.white),
                         ),
                       )
                     : landscape
@@ -1458,9 +1466,10 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     final loop = widget.player.state.playlistMode == PlaylistMode.single;
     final cState = widget.cinematic.value;
     final cinematicLabel = switch (cState.buttonState) {
-      CinematicButtonState.suspended => widget.portraitVideo
-          ? 'Mode sinematik (putar ke portrait)'
-          : 'Mode sinematik (putar ke landscape)',
+      CinematicButtonState.suspended =>
+        widget.portraitVideo
+            ? 'Mode sinematik (putar ke portrait)'
+            : 'Mode sinematik (putar ke landscape)',
       CinematicButtonState.auto => 'Mode sinematik (otomatis)',
       _ => 'Mode sinematik',
     };
@@ -1538,10 +1547,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               child: Text('Atur momen sinematik'),
             ),
           if (widget.onTrimFrom != null)
-            const PopupMenuItem(
-              value: 'trim',
-              child: Text('Potong dari sini'),
-            ),
+            const PopupMenuItem(value: 'trim', child: Text('Potong dari sini')),
         ],
       ],
     );
@@ -1615,11 +1621,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     final markIn = _markIn;
 
     return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: compact ? 2 : 4,
-      ),
+      padding: EdgeInsets.only(left: 16, right: 16, bottom: compact ? 2 : 4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1723,11 +1725,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                                   final cur = _scrubbing
                                       ? _scrubTarget
                                       : (!_isDragging &&
-                                                _lastScrubbedPosition != null &&
-                                                !widget.player.state.playing)
-                                            ? _lastScrubbedPosition!
-                                            : (snap.data ??
-                                                  widget.player.state.position);
+                                            _lastScrubbedPosition != null &&
+                                            !widget.player.state.playing)
+                                      ? _lastScrubbedPosition!
+                                      : (snap.data ??
+                                            widget.player.state.position);
                                   final span = (cur - markIn).abs();
                                   return Row(
                                     mainAxisSize: MainAxisSize.min,
@@ -2144,10 +2146,7 @@ class _CinematicIconButton extends StatelessWidget {
 
 /// Tombol ikon Filter Warna GPU di bilah atas kiri landscape (`F9b-gvf`).
 class _ColorFilterIconButton extends StatelessWidget {
-  const _ColorFilterIconButton({
-    required this.active,
-    required this.onPressed,
-  });
+  const _ColorFilterIconButton({required this.active, required this.onPressed});
 
   final bool active;
   final VoidCallback onPressed;

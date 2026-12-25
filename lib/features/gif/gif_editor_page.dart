@@ -1,15 +1,17 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/media_tools.dart';
+import '../../data/rust_bridge.dart';
 import '../../data/video_export_effects.dart';
+import 'gif_frame_buffer.dart';
 import 'gif_trimmer.dart';
 
 /// Hasil editor GIF: file GIF sementara (pemanggil yang menyimpan ke galeri
@@ -35,6 +37,7 @@ class GifEditorPage extends StatefulWidget {
     required this.totalDuration,
     required this.currentPosition,
     this.exportEffects = VideoExportEffects.empty,
+    this.initialPreviewBytes,
   });
 
   final String videoPath;
@@ -44,13 +47,19 @@ class GifEditorPage extends StatefulWidget {
   /// Snapshot efek tampilan dari pemutar (`F9c-tsf`: filter warna + sinematik).
   final VideoExportEffects exportEffects;
 
+  /// Tangkap layar instan dari pemutar agar pratinjau langsung tampil sejak
+  /// frame pertama tanpa layar hitam + spinner saat video 4K mulai diekstrak.
+  final Uint8List? initialPreviewBytes;
+
   @override
   State<GifEditorPage> createState() => _GifEditorPageState();
 }
 
-class _GifEditorPageState extends State<GifEditorPage> {
+class _GifEditorPageState extends State<GifEditorPage>
+    with SingleTickerProviderStateMixin {
   static const _minLength = Duration(milliseconds: 500);
   static const _fps = GifRenderer.fps;
+  static const _maxStripSamples = 12;
 
   late final Duration _windowStart;
   late final Duration _windowEnd;
@@ -60,18 +69,24 @@ class _GifEditorPageState extends State<GifEditorPage> {
   bool _burnColor = false;
   bool _burnCinematic = false;
 
-  // Frame preview
+  // Buffer frame hemat RAM (`ISU-012`): bytes JPEG terkompresi + LRU preview
+  // (maks 4 `ui.Image`) + <= 12 thumbnail strip kecil.
   GifFrameJob? _frames;
-  final List<ui.Image> _images = [];
-  bool _decoding = false;
+  GifSlidingFrameBuffer _buffer = GifSlidingFrameBuffer(maxPreviewFrames: 4);
+  Set<int> _stripTargets = const {};
+  int _lastKnownStripTotal = 0;
+  bool _ingesting = false;
   bool _framesDone = false;
   bool _framesFailed = false;
   bool _disposed = false;
+  int _targetPreviewPx = GifRenderer.longSide;
 
-  // Pemutaran preview
-  Timer? _ticker;
+  // Pemutaran preview tersinkron vsync
+  late final Ticker _ticker;
+  int _lastTickStep = -1;
   int _tick = 0;
   bool _scrubbing = false;
+  int _scrubGen = 0;
   final ValueNotifier<int?> _shown = ValueNotifier(null);
   final ValueNotifier<Duration?> _playhead = ValueNotifier(null);
 
@@ -101,22 +116,17 @@ class _GifEditorPageState extends State<GifEditorPage> {
     _start = _windowStart;
     _end = _windowEnd;
 
+    _ticker = createTicker(_onVsyncTick);
     _loadFrames();
-    _ticker = Timer.periodic(
-      Duration(microseconds: Duration.microsecondsPerSecond ~/ _fps),
-      (_) => _onTick(),
-    );
   }
 
   @override
   void dispose() {
     _disposed = true;
-    _ticker?.cancel();
+    _ticker.dispose();
     unawaited(_renderJob?.cancel());
     unawaited(_frames?.dispose());
-    for (final image in _images) {
-      image.dispose();
-    }
+    _buffer.dispose();
     _shown.dispose();
     _playhead.dispose();
     super.dispose();
@@ -129,17 +139,40 @@ class _GifEditorPageState extends State<GifEditorPage> {
   // Frame
   // ---------------------------------------------------------------------------
 
+  void _syncTicker() {
+    final shouldRun =
+        !_disposed && !_scrubbing && !_rendering && _buffer.compressedCount > 0;
+    if (shouldRun && !_ticker.isActive) {
+      _lastTickStep = -1;
+      _ticker.start();
+    } else if (!shouldRun && _ticker.isActive) {
+      _ticker.stop();
+      _lastTickStep = -1;
+    }
+  }
+
+  void _refreshStripTargets() {
+    final total = _frameCount;
+    if (total == _lastKnownStripTotal && _stripTargets.isNotEmpty) return;
+    _lastKnownStripTotal = total;
+    _stripTargets = computeStripSampleIndices(
+      total,
+      maxSamples: _maxStripSamples,
+    ).toSet();
+  }
+
   void _loadFrames() {
     if (widget.videoPath.isEmpty) return;
     final old = _frames;
     if (old != null) unawaited(old.dispose());
-    for (final image in _images) {
-      image.dispose();
-    }
-    _images.clear();
+    _buffer.dispose();
+    _buffer = GifSlidingFrameBuffer(maxPreviewFrames: 4);
     _shown.value = null;
+    _playhead.value = null;
     _framesDone = false;
     _framesFailed = false;
+    _stripTargets = const {};
+    _lastKnownStripTotal = 0;
 
     final job = GifRenderer.extractFrames(
       inputPath: widget.videoPath,
@@ -147,7 +180,8 @@ class _GifEditorPageState extends State<GifEditorPage> {
       length: _windowEnd - _windowStart,
     );
     _frames = job;
-    job.ready.addListener(_decodeReady);
+    _refreshStripTargets();
+    job.ready.addListener(_ingestReadyFrames);
     unawaited(
       job.done.then((count) {
         if (_disposed || _frames != job) return;
@@ -155,7 +189,8 @@ class _GifEditorPageState extends State<GifEditorPage> {
           _framesDone = true;
           _framesFailed = count == null || count == 0;
         });
-        _decodeReady();
+        _refreshStripTargets();
+        _ingestReadyFrames();
       }),
     );
   }
@@ -167,33 +202,57 @@ class _GifEditorPageState extends State<GifEditorPage> {
     return _framesDone ? job.ready.value : job.expectedCount;
   }
 
-  /// Decode frame yang sudah ditulis, berurutan, di luar build.
-  Future<void> _decodeReady() async {
+  /// Baca bytes JPEG frame yang baru selesai ditulis ke memori terkompresi;
+  /// hanya decode thumbnail strip (<= 12) dan frame preview aktif/prefetch.
+  Future<void> _ingestReadyFrames() async {
     final job = _frames;
-    if (_decoding || job == null) return;
-    _decoding = true;
+    if (_ingesting || job == null || _buffer.isDisposed) return;
+    _ingesting = true;
     try {
-      while (!_disposed && _frames == job && _images.length < job.ready.value) {
-        final index = _images.length;
+      while (!_disposed &&
+          _frames == job &&
+          !_buffer.isDisposed &&
+          _buffer.compressedCount < job.ready.value) {
+        final index = _buffer.compressedCount;
         final bytes = await File(job.framePath(index)).readAsBytes();
-        final codec = await ui.instantiateImageCodec(bytes);
-        final frame = await codec.getNextFrame();
-        codec.dispose();
-        if (_disposed || _frames != job) {
-          frame.image.dispose();
-          return;
+        if (_disposed || _frames != job || _buffer.isDisposed) return;
+        _buffer.putCompressed(index, bytes);
+
+        _refreshStripTargets();
+        var updatedUi = false;
+        if (_stripTargets.contains(index)) {
+          await _buffer.ensureStripDecoded(index);
+          updatedUi = true;
         }
-        _images.add(frame.image);
-        if (_shown.value == null) _show(index);
-        // Strip frame cukup diperbarui sesekali.
-        if (index % 6 == 0 || _images.length == job.ready.value) {
-          setState(() {});
+        if (_shown.value == null) {
+          final img = await _buffer.ensurePreviewDecoded(
+            index,
+            targetMaxSide: _targetPreviewPx,
+          );
+          if (img != null && !_disposed && _frames == job) {
+            _show(index);
+            _syncTicker();
+          }
+          updatedUi = true;
+        }
+        // Strip & progres cukup diperbarui tiap beberapa frame atau saat akhir.
+        if (updatedUi || index % 6 == 0 || index + 1 == job.ready.value) {
+          if (mounted) setState(() {});
         }
       }
+      if (!_disposed && _frames == job && _framesDone) {
+        for (final target in _stripTargets) {
+          if (_buffer.hasCompressed(target) &&
+              _buffer.stripAt(target) == null) {
+            await _buffer.ensureStripDecoded(target);
+          }
+        }
+        if (mounted) setState(() {});
+      }
     } catch (e) {
-      debugPrint('[GIF] decode frame gagal: $e');
+      debugPrint('[GIF] baca frame gagal: $e');
     } finally {
-      _decoding = false;
+      _ingesting = false;
     }
   }
 
@@ -218,26 +277,56 @@ class _GifEditorPageState extends State<GifEditorPage> {
     final range = _range();
     if (range == null) return const [];
     final (a, b) = range;
-    final forward = [for (var i = a; i < b; i++) i];
-    return switch (_mode) {
-      GifPlayMode.forward => forward,
-      GifPlayMode.reverse => forward.reversed.toList(),
-      GifPlayMode.pingPong => [...forward, ...forward.reversed.skip(1)],
-    };
+    return GifRenderer.buildFrameSequence(
+      firstIndex: a,
+      count: b - a,
+      mode: _mode,
+    );
   }
 
-  void _onTick() {
-    if (_scrubbing || _rendering || _images.isEmpty) return;
+  void _onVsyncTick(Duration elapsed) {
+    if (_scrubbing || _rendering || _buffer.compressedCount == 0) return;
+    final step =
+        (elapsed.inMicroseconds * _fps) ~/ Duration.microsecondsPerSecond;
+    if (step == _lastTickStep) return;
+    _lastTickStep = step;
+
     final sequence = _sequence();
     if (sequence.isEmpty) return;
+
     final index = sequence[_tick % sequence.length];
-    _tick++;
-    // Frame belum siap: tetap di frame terakhir yang tampil.
-    if (index < _images.length) _show(index);
+    if (_buffer.previewAt(index) != null) {
+      _show(index);
+      _tick++;
+    } else if (_buffer.hasCompressed(index)) {
+      unawaited(
+        _buffer.ensurePreviewDecoded(
+          index,
+          pinnedIndex: _shown.value,
+          targetMaxSide: _targetPreviewPx,
+        ),
+      );
+    }
+
+    // Prefetch 2 frame berikutnya agar pergantian 15 fps mulus tanpa lonjakan RAM.
+    final pinned = _shown.value;
+    for (var ahead = 0; ahead < 2; ahead++) {
+      final nextIdx = sequence[(_tick + ahead) % sequence.length];
+      if (_buffer.previewAt(nextIdx) == null &&
+          _buffer.hasCompressed(nextIdx)) {
+        unawaited(
+          _buffer.ensurePreviewDecoded(
+            nextIdx,
+            pinnedIndex: pinned,
+            targetMaxSide: _targetPreviewPx,
+          ),
+        );
+      }
+    }
   }
 
   void _show(int index, {bool playhead = true}) {
-    if (index < 0 || index >= _images.length) return;
+    if (_buffer.previewAt(index) == null) return;
     _shown.value = index;
     _playhead.value = playhead ? _timeOf(index) : null;
   }
@@ -256,13 +345,34 @@ class _GifEditorPageState extends State<GifEditorPage> {
       _end = end;
       _scrubbing = true;
     });
-    if (_images.isEmpty) return;
-    _show(_indexAt(at).clamp(0, _images.length - 1), playhead: false);
+    _syncTicker();
+    if (_buffer.compressedCount == 0) return;
+    final targetIdx = _indexAt(at).clamp(0, _buffer.compressedCount - 1);
+    if (_buffer.previewAt(targetIdx) != null) {
+      _show(targetIdx, playhead: false);
+      return;
+    }
+    final gen = ++_scrubGen;
+    unawaited(
+      _buffer
+          .ensurePreviewDecoded(
+            targetIdx,
+            pinnedIndex: _shown.value,
+            targetMaxSide: _targetPreviewPx,
+          )
+          .then((img) {
+            if (_disposed || !_scrubbing || gen != _scrubGen || img == null) {
+              return;
+            }
+            _show(targetIdx, playhead: false);
+          }),
+    );
   }
 
   void _onTrimEnd() {
     _scrubbing = false;
     _tick = 0;
+    _syncTicker();
   }
 
   // ---------------------------------------------------------------------------
@@ -279,28 +389,33 @@ class _GifEditorPageState extends State<GifEditorPage> {
     String? tempCubePath;
     try {
       final effects = widget.exportEffects;
-      if (_burnColor && effects.hasColor) {
-        tempCubePath = await VideoExportEffects.writeTempCubeLut(
-          effects.colorEdit!.matrix,
-        );
-      }
-      if (!mounted) return;
-      final videoFilter = VideoExportEffects.buildCombinedVideoFilter(
-        cubeLutPath: tempCubePath,
-        burnCinematic: _burnCinematic,
-        segments: effects.cinematicSegments,
-        clipStart: _start,
-        clipEnd: _end,
-        manualCinematic: effects.manualCinematic,
-        manualBarPct: effects.manualBarPct,
-      );
-
-      // Dari frame yang sudah diambil bila lengkap (tanpa decode ulang video);
-      // selain itu langsung dari video.
       final frames = _frames;
       final range = _range();
       final fromFrames =
           frames != null && _framesDone && !_framesFailed && range != null;
+      final useRustFrames = fromFrames && RustBridge.instance.supportsGifEngine;
+
+      // Bila memakai jalur Rust dari frame, matriks warna & bar sinematik
+      // dikirim langsung tanpa membuat file `.cube` LUT sementara.
+      String? videoFilter;
+      if (!useRustFrames) {
+        if (_burnColor && effects.hasColor) {
+          tempCubePath = await VideoExportEffects.writeTempCubeLut(
+            effects.colorEdit!.matrix,
+          );
+        }
+        if (!mounted) return;
+        videoFilter = VideoExportEffects.buildCombinedVideoFilter(
+          cubeLutPath: tempCubePath,
+          burnCinematic: _burnCinematic,
+          segments: effects.cinematicSegments,
+          clipStart: _start,
+          clipEnd: _end,
+          manualCinematic: effects.manualCinematic,
+          manualBarPct: effects.manualBarPct,
+        );
+      }
+
       final job = fromFrames
           ? GifRenderer.renderFromFrames(
               frames: frames,
@@ -308,6 +423,10 @@ class _GifEditorPageState extends State<GifEditorPage> {
               count: range.$2 - range.$1,
               mode: _mode,
               videoFilter: videoFilter,
+              colorMatrix: (_burnColor && effects.hasColor)
+                  ? effects.colorEdit!.matrix
+                  : null,
+              barPctAt: _burnCinematic ? _previewCinematicBarPct : null,
               onProgress: onProgress,
             )
           : GifRenderer.render(
@@ -322,6 +441,7 @@ class _GifEditorPageState extends State<GifEditorPage> {
         _renderJob = job;
         _progress = null;
       });
+      _syncTicker();
 
       final path = await job.result;
       if (!mounted) {
@@ -339,10 +459,12 @@ class _GifEditorPageState extends State<GifEditorPage> {
       }
       // Dibatalkan: kembali ke mode edit.
       setState(() => _renderJob = null);
+      _syncTicker();
     } on GifRenderException catch (e) {
       debugPrint('Render GIF gagal: ${e.message}');
       if (!mounted) return;
       setState(() => _renderJob = null);
+      _syncTicker();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Gagal membuat GIF. Coba rentang lain.')),
       );
@@ -357,6 +479,8 @@ class _GifEditorPageState extends State<GifEditorPage> {
     final sequence = _sequence();
     if (job == null || sequence.isEmpty) return null;
     final index = sequence.first;
+    final cached = _buffer.compressedAt(index);
+    if (cached != null) return cached;
     if (index >= job.ready.value) return null;
     try {
       return await File(job.framePath(index)).readAsBytes();
@@ -482,7 +606,14 @@ class _GifEditorPageState extends State<GifEditorPage> {
           minLength: _minLength,
           maxLength: GifRenderer.maxLength,
           enabled: !_rendering,
-          strip: _FrameStrip(images: _images, total: _frameCount),
+          strip: _FrameStrip(
+            buffer: _buffer,
+            sampleIndices: computeStripSampleIndices(
+              _frameCount,
+              maxSamples: _maxStripSamples,
+            ),
+            total: _frameCount,
+          ),
           playhead: _playhead,
           onChanged: _onTrimChanged,
           onChangeEnd: _onTrimEnd,
@@ -588,7 +719,7 @@ class _GifEditorPageState extends State<GifEditorPage> {
     final effects = widget.exportEffects;
     final applyColor = _burnColor && effects.hasColor;
 
-    if (_framesFailed && _images.isEmpty) {
+    if (_framesFailed && _buffer.compressedCount == 0) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -612,67 +743,97 @@ class _GifEditorPageState extends State<GifEditorPage> {
     return Column(
       children: [
         Expanded(
-          child: ValueListenableBuilder<int?>(
-            valueListenable: _shown,
-            builder: (context, index, _) {
-              if (index == null || index >= _images.length) {
-                return const Center(
-                  child: SizedBox(
-                    width: 32,
-                    height: 32,
-                    child: CircularProgressIndicator(strokeWidth: 3),
-                  ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final dpr = MediaQuery.devicePixelRatioOf(context);
+              final longest = constraints.maxWidth > constraints.maxHeight
+                  ? constraints.maxWidth
+                  : constraints.maxHeight;
+              if (longest.isFinite && longest > 0) {
+                _targetPreviewPx = (longest * dpr).round().clamp(
+                  240,
+                  GifRenderer.longSide,
                 );
               }
-              final img = _images[index];
-              Widget frameWidget = RawImage(
-                image: img,
-                fit: BoxFit.contain,
-                filterQuality: FilterQuality.medium,
-              );
-              if (applyColor && effects.colorEdit != null) {
-                frameWidget = ColorFiltered(
-                  colorFilter: ColorFilter.matrix(effects.colorEdit!.matrix),
-                  child: frameWidget,
-                );
-              }
-              final barPct = _previewCinematicBarPct(index);
-              if (barPct > 0) {
-                final aspect = img.width / img.height;
-                frameWidget = Center(
-                  child: AspectRatio(
-                    aspectRatio: aspect,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        frameWidget,
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              return ValueListenableBuilder<int?>(
+                valueListenable: _shown,
+                builder: (context, index, _) {
+                  final img = index == null ? null : _buffer.previewAt(index);
+                  if (img == null || index == null) {
+                    final poster = widget.initialPreviewBytes;
+                    if (poster != null && poster.isNotEmpty) {
+                      return Semantics(
+                        image: true,
+                        label: 'Pratinjau awal GIF',
+                        child: Image.memory(
+                          poster,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.medium,
+                        ),
+                      );
+                    }
+                    return const Center(
+                      child: SizedBox(
+                        width: 32,
+                        height: 32,
+                        child: CircularProgressIndicator(strokeWidth: 3),
+                      ),
+                    );
+                  }
+                  Widget frameWidget = RawImage(
+                    image: img,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                  );
+                  if (applyColor && effects.colorEdit != null) {
+                    frameWidget = ColorFiltered(
+                      colorFilter: ColorFilter.matrix(
+                        effects.colorEdit!.matrix,
+                      ),
+                      child: frameWidget,
+                    );
+                  }
+                  final barPct = _previewCinematicBarPct(index);
+                  if (barPct > 0) {
+                    final aspect = img.width / img.height;
+                    frameWidget = Center(
+                      child: AspectRatio(
+                        aspectRatio: aspect,
+                        child: Stack(
+                          fit: StackFit.expand,
                           children: [
-                            Expanded(
-                              flex: (barPct * 1000).round(),
-                              child: const ColoredBox(color: Colors.black),
-                            ),
-                            Spacer(
-                              flex: ((1 - barPct * 2) * 1000)
-                                  .round()
-                                  .clamp(1, 1000),
-                            ),
-                            Expanded(
-                              flex: (barPct * 1000).round(),
-                              child: const ColoredBox(color: Colors.black),
+                            frameWidget,
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  flex: (barPct * 1000).round(),
+                                  child: const ColoredBox(color: Colors.black),
+                                ),
+                                Spacer(
+                                  flex: ((1 - barPct * 2) * 1000).round().clamp(
+                                    1,
+                                    1000,
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: (barPct * 1000).round(),
+                                  child: const ColoredBox(color: Colors.black),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              return Semantics(
-                image: true,
-                label: 'Pratinjau GIF',
-                child: frameWidget,
+                      ),
+                    );
+                  }
+                  return Semantics(
+                    image: true,
+                    label: 'Pratinjau GIF',
+                    child: frameWidget,
+                  );
+                },
               );
             },
           ),
@@ -687,7 +848,7 @@ class _GifEditorPageState extends State<GifEditorPage> {
               child: SizedBox(
                 width: 96,
                 child: LinearProgressIndicator(
-                  value: count == 0 ? null : _images.length / count,
+                  value: count == 0 ? null : _buffer.compressedCount / count,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -750,43 +911,65 @@ class _GifEditorPageState extends State<GifEditorPage> {
   }
 }
 
-/// Strip frame di trek trimmer: beberapa frame merata sepanjang jendela.
-/// Sel yang frame-nya belum siap dibiarkan kosong.
+/// Strip frame di trek trimmer: memakai sampel thumbnail kecil (<= 12) dari
+/// [GifSlidingFrameBuffer] agar RAM tetap ringan (`ISU-012`).
 class _FrameStrip extends StatelessWidget {
-  const _FrameStrip({required this.images, required this.total});
+  const _FrameStrip({
+    required this.buffer,
+    required this.sampleIndices,
+    required this.total,
+  });
 
-  final List<ui.Image> images;
+  final GifSlidingFrameBuffer buffer;
+  final List<int> sampleIndices;
   final int total;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (total == 0) return const SizedBox.shrink();
+        if (total == 0 || sampleIndices.isEmpty) return const SizedBox.shrink();
         // Sel kira-kira berbentuk potret (lebar ±0,6 × tinggi).
         final cells = (constraints.maxWidth / (constraints.maxHeight * 0.6))
             .ceil()
-            .clamp(1, total);
+            .clamp(1, sampleIndices.length);
         return Row(
           children: [
             for (var k = 0; k < cells; k++)
-              Expanded(child: _cell(_frameFor(k, cells))),
+              Expanded(child: _cell(_sampleFor(k, cells))),
           ],
         );
       },
     );
   }
 
-  /// Frame di tengah sel ke-[k].
-  int _frameFor(int k, int cells) =>
-      (((k + 0.5) / cells) * total).floor().clamp(0, total - 1);
+  /// Indeks sampel terdekat dengan tengah sel ke-[k].
+  int _sampleFor(int k, int cells) {
+    final target = (((k + 0.5) / cells) * total).floor().clamp(0, total - 1);
+    var best = sampleIndices.first;
+    var bestDist = (best - target).abs();
+    for (final idx in sampleIndices.skip(1)) {
+      final d = (idx - target).abs();
+      if (d < bestDist) {
+        bestDist = d;
+        best = idx;
+      }
+    }
+    return best;
+  }
 
-  Widget _cell(int index) {
-    if (index >= images.length) return const SizedBox.expand();
-    return RawImage(
-      image: images[index],
-      fit: BoxFit.cover,
-      filterQuality: FilterQuality.low,
+  Widget _cell(int sampleIdx) {
+    final img = buffer.stripAt(sampleIdx);
+    return AnimatedOpacity(
+      opacity: img == null ? 0 : 1,
+      duration: const Duration(milliseconds: 140),
+      child: img == null
+          ? const SizedBox.expand()
+          : RawImage(
+              image: img,
+              fit: BoxFit.cover,
+              filterQuality: FilterQuality.low,
+            ),
     );
   }
 }

@@ -1,3 +1,6 @@
+mod gif_engine;
+mod image_ops;
+
 use std::ffi::{c_char, CStr};
 use std::fs;
 use std::panic::catch_unwind;
@@ -17,7 +20,7 @@ use rayon::ThreadPoolBuilder;
 /// Versi ABI publik `galliera_core` untuk verifikasi kompatibilitas FFI.
 #[no_mangle]
 pub extern "C" fn galliera_core_abi_version() -> u32 {
-    1
+    2
 }
 
 /// Fungsi smoke test FFI untuk memastikan jembatan Dart -> Rust berjalan.
@@ -304,6 +307,110 @@ fn analyze_frame_inner(bytes: &[u8]) -> Option<FrameMetrics> {
     })
 }
 
+/// Olah satu file gambar (orientasi EXIF -> resize proporsional -> matriks
+/// warna 4x5 opsional -> tulis atomik JPEG/PNG).
+///
+/// Mengembalikan `1` bila sukses, `0` bila gagal, atau `-1` bila argumen tidak valid.
+#[no_mangle]
+pub extern "C" fn galliera_core_process_image_file(
+    input_utf8: *const c_char,
+    output_utf8: *const c_char,
+    max_long_side: u32,
+    quality: u8,
+    color_matrix_20: *const f32,
+) -> i32 {
+    if input_utf8.is_null() || output_utf8.is_null() {
+        return -1;
+    }
+    catch_unwind(|| {
+        let input = match unsafe { CStr::from_ptr(input_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return -1,
+        };
+        let output = match unsafe { CStr::from_ptr(output_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return -1,
+        };
+        let matrix_opt = if color_matrix_20.is_null() {
+            None
+        } else {
+            let s = unsafe { slice::from_raw_parts(color_matrix_20, 20) };
+            let mut arr = [0.0f32; 20];
+            arr.copy_from_slice(s);
+            Some(arr)
+        };
+        if image_ops::process_image_file_inner(
+            input,
+            output,
+            max_long_side,
+            quality,
+            matrix_opt.as_ref(),
+        ) {
+            1
+        } else {
+            0
+        }
+    })
+    .unwrap_or(-1)
+}
+
+/// Encode daftar frame (`<path>` atau `<path>\t<bar_pct>` per baris) menjadi
+/// GIF animasi 2-pass streaming hemat RAM.
+///
+/// Mengembalikan: `1` = sukses, `0` = dibatalkan, `-1` = gagal.
+#[no_mangle]
+pub extern "C" fn galliera_core_gif_encode_frames(
+    job_id: u32,
+    frames_spec_utf8: *const c_char,
+    output_utf8: *const c_char,
+    fps: u32,
+    max_long_side: u32,
+    color_matrix_20: *const f32,
+) -> i32 {
+    if frames_spec_utf8.is_null() || output_utf8.is_null() {
+        return -1;
+    }
+    catch_unwind(|| {
+        let frames_spec = match unsafe { CStr::from_ptr(frames_spec_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return -1,
+        };
+        let output = match unsafe { CStr::from_ptr(output_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return -1,
+        };
+        let matrix_opt = if color_matrix_20.is_null() {
+            None
+        } else {
+            let s = unsafe { slice::from_raw_parts(color_matrix_20, 20) };
+            let mut arr = [0.0f32; 20];
+            arr.copy_from_slice(s);
+            Some(arr)
+        };
+        gif_engine::encode_gif_frames_inner(
+            job_id,
+            frames_spec,
+            output,
+            fps,
+            max_long_side,
+            matrix_opt.as_ref(),
+        )
+    })
+    .unwrap_or(-1)
+}
+
+/// Progres encode GIF terakhir dalam skala permil `0..=1000`.
+#[no_mangle]
+pub extern "C" fn galliera_core_gif_get_progress() -> i32 {
+    gif_engine::get_progress_permille()
+}
+
+/// Batalkan job encode GIF yang sedang berjalan.
+#[no_mangle]
+pub extern "C" fn galliera_core_gif_cancel(job_id: u32) {
+    gif_engine::cancel_job(job_id);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,8 +418,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn abi_version_is_one() {
-        assert_eq!(galliera_core_abi_version(), 1);
+    fn abi_version_is_two() {
+        assert_eq!(galliera_core_abi_version(), 2);
     }
 
     #[test]
@@ -421,5 +528,233 @@ mod tests {
             galliera_core_analyze_frame_bytes(corrupt.as_ptr(), corrupt.len()).ok,
             0
         );
+    }
+
+    #[test]
+    fn process_image_file_resizes_without_upscale_and_applies_color_matrix() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_img_ops_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Uji downscale proporsional + matriks penguat biru.
+        let large_in = dir.join("large.png");
+        let large_out = dir.join("large_out.png");
+        let src_large = RgbImage::from_pixel(400, 200, image::Rgb([100, 100, 100]));
+        src_large.save(&large_in).unwrap();
+
+        #[rustfmt::skip]
+        let matrix: [f32; 20] = [
+            0.5, 0.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 50.0,
+            0.0, 0.0, 0.0, 1.0, 0.0,
+        ];
+        let c_in = CString::new(large_in.to_string_lossy().as_ref()).unwrap();
+        let c_out = CString::new(large_out.to_string_lossy().as_ref()).unwrap();
+        let ok = galliera_core_process_image_file(c_in.as_ptr(), c_out.as_ptr(), 200, 90, matrix.as_ptr());
+        assert_eq!(ok, 1);
+
+        let decoded = ImageReader::open(&large_out)
+            .unwrap()
+            .with_guessed_format()
+            .unwrap()
+            .decode()
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(decoded.dimensions(), (200, 100));
+        let px = decoded.get_pixel(100, 50);
+        assert!((px[0] as i32 - 50).abs() <= 2);
+        assert!((px[1] as i32 - 100).abs() <= 2);
+        assert!((px[2] as i32 - 150).abs() <= 2);
+
+        // Gambar kecil tidak boleh di-upscale.
+        let small_in = dir.join("small.png");
+        let small_out = dir.join("small_out.jpg");
+        RgbImage::from_pixel(120, 80, image::Rgb([80, 160, 200])).save(&small_in).unwrap();
+        let c_small_in = CString::new(small_in.to_string_lossy().as_ref()).unwrap();
+        let c_small_out = CString::new(small_out.to_string_lossy().as_ref()).unwrap();
+        let ok_small = galliera_core_process_image_file(
+            c_small_in.as_ptr(),
+            c_small_out.as_ptr(),
+            654,
+            85,
+            std::ptr::null(),
+        );
+        assert_eq!(ok_small, 1);
+        let decoded_small = ImageReader::open(&small_out)
+            .unwrap()
+            .with_guessed_format()
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(decoded_small.dimensions(), (120, 80));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gif_encode_frames_valid_multiframe_with_pure_black_cinematic_bars() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_gif_bars_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut spec = String::new();
+        for i in 0..4u8 {
+            let path = dir.join(format!("f_{i}.png"));
+            let mut img = RgbImage::from_pixel(160, 120, image::Rgb([180, 120, 60]));
+            for y in 40..80 {
+                let x0 = (20 + i as u32 * 20).min(120);
+                for x in x0..(x0 + 20) {
+                    img.put_pixel(x, y, image::Rgb([30, 200, 240]));
+                }
+            }
+            img.save(&path).unwrap();
+            spec.push_str(&format!("{}\t0.15\n", path.to_string_lossy()));
+        }
+
+        // Matriks sengaja menaikkan brightness agar bila urutan salah bar akan abu-abu.
+        #[rustfmt::skip]
+        let bright_matrix: [f32; 20] = [
+            1.0, 0.0, 0.0, 0.0, 60.0,
+            0.0, 1.0, 0.0, 0.0, 60.0,
+            0.0, 0.0, 1.0, 0.0, 60.0,
+            0.0, 0.0, 0.0, 1.0, 0.0,
+        ];
+        let out_gif = dir.join("out.gif");
+        let c_spec = CString::new(spec).unwrap();
+        let c_out = CString::new(out_gif.to_string_lossy().as_ref()).unwrap();
+
+        let rc = galliera_core_gif_encode_frames(
+            101,
+            c_spec.as_ptr(),
+            c_out.as_ptr(),
+            15,
+            100,
+            bright_matrix.as_ptr(),
+        );
+        assert_eq!(rc, 1);
+        assert_eq!(galliera_core_gif_get_progress(), 1000);
+        assert!(!dir.join("out.gif.tmp").exists());
+
+        // Decode ulang seluruh frame & verifikasi ukuran + bar sinematik hitam murni.
+        let file = fs::File::open(&out_gif).unwrap();
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = options.read_info(file).unwrap();
+        assert_eq!(decoder.width(), 100);
+        assert_eq!(decoder.height(), 75);
+
+        let mut frame_count = 0usize;
+        let mut first_frame_rgba = Vec::new();
+        while let Some(frame) = decoder.read_next_frame().unwrap() {
+            if frame_count == 0 {
+                first_frame_rgba = frame.buffer.to_vec();
+            }
+            frame_count += 1;
+        }
+        assert_eq!(frame_count, 4);
+        // Baris atas & bawah wajib #000000 murni (alpha 255).
+        assert_eq!(&first_frame_rgba[0..4], &[0, 0, 0, 255]);
+        let bottom_px = (74 * 100 + 50) * 4;
+        assert_eq!(&first_frame_rgba[bottom_px..bottom_px + 4], &[0, 0, 0, 255]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gif_encode_frames_delta_compression_and_cancel() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_gif_delta_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut static_spec = String::new();
+        let mut noisy_spec = String::new();
+        let mut seed: u32 = 0x1234_5678;
+        let mut next_u8 = || -> u8 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        };
+
+        for i in 0..20u32 {
+            // Skenario 1: latar gradien statis + kotak kecil bergerak.
+            let p_static = dir.join(format!("s_{i}.png"));
+            let mut img_s = RgbImage::from_fn(120, 90, |x, y| {
+                image::Rgb([(x * 2) as u8, (y * 2) as u8, ((x + y) % 255) as u8])
+            });
+            let bx = (i * 4).min(108);
+            for y in 40..50 {
+                for x in bx..(bx + 10) {
+                    img_s.put_pixel(x, y, image::Rgb([255, 240, 40]));
+                }
+            }
+            img_s.save(&p_static).unwrap();
+            static_spec.push_str(&format!("{}\n", p_static.to_string_lossy()));
+
+            // Skenario 2: noise penuh berubah setiap frame.
+            let p_noisy = dir.join(format!("n_{i}.png"));
+            let img_n = RgbImage::from_fn(120, 90, |_, _| {
+                image::Rgb([next_u8(), next_u8(), next_u8()])
+            });
+            img_n.save(&p_noisy).unwrap();
+            noisy_spec.push_str(&format!("{}\n", p_noisy.to_string_lossy()));
+        }
+
+        let static_gif = dir.join("static.gif");
+        let noisy_gif = dir.join("noisy.gif");
+        assert_eq!(
+            galliera_core_gif_encode_frames(
+                201,
+                CString::new(static_spec.as_str()).unwrap().as_ptr(),
+                CString::new(static_gif.to_string_lossy().as_ref()).unwrap().as_ptr(),
+                15,
+                120,
+                std::ptr::null(),
+            ),
+            1
+        );
+        assert_eq!(
+            galliera_core_gif_encode_frames(
+                202,
+                CString::new(noisy_spec.as_str()).unwrap().as_ptr(),
+                CString::new(noisy_gif.to_string_lossy().as_ref()).unwrap().as_ptr(),
+                15,
+                120,
+                std::ptr::null(),
+            ),
+            1
+        );
+
+        let static_size = fs::metadata(&static_gif).unwrap().len();
+        let noisy_size = fs::metadata(&noisy_gif).unwrap().len();
+        assert!(
+            static_size * 2 < noisy_size,
+            "delta compression kurang efisien: static={static_size}, noisy={noisy_size}"
+        );
+
+        // Uji pembatalan sebelum mulai -> return 0 tanpa menulis output / .tmp.
+        let cancelled_gif = dir.join("cancelled.gif");
+        galliera_core_gif_cancel(999);
+        let rc_cancel = galliera_core_gif_encode_frames(
+            999,
+            CString::new(static_spec.as_str()).unwrap().as_ptr(),
+            CString::new(cancelled_gif.to_string_lossy().as_ref()).unwrap().as_ptr(),
+            15,
+            120,
+            std::ptr::null(),
+        );
+        assert_eq!(rc_cancel, 0);
+        assert!(!cancelled_gif.exists());
+        assert!(!dir.join("cancelled.gif.tmp").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

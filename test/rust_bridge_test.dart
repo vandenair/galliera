@@ -19,22 +19,49 @@ AssetEntity _makeAsset(String id, {int typeInt = 1, int modified = 100}) {
 }
 
 void main() {
-  test('RustBridge aman dipanggil di host non-Android (fallback null/0)', () async {
-    expect(Platform.isAndroid, isFalse);
-    expect(RustBridge.instance.isAvailable, isFalse);
-    expect(RustBridge.instance.abiVersion(), isNull);
-    expect(RustBridge.instance.addSmoke(2, 3), isNull);
-    expect(
-      await RustBridge.instance.generateThumbsBatch([
-        (inputPath: 'a.jpg', outputPath: 'b.jpg'),
-      ]),
-      0,
-    );
-    expect(
-      await RustBridge.instance.analyzeFrameBytes(Uint8List.fromList([1, 2, 3])),
-      isNull,
-    );
-  });
+  test(
+    'RustBridge aman dipanggil di host non-Android (fallback null/0)',
+    () async {
+      expect(Platform.isAndroid, isFalse);
+      expect(RustBridge.instance.isAvailable, isFalse);
+      expect(RustBridge.instance.supportsGifEngine, isFalse);
+      expect(RustBridge.instance.abiVersion(), isNull);
+      expect(RustBridge.instance.addSmoke(2, 3), isNull);
+      expect(RustBridge.instance.getGifProgress(), 0);
+      final jobId = RustBridge.instance.nextGifJobId();
+      expect(jobId, greaterThan(0));
+      expect(RustBridge.instance.nextGifJobId(), greaterThan(jobId));
+      expect(() => RustBridge.instance.cancelGifEncode(jobId), returnsNormally);
+      expect(
+        await RustBridge.instance.generateThumbsBatch([
+          (inputPath: 'a.jpg', outputPath: 'b.jpg'),
+        ]),
+        0,
+      );
+      expect(
+        await RustBridge.instance.analyzeFrameBytes(
+          Uint8List.fromList([1, 2, 3]),
+        ),
+        isNull,
+      );
+      expect(
+        await RustBridge.instance.processImageFile(
+          inputPath: 'in.jpg',
+          outputPath: 'out.jpg',
+          maxLongSide: 654,
+        ),
+        isFalse,
+      );
+      expect(
+        await RustBridge.instance.encodeGifFrames(
+          jobId: jobId,
+          frames: [(path: 'f1.jpg', barPct: 0.1)],
+          outputPath: 'out.gif',
+        ),
+        -1,
+      );
+    },
+  );
 
   test('FrameMetrics mendeteksi letterbox simetris dengan benar', () {
     const letterbox = FrameMetrics(
@@ -84,43 +111,47 @@ void main() {
       }
     });
 
-    test('hanya memproses foto, melewati output yang sudah ada, dan memecah batch', () async {
-      final existingOut = File('${tempDir.path}${Platform.pathSeparator}img_existing_100.jpg')
-        ..writeAsBytesSync([1, 2, 3]);
-      final batches = <List<ThumbBatchPair>>[];
+    test(
+      'hanya memproses foto, melewati output yang sudah ada, dan memecah batch',
+      () async {
+        final existingOut = File(
+          '${tempDir.path}${Platform.pathSeparator}img_existing_100.jpg',
+        )..writeAsBytesSync([1, 2, 3]);
+        final batches = <List<ThumbBatchPair>>[];
 
-      final prewarmer = ThumbPrewarmer(
-        isEngineAvailable: () => true,
-        debounceDelay: Duration.zero,
-        batchSize: 2,
-        outputPathFor: (key) async =>
-            '${tempDir.path}${Platform.pathSeparator}$key.jpg',
-        inputPathFor: (asset) async => '/src/${asset.id}.jpg',
-        batchRunner: (pairs) async {
-          batches.add(pairs);
-          return pairs.length;
-        },
-      );
+        final prewarmer = ThumbPrewarmer(
+          isEngineAvailable: () => true,
+          debounceDelay: Duration.zero,
+          batchSize: 2,
+          outputPathFor: (key) async =>
+              '${tempDir.path}${Platform.pathSeparator}$key.jpg',
+          inputPathFor: (asset) async => '/src/${asset.id}.jpg',
+          batchRunner: (pairs) async {
+            batches.add(pairs);
+            return pairs.length;
+          },
+        );
 
-      prewarmer.schedule([
-        _makeAsset('img_existing', typeInt: 1),
-        _makeAsset('vid_skip', typeInt: 2),
-        _makeAsset('img_1', typeInt: 1),
-        _makeAsset('img_2', typeInt: 1),
-        _makeAsset('img_3', typeInt: 1),
-      ]);
+        prewarmer.schedule([
+          _makeAsset('img_existing', typeInt: 1),
+          _makeAsset('vid_skip', typeInt: 2),
+          _makeAsset('img_1', typeInt: 1),
+          _makeAsset('img_2', typeInt: 1),
+          _makeAsset('img_3', typeInt: 1),
+        ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      prewarmer.dispose();
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        prewarmer.dispose();
 
-      expect(existingOut.existsSync(), isTrue);
-      expect(batches.length, 2);
-      expect(batches[0].map((p) => p.inputPath).toList(), [
-        '/src/img_1.jpg',
-        '/src/img_2.jpg',
-      ]);
-      expect(batches[1].map((p) => p.inputPath).toList(), ['/src/img_3.jpg']);
-    });
+        expect(existingOut.existsSync(), isTrue);
+        expect(batches.length, 2);
+        expect(batches[0].map((p) => p.inputPath).toList(), [
+          '/src/img_1.jpg',
+          '/src/img_2.jpg',
+        ]);
+        expect(batches[1].map((p) => p.inputPath).toList(), ['/src/img_3.jpg']);
+      },
+    );
 
     test('berhenti saat pause() dipanggil sebelum batch berikutnya', () async {
       var calls = 0;

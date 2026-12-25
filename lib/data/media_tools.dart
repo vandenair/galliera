@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'media_edit.dart';
+import 'rust_bridge.dart';
+import 'video_export_effects.dart';
 
 /// Titik masuk FFmpeg untuk fitur edit/export nanti (trim, compress, thumbnail).
 class MediaTools {
@@ -288,6 +290,13 @@ abstract final class GifRenderer {
       "scale=w='if(gte(iw,ih),min($longSide,iw),-2)'"
       ":h='if(gte(iw,ih),-2,min($longSide,ih))':flags=lanczos";
 
+  /// Skala cepat untuk ekstraksi frame 4K -> 654 px (`fast_bilinear` jauh
+  /// lebih ringan di swscale ARM64 dibanding lanczos 36-tap tanpa perbedaan
+  /// berarti setelah kuantisasi GIF 255 warna).
+  static const _extractScale =
+      "scale=w='if(gte(iw,ih),min($longSide,iw),-2)'"
+      ":h='if(gte(iw,ih),-2,min($longSide,ih))':flags=fast_bilinear";
+
   /// Ambil frame `[start, start + length)` dari [inputPath] ke folder
   /// sementara (JPEG kualitas tinggi, [fps] per detik, sisi panjang
   /// [longSide]). Frame ke-i berada di waktu `start + i / fps`.
@@ -309,37 +318,60 @@ abstract final class GifRenderer {
       );
       await dir.create(recursive: true);
       job._directory = dir.path;
-      final error = await HwDecoder._execWithFallback(
-        run,
-        inputPath,
-        (decoder) => [
-          '-y',
-          ...HwDecoder.args(decoder),
-          '-ss',
-          _seconds(start),
-          '-t',
-          _seconds(length),
-          '-i',
+
+      // Pantau kesiapan file tiap 75 ms agar frame awal langsung masuk ke
+      // pratinjau tanpa menunggu interval callback onStatistics FFmpeg (~500 ms).
+      // Frame ke-(n+1) baru dianggap selesai ditulis bila file ke-(n+2) sudah ada.
+      final readyPoller = Timer.periodic(const Duration(milliseconds: 75), (_) {
+        if (run.cancelled) return;
+        var next = job.ready.value;
+        while (File(job.framePath(next + 1)).existsSync()) {
+          next++;
+        }
+        if (next > job.ready.value) job.ready.value = next;
+      });
+
+      final String? error;
+      try {
+        error = await HwDecoder._execWithFallback(
+          run,
           inputPath,
-          '-vf',
-          'fps=$fps,$_scale',
-          // Kualitas tinggi: frame ini juga sumber GIF akhir.
-          '-q:v',
-          '2',
-          '${dir.path}/f_%04d.jpg',
-        ],
-        onStatistics: (s) {
-          // Frame terakhir yang dilaporkan bisa masih ditulis.
-          final n = s.getVideoFrameNumber() - 1;
-          if (n > job.ready.value) job.ready.value = n;
-        },
-        beforeRetry: () async {
-          job.ready.value = 0;
-          await for (final f in dir.list()) {
-            await f.delete();
-          }
-        },
-      );
+          (decoder) => [
+            '-y',
+            ...HwDecoder.args(decoder),
+            '-ss',
+            _seconds(start),
+            '-t',
+            _seconds(length),
+            '-i',
+            inputPath,
+            '-an',
+            '-sn',
+            '-dn',
+            '-threads',
+            '0',
+            '-vf',
+            'fps=$fps,$_extractScale',
+            // Kualitas 4 cukup tajam untuk GIF 255 warna & ~45% lebih cepat/hemat RAM.
+            '-q:v',
+            '4',
+            '${dir.path}/f_%04d.jpg',
+          ],
+          onStatistics: (s) {
+            // Frame terakhir yang dilaporkan bisa masih ditulis.
+            final n = s.getVideoFrameNumber() - 1;
+            if (n > job.ready.value) job.ready.value = n;
+          },
+          beforeRetry: () async {
+            job.ready.value = 0;
+            await for (final f in dir.list()) {
+              await f.delete();
+            }
+          },
+        );
+      } finally {
+        readyPoller.cancel();
+      }
       if (error != null) {
         if (error.isNotEmpty) debugPrint('[GIF] ambil frame gagal: $error');
         return null;
@@ -365,46 +397,206 @@ abstract final class GifRenderer {
     return job;
   }
 
+  /// Bangun urutan indeks frame sesuai mode putar (`pingPong` tidak
+  /// menduplikasi frame titik balik).
+  static List<int> buildFrameSequence({
+    required int firstIndex,
+    required int count,
+    required GifPlayMode mode,
+  }) {
+    if (count <= 0) return const [];
+    final forward = [for (var i = 0; i < count; i++) firstIndex + i];
+    return switch (mode) {
+      GifPlayMode.forward => forward,
+      GifPlayMode.reverse => forward.reversed.toList(),
+      GifPlayMode.pingPong => [...forward, ...forward.reversed.skip(1)],
+    };
+  }
+
   /// Render GIF dari frame yang sudah diambil ([frames], index
   /// `[firstIndex, firstIndex + count)`), tanpa decode ulang video.
-  /// [videoFilter] opsional disisipkan sebelum `palettegen`/`paletteuse`
-  /// secara streaming per frame (`F9c-tsf`).
+  ///
+  /// Bila engine GIF Rust (`galliera_core` ABI >= 2) tersedia, render memakai
+  /// encoder streaming 2-pass Rust dengan kompresi delta inter-frame &
+  /// sub-rect crop hemat RAM. Jika tidak tersedia atau gagal tak terduga,
+  /// otomatis fallback ke FFmpeg.
   static GifRenderJob renderFromFrames({
     required GifFrameJob frames,
     required int firstIndex,
     required int count,
     required GifPlayMode mode,
     String? videoFilter,
+    List<double>? colorMatrix,
+    double Function(int frameIndex)? barPctAt,
     ValueChanged<double>? onProgress,
   }) {
     final run = _FfmpegRun();
-    final source = videoFilter != null && videoFilter.isNotEmpty
-        ? '[0:v]trim=end_frame=$count,setpts=N/($fps*TB),$videoFilter'
-        : '[0:v]trim=end_frame=$count,setpts=N/($fps*TB)';
-    return _render(
-      run: run,
-      label: 'frame',
-      mode: mode,
-      outputMs: count * 1000 ~/ fps,
-      onProgress: onProgress,
-      exec: (output, filter, onStatistics) => run.exec([
-        '-y',
-        '-framerate',
-        '$fps',
-        '-start_number',
-        '${firstIndex + 1}',
-        '-i',
-        '${frames._directory}/f_%04d.jpg',
-        '-filter_complex',
-        // Batasi frame input (bukan output: Keduanya ±2× frame).
-        filter(source),
-        '-map',
-        '[out]',
-        '-loop',
-        '0',
-        output,
-      ], onStatistics: onStatistics),
-    );
+    final outputMs = count * 1000 ~/ fps;
+    final useRust = RustBridge.instance.supportsGifEngine;
+
+    if (!useRust) {
+      final source = videoFilter != null && videoFilter.isNotEmpty
+          ? '[0:v]trim=end_frame=$count,setpts=N/($fps*TB),$videoFilter'
+          : '[0:v]trim=end_frame=$count,setpts=N/($fps*TB)';
+      return _render(
+        run: run,
+        label: 'frame',
+        mode: mode,
+        outputMs: outputMs,
+        onProgress: onProgress,
+        exec: (output, filter, onStatistics) => run.exec([
+          '-y',
+          '-framerate',
+          '$fps',
+          '-start_number',
+          '${firstIndex + 1}',
+          '-i',
+          '${frames._directory}/f_%04d.jpg',
+          '-filter_complex',
+          filter(source),
+          '-map',
+          '[out]',
+          '-loop',
+          '0',
+          output,
+        ], onStatistics: onStatistics),
+      );
+    }
+
+    final rustJobId = RustBridge.instance.nextGifJobId();
+    var cancelled = false;
+    final stopwatch = Stopwatch()..start();
+    final totalMs = outputMs * (mode == GifPlayMode.pingPong ? 2 : 1);
+
+    Future<String?> work() async {
+      final dir = await getTemporaryDirectory();
+      final output =
+          '${dir.path}/galliera_gif_${DateTime.now().microsecondsSinceEpoch}.gif';
+
+      final seq = buildFrameSequence(
+        firstIndex: firstIndex,
+        count: count,
+        mode: mode,
+      );
+      final specs = <GifFrameSpec>[
+        for (final idx in seq)
+          (
+            path: frames.framePath(idx),
+            barPct: (barPctAt?.call(idx) ?? 0.0).clamp(0.0, 0.45),
+          ),
+      ];
+
+      final rc = await RustBridge.instance.encodeGifFrames(
+        jobId: rustJobId,
+        frames: specs,
+        outputPath: output,
+        fps: fps,
+        maxLongSide: longSide,
+        colorMatrix: colorMatrix,
+        onProgress: onProgress,
+      );
+
+      if (rc == 1 && !cancelled && await File(output).exists()) {
+        if (kDebugMode) {
+          final size = await File(output).length();
+          debugPrint(
+            '[GIF-Rust] ${mode.name} ${longSide}px ${fps}fps '
+            '${outputMs}ms -> ${(size / 1024).toStringAsFixed(0)} KB '
+            'dalam ${stopwatch.elapsedMilliseconds} ms',
+          );
+        }
+        return output;
+      }
+
+      if (rc == 0 || cancelled) {
+        await _deleteQuietly(output);
+        return null;
+      }
+
+      // Fallback darurat ke FFmpeg jika Rust mengembalikan error tak terduga.
+      debugPrint('[GIF-Rust] gagal (rc=$rc), fallback ke FFmpeg');
+      await _deleteQuietly(output);
+      if (cancelled) return null;
+
+      String? tempCubePath;
+      try {
+        var effectiveFilter = videoFilter;
+        if ((effectiveFilter == null || effectiveFilter.isEmpty) &&
+            (colorMatrix != null || barPctAt != null)) {
+          if (colorMatrix != null && colorMatrix.length == 20) {
+            tempCubePath = await VideoExportEffects.writeTempCubeLut(
+              colorMatrix,
+            );
+          }
+          var barPct = 0.0;
+          if (barPctAt != null) {
+            for (var i = firstIndex; i < firstIndex + count; i++) {
+              final b = barPctAt(i);
+              if (b > barPct) barPct = b;
+            }
+          }
+          effectiveFilter = VideoExportEffects.buildCombinedVideoFilter(
+            cubeLutPath: tempCubePath,
+            burnCinematic: barPct > 0.001,
+            clipStart: Duration.zero,
+            clipEnd: Duration(milliseconds: outputMs),
+            manualCinematic: barPct > 0.001,
+            manualBarPct: barPct > 0.001 ? barPct : 0.10,
+          );
+        }
+        final source = effectiveFilter != null && effectiveFilter.isNotEmpty
+            ? '[0:v]trim=end_frame=$count,setpts=N/($fps*TB),$effectiveFilter'
+            : '[0:v]trim=end_frame=$count,setpts=N/($fps*TB)';
+        final error = await run.exec(
+          [
+            '-y',
+            '-framerate',
+            '$fps',
+            '-start_number',
+            '${firstIndex + 1}',
+            '-i',
+            '${frames._directory}/f_%04d.jpg',
+            '-filter_complex',
+            _filterGraph(source: source, mode: mode),
+            '-map',
+            '[out]',
+            '-loop',
+            '0',
+            output,
+          ],
+          onStatistics: (statistics) {
+            if (onProgress == null || totalMs <= 0) return;
+            onProgress((statistics.getTime() / totalMs).clamp(0.0, 1.0));
+          },
+        );
+        if (error == null) {
+          if (kDebugMode) {
+            final size = await File(output).length();
+            debugPrint(
+              '[GIF] fallback frame ${mode.name} ${longSide}px ${fps}fps '
+              '${outputMs}ms -> ${(size / 1024).toStringAsFixed(0)} KB '
+              'dalam ${stopwatch.elapsedMilliseconds} ms',
+            );
+          }
+          return output;
+        }
+        await _deleteQuietly(output);
+        if (error.isEmpty || cancelled) return null;
+        throw GifRenderException(error.trim());
+      } finally {
+        await _deleteQuietly(tempCubePath);
+      }
+    }
+
+    final result = work().catchError((Object e) {
+      if (e is GifRenderException) throw e;
+      throw GifRenderException(e.toString());
+    });
+    return GifRenderJob._(result, () async {
+      cancelled = true;
+      RustBridge.instance.cancelGifEncode(rustJobId);
+      await run.cancel();
+    });
   }
 
   /// Render bagian `[start, start + length)` langsung dari video (dipakai
@@ -741,10 +933,13 @@ abstract final class AudioExtractor {
       if (isAac) {
         error = await run.exec([
           '-y',
-          '-i', inputPath,
+          '-i',
+          inputPath,
           '-vn',
-          '-c:a', 'copy',
-          '-movflags', '+faststart',
+          '-c:a',
+          'copy',
+          '-movflags',
+          '+faststart',
           output,
         ], onStatistics: report);
         if (error != null && error.isNotEmpty && !run.cancelled) {
@@ -764,11 +959,15 @@ abstract final class AudioExtractor {
 
       error = await run.exec([
         '-y',
-        '-i', inputPath,
+        '-i',
+        inputPath,
         '-vn',
-        '-c:a', 'aac',
-        '-b:a', '192k',
-        '-movflags', '+faststart',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
         output,
       ], onStatistics: report);
 

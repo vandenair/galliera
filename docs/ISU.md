@@ -106,20 +106,6 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   untuk foto vertikal ekstrem; `cacheExtent` 1000/900; antrean
   *viewport-first*; `AlbumMemoryCache` LRU 8 album + skeleton MD3.
 
-### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori
-
-- **Jenis:** Performa · **Prioritas:** Rendah–Sedang (tergantung ukur) ·
-  **Status:** Terbuka
-- **Penyebab:** 6 detik × 15 fps = 90 `ui.Image` 654 px (±1 MB tiap frame,
-  ±90 MB). Pemutar preview memakai `Timer.periodic`, bukan vsync.
-- **Usulan (bila ukur menunjukkan tekanan memori):** decode preview pada
-  ukuran area tampil, atau simpan JPEG terkompresi dan decode bergiliran;
-  ticker vsync. Kode: `lib/features/gif/gif_editor_page.dart`.
-- **Ukur (15 Nov 2026, profile, video 4K):** puncak PSS 571 MB saat frame
-  diambil (+135 MB di atas pemutar), lalu turun ke ±435 MB (setara pemutar
-  terbuka) begitu preview siap; frame 0–3% > 16,7 ms. Tekanan memori hanya
-  sesaat. **Prioritas Rendah.**
-
 ### ISU-017 — Aplikasi berjalan 60 Hz di layar 90 Hz
 
 - **Jenis:** Performa · **Prioritas:** Rendah · **Status:** Terbuka (dipantau OEM)
@@ -175,6 +161,28 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   untuk video panjang, scrub langsung di preview, alur simpan → kirim).
 
 ## Selesai
+
+### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori
+
+- **Jenis:** Performa · **Status:** Selesai (`I3a-core`, 25 Des 2026, lolos uji HP)
+- **Penyebab:** 6 detik × 15 fps = 90 `ui.Image` 654 px (±1 MB tiap frame,
+  ±90 MB). Pemutar preview memakai `Timer.periodic`, bukan vsync.
+- **Solusi (`I3a-core`):**
+  - `GifSlidingFrameBuffer` (`lib/features/gif/gif_frame_buffer.dart`)
+    menyimpan bytes JPEG terkompresi di memori (~2–3 MB) dan hanya menahan
+    maks **4 `ui.Image`** preview (LRU dengan *pinned* frame aktif + prefetch
+    2 frame) serta ≤ **12** thumbnail strip kecil (`targetHeight: 112`).
+  - Pemutar preview beralih dari `Timer.periodic` ke **`Ticker` vsync**
+    (`SingleTickerProviderStateMixin`), mulus tanpa patah-patah.
+  - Pratinjau 4K instan sejak frame pertama (`initialPreviewBytes` dari
+    `_captureScreenPreview` pemutar), `HwDecoder` dipanaskan lebih awal,
+    ekstraksi 4K → 654 px memakai `fast_bilinear` + `-q:v 4` + `-threads 0`
+    + pemantau kesiapan file 75 ms.
+  - Render GIF dari frame memakai engine **2-pass streaming Rust**
+    (`rust/galliera_core/src/gif_engine.rs`, ABI `v2`: palet global 255 warna
+    + LUT RGB666 + Bayer 4×4 + delta transparency bebas *drift* + sub-rect
+    crop, mendukung matriks warna 4×5 & bar sinematik `#000000` murni) dengan
+    fallback otomatis ke FFmpeg.
 
 ### ISU-021 — Item di Sampah tetap tampil di album virtual / Favorit / Tag
 
