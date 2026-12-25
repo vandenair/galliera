@@ -14,6 +14,7 @@ import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../albums/album_card.dart';
+import '../cleaner/smart_cleaner_page.dart';
 import '../settings/settings_page.dart';
 import '../stories/stories_page.dart';
 import '../tags/tag_sheet.dart';
@@ -314,6 +315,20 @@ class ExplorePage extends StatelessWidget {
                   clipBehavior: Clip.antiAlias,
                   child: Column(
                     children: [
+                      ListTile(
+                        leading: const Icon(Symbols.cleaning_services_rounded),
+                        title: const Text('Pembersih Pintar'),
+                        subtitle: const Text(
+                          'Swipe-to-Clean · video besar, screenshot lama, foto mirip',
+                        ),
+                        trailing: const Icon(Symbols.chevron_right_rounded),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const SmartCleanerPage(),
+                          ),
+                        ),
+                      ),
+                      const Divider(indent: 56),
                       if (trash != null)
                         ListenableBuilder(
                           listenable: trash,

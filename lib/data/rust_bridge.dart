@@ -296,6 +296,59 @@ String? _runAnalyzePhotosInIsolate(
   }
 }
 
+// Top-level spawner agar closure yang dikirim ke `Isolate.run` tidak pernah
+// berbagi lexical `Context` dengan `this` (`RustBridge` / `DynamicLibrary`)
+// atau callback `onProgress` (`State` widget) yang tidak bisa dikirim lintas isolate.
+Future<int> _spawnBatchIsolate(
+  String payload,
+  int size,
+  int quality,
+  int maxThreads,
+) => Isolate.run(() => _runBatchInIsolate(payload, size, quality, maxThreads));
+
+Future<FrameMetrics?> _spawnAnalyzeFrameIsolate(Uint8List bytes) =>
+    Isolate.run(() => _runAnalyzeInIsolate(bytes));
+
+Future<int> _spawnProcessImageIsolate(
+  String inputPath,
+  String outputPath,
+  int maxLongSide,
+  int quality,
+  List<double>? colorMatrix,
+) => Isolate.run(
+  () => _runProcessImageInIsolate(
+    inputPath,
+    outputPath,
+    maxLongSide,
+    quality,
+    colorMatrix,
+  ),
+);
+
+Future<int> _spawnGifEncodeIsolate(
+  int jobId,
+  String spec,
+  String outputPath,
+  int fps,
+  int maxLongSide,
+  List<double>? colorMatrix,
+) => Isolate.run(
+  () => _runGifEncodeInIsolate(
+    jobId,
+    spec,
+    outputPath,
+    fps,
+    maxLongSide,
+    colorMatrix,
+  ),
+);
+
+Future<String?> _spawnAnalyzePhotosIsolate(
+  int jobId,
+  String payload,
+  int maxThreads,
+) => Isolate.run(() => _runAnalyzePhotosInIsolate(jobId, payload, maxThreads));
+
 /// Bridge FFI tipis ke library native Rust `libgalliera_core.so`.
 ///
 /// Library dibuka secara lazy hanya saat pertama kali diakses di Android,
@@ -312,6 +365,11 @@ class RustBridge {
   bool _attemptedLoad = false;
   int _gifJobCounter = 0;
   int _analysisJobCounter = 0;
+  String? _lastAnalysisError;
+
+  /// Ringkasan error terakhir dari `analyzePhotosBatch` (untuk diagnostik UI
+  /// pada build release tanpa logcat).
+  String? get lastAnalysisError => _lastAnalysisError;
 
   _AbiVersionDart? _abiVersionFn;
   _AddSmokeDart? _addSmokeFn;
@@ -443,7 +501,11 @@ class RustBridge {
     int maxThreads = 2,
     ValueChanged<double>? onProgress,
   }) async {
-    if (!supportsPhotoAnalysis) return null;
+    _lastAnalysisError = null;
+    if (!supportsPhotoAnalysis) {
+      _lastAnalysisError = 'ABI Rust < 3';
+      return null;
+    }
     if (paths.isEmpty) {
       onProgress?.call(1.0);
       return const [];
@@ -457,10 +519,11 @@ class RustBridge {
       });
     }
     try {
-      final raw = await Isolate.run(
-        () => _runAnalyzePhotosInIsolate(jobId, payload, maxThreads),
-      );
-      if (raw == null) return null;
+      final raw = await _spawnAnalyzePhotosIsolate(jobId, payload, maxThreads);
+      if (raw == null) {
+        _lastAnalysisError = 'Engine mengembalikan hasil kosong';
+        return null;
+      }
       onProgress?.call(1.0);
       final results = <PhotoVisualHash>[];
       for (final line in raw.split('\n')) {
@@ -487,7 +550,9 @@ class RustBridge {
         }
       }
       return results;
-    } catch (_) {
+    } catch (e) {
+      _lastAnalysisError = e.toString();
+      debugPrint('[RustBridge] analyzePhotosBatch gagal: $e');
       return null;
     } finally {
       progressTimer?.cancel();
@@ -499,7 +564,7 @@ class RustBridge {
   Future<FrameMetrics?> analyzeFrameBytes(Uint8List bytes) async {
     if (bytes.isEmpty || !isAvailable) return null;
     try {
-      return await Isolate.run(() => _runAnalyzeInIsolate(bytes));
+      return await _spawnAnalyzeFrameIsolate(bytes);
     } catch (_) {
       return null;
     }
@@ -524,14 +589,12 @@ class RustBridge {
         ? null
         : List<double>.unmodifiable(colorMatrix);
     try {
-      final rc = await Isolate.run(
-        () => _runProcessImageInIsolate(
-          inputPath,
-          outputPath,
-          maxLongSide,
-          quality,
-          matrixCopy,
-        ),
+      final rc = await _spawnProcessImageIsolate(
+        inputPath,
+        outputPath,
+        maxLongSide,
+        quality,
+        matrixCopy,
       );
       return rc == 1;
     } catch (_) {
@@ -588,19 +651,18 @@ class RustBridge {
       });
     }
     try {
-      final rc = await Isolate.run(
-        () => _runGifEncodeInIsolate(
-          jobId,
-          spec,
-          outputPath,
-          fps,
-          maxLongSide,
-          matrixCopy,
-        ),
+      final rc = await _spawnGifEncodeIsolate(
+        jobId,
+        spec,
+        outputPath,
+        fps,
+        maxLongSide,
+        matrixCopy,
       );
       if (rc == 1) onProgress?.call(1.0);
       return rc;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[RustBridge] encodeGifFrames gagal: $e');
       return -1;
     } finally {
       progressTimer?.cancel();
@@ -637,8 +699,11 @@ class RustBridge {
     final payload = buffer.toString();
     if (payload.isEmpty) return 0;
     try {
-      final result = await Isolate.run(
-        () => _runBatchInIsolate(payload, size, quality, maxThreads),
+      final result = await _spawnBatchIsolate(
+        payload,
+        size,
+        quality,
+        maxThreads,
       );
       return result > 0 ? result : 0;
     } catch (_) {

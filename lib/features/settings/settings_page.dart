@@ -14,6 +14,7 @@ import '../../data/media_trash.dart';
 import '../../models/date_section.dart';
 import '../../player/player_prefs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
+import '../cleaner/smart_cleaner_page.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
 import 'backup_flow.dart';
@@ -31,7 +32,8 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
   CacheStats? _cacheStats;
   bool _loadingCache = true;
   bool _clearingCache = false;
@@ -265,30 +267,29 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                           const SizedBox(height: AppSpacing.sm),
                           ValueListenableBuilder<int>(
                             valueListenable: controller.gridColumnsNotifier,
-                            builder: (context, cols, _) =>
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: SegmentedButton<int>(
-                                    showSelectedIcon: false,
-                                    segments: const [
-                                      ButtonSegment(
-                                        value: 3,
-                                        label: Text('3 kolom'),
-                                      ),
-                                      ButtonSegment(
-                                        value: 4,
-                                        label: Text('4 kolom'),
-                                      ),
-                                      ButtonSegment(
-                                        value: 5,
-                                        label: Text('5 kolom'),
-                                      ),
-                                    ],
-                                    selected: {cols.clamp(3, 5)},
-                                    onSelectionChanged: (s) =>
-                                        controller.setGridColumns(s.first),
+                            builder: (context, cols, _) => SizedBox(
+                              width: double.infinity,
+                              child: SegmentedButton<int>(
+                                showSelectedIcon: false,
+                                segments: const [
+                                  ButtonSegment(
+                                    value: 3,
+                                    label: Text('3 kolom'),
                                   ),
-                                ),
+                                  ButtonSegment(
+                                    value: 4,
+                                    label: Text('4 kolom'),
+                                  ),
+                                  ButtonSegment(
+                                    value: 5,
+                                    label: Text('5 kolom'),
+                                  ),
+                                ],
+                                selected: {cols.clamp(3, 5)},
+                                onSelectionChanged: (s) =>
+                                    controller.setGridColumns(s.first),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -502,6 +503,21 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                               )
                             : const Icon(Symbols.cleaning_services_rounded),
                         label: const Text('Bersihkan cache thumbnail'),
+                      ),
+                    ),
+                  ),
+                  const _SettingsDivider(),
+                  ListTile(
+                    leading: const Icon(Symbols.swipe_rounded),
+                    title: const Text('Pembersih Pintar (Swipe-to-Clean)'),
+                    subtitle: const Text(
+                      'Rapikan video besar, screenshot lama, serta foto mirip & buram',
+                    ),
+                    trailing: const Icon(Symbols.chevron_right_rounded),
+                    minTileHeight: 64,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const SmartCleanerPage(),
                       ),
                     ),
                   ),

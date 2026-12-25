@@ -124,8 +124,9 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
     - **`R7b-lib`** — Angkat pref grid/album/sampah ke Pengaturan, **Kelola `#Tag`**, **Detail ukuran** Mode Pilih Banyak, & **Urutkan album otomatis**
     - **`R7c-gvf`** — Angkat pref pemutar (`PlayerPrefs`: putar otomatis, Ambient, reset panduan gestur) & **Loop video default**
   - **`I3a-core`** — selesai & lolos uji HP (Mesin GIF streaming 2-pass & olah gambar SIMD Rust ABI `v2`, `GifSlidingFrameBuffer` maks 4 `ui.Image` + `Ticker` vsync, pratinjau 4K instan + ekstraksi `fast_bilinear`/`-q:v 4`, tutup `ISU-012`)
-  - **`I3b-core`** — diimplementasikan, belum di-commit (Engine `dHash`/`pHash` 64-bit & skor ketajaman paralel Rust ABI `v3`, *fault-tolerant* per file, `PhotoSimilarityService` *complete-linkage* anti *over-chaining*)
-- **Berikutnya:** commit **`I3b-core`** → **`I3c-core`** (enkripsi streaming Private Vault `F10a-lib`) / **`F10b-lib`** (UI Swipe-to-Clean) sesuai `docs/PRD.md`.
+  - **`I3b-core`** — selesai & lolos uji HP (`6d4ee55`, engine `dHash`/`pHash` 64-bit & skor ketajaman paralel Rust ABI `v3`, *fault-tolerant* + `catch_unwind` per file, `PhotoSimilarityService` *complete-linkage* anti *over-chaining*)
+  - **`F10b-lib`** — selesai & lolos uji HP (Pembersih Pintar *Swipe-to-Clean*: Video Besar > 200 MB, Screenshot Lama > 30 hari, Foto Mirip & Buram *on-demand* via `I3b-core`, antrean hapus *staging* `F4a`, *kept list* `SharedPreferences`, Album Virtual, *Undo* instan; plus fix *top-level* `Isolate.run` spawner di `RustBridge`)
+- **Berikutnya:** **`I3c-core`** (enkripsi streaming Private Vault `F10a-lib`) → **`F10a-lib`** / **`F10c-gvf`** sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 

@@ -281,7 +281,11 @@ pub fn analyze_photos_batch_inner(
         let analysis = if path.is_empty() {
             None
         } else {
-            analyze_photo_file(Path::new(path))
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                analyze_photo_file(Path::new(path))
+            }))
+            .ok()
+            .flatten()
         };
         let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
         let pct = ((finished * 1000) / total).min(1000) as i32;

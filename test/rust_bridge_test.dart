@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,30 @@ AssetEntity _makeAsset(String id, {int typeInt = 1, int modified = 100}) {
     height: 1080,
     modifiedDateSecond: modified,
   );
+}
+
+Future<String> _spawnTopLevelEcho(String value) =>
+    Isolate.run(() => 'ok:$value');
+
+class _UnsendableCaller {
+  final ReceivePort _port = ReceivePort();
+
+  Future<String> runWithProgressTimer(
+    String value,
+    void Function(double) onProgress,
+  ) async {
+    final timer = Timer.periodic(const Duration(milliseconds: 20), (_) {
+      // Menangkap `this` (memiliki ReceivePort yang unsendable) + `onProgress`.
+      if (!_port.isBroadcast) onProgress(0.5);
+    });
+    try {
+      return await _spawnTopLevelEcho(value);
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  void close() => _port.close();
 }
 
 void main() {
@@ -97,6 +122,16 @@ void main() {
     expect(PhotoVisualHash.parseHash64Hex('0xFF'), equals(0xff));
     expect(PhotoVisualHash.parseHash64Hex(''), equals(0));
   });
+
+  test(
+    'top-level Isolate.run spawner aman dari shared closure context unsendable',
+    () async {
+      final caller = _UnsendableCaller();
+      addTearDown(caller.close);
+      final out = await caller.runWithProgressTimer('galliera', (_) {});
+      expect(out, equals('ok:galliera'));
+    },
+  );
 
   test('FrameMetrics mendeteksi letterbox simetris dengan benar', () {
     const letterbox = FrameMetrics(
