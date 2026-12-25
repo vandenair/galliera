@@ -364,14 +364,11 @@ class _CropOverlayPainter extends CustomPainter {
       crop.bottom * size.height,
     );
     final full = Offset.zero & size;
-    canvas.drawPath(
-      Path.combine(
-        PathOperation.difference,
-        Path()..addRect(full),
-        Path()..addRect(r),
-      ),
-      Paint()..color = const Color(0x99000000),
-    );
+    final scrimPath = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(full)
+      ..addRect(r);
+    canvas.drawPath(scrimPath, Paint()..color = const Color(0x99000000));
     final thin = Paint()
       ..color = const Color(0x80FFFFFF)
       ..strokeWidth = 1;

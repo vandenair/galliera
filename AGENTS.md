@@ -114,9 +114,12 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
   - Fase 6 — **6A-1** Mode Sinematik (DB v8), **6A-2** Editor momen sinematik + deteksi letterbox Rust, **6B** Mode Kunci Video & Kecepatan Putar, **6C** Info teknis video / "Dipotong dari" / Ambil audio `.m4a`, **6D** Editor Video "CapCut Lite" (`zoomable_timeline`, fix `ISU-019`/`ISU-020`)
   - **R5** — Review Fase 6 (tata letak bilah atas pemutar portrait/landscape + judul 2,5 dtk, target sentuh 48 dp & reset zoom 1× Editor Video/Sinematik, perbaikan & optimasi performa filter tanggal album)
   - **F9** — **F9a** Menu `⋮` utilitas harian, **`F9b-gvf`** Filter Warna Pemutar GPU (`ColorFiltered`) + konvensi tag cakupan, **`F9c-tsf`** Ekspor klip/GIF dengan efek filter warna (`lut3d`) / bar sinematik (`drawbox`) opsional (default polos, auto-switch Cepat→Presisi), & **`F9d-xmf`** Personal Preset Sync (`color_presets` DB v12 + Backup I1 + Editor Foto ↔ Pemutar)
-  - **`R6a-core`** — Lifecycle `imageCache` anti-putih, `warmIndexInBackground` lebih awal, `preferredRefreshRate`, & fix lint Auto Backup (`backup_rules.xml` / `data_extraction_rules.xml`)
-  - **`R6b-lib`** — `imageCache` 750/128 MB, `ThumbnailCache` 1200, antrean *viewport-first*, placeholder tonal + fade-in khusus MediaStore, `cacheHeight`, `AlbumMemoryCache` LRU 8 album, feed instan `Terbaru`/`Video`, skeleton grid MD3, isolasi `gridColumnsNotifier` (tutup `ISU-011`)
-- **Berikutnya:** **`R6-tsf`** (polish Editor Foto) / **`R6-gvf`** (`0.25×` kecepatan putar), diikuti **`I3`** / **`F10`–`F12`** sesuai `docs/PRD.md`.
+  - **`R6`** — selesai penuh & lolos uji HP:
+    - **`R6a-core`** — Lifecycle `imageCache` anti-putih, `warmIndexInBackground` lebih awal, `preferredRefreshRate`, & fix lint Auto Backup (`backup_rules.xml` / `data_extraction_rules.xml`)
+    - **`R6b-lib`** — `imageCache` 750/128 MB, `ThumbnailCache` 1200, antrean *viewport-first*, placeholder tonal + fade-in khusus MediaStore, `cacheHeight`, `AlbumMemoryCache` LRU 8 album, feed instan `Terbaru`/`Video`, skeleton grid MD3, isolasi `gridColumnsNotifier` (tutup `ISU-011`)
+    - **`R6-gvf`** — Opsi kecepatan putar `0.25×` (`0.25×`–`2×`, target sentuh 48 dp, label anti-potong, guard `setRate`)
+    - **`R6-tsf`** — Audit performa & polish Editor Foto `5a` (isolasi `ListenableBuilder`, cache `ResizeImage`, batas riwayat 50 langkah, *evenOdd* overlay potong, tombol Bandingkan 48 dp, chip Atur tonal + ikon, aksesibilitas MD3)
+- **Berikutnya:** **`R7`** (`R7a-core` → `R7b-lib` → `R7c-gvf` Quick Wins hasil audit referensi), diikuti **`I3`** / **`F10`–`F12`** / **`F13+`** sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 

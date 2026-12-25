@@ -1,13 +1,13 @@
-/// Preset kecepatan putar video yang didukung pemutar (Tahap 6B).
-const List<double> kPlaybackRates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+/// Preset kecepatan putar video yang didukung pemutar (Tahap 6B, R6-gvf).
+const List<double> kPlaybackRates = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 /// Kecepatan putar bawaan.
 const double kDefaultPlaybackRate = 1.0;
 
 /// Format label kecepatan putar memakai tanda kali Unicode `×`.
 ///
-/// Preset dibulatkan ke representasi ringkas (`1×`, `2×`, `0.5×`, `0.75×`,
-/// `1.25×`, `1.5×`). Nilai di luar preset tetap diformat bersih hingga maks
+/// Preset dibulatkan ke representasi ringkas (`1×`, `2×`, `0.25×`, `0.5×`,
+/// `0.75×`, `1.25×`, `1.5×`). Nilai di luar preset tetap diformat bersih hingga maks
 /// 2 angka desimal tanpa nol berlebih di belakang.
 String formatPlaybackRate(double rate) {
   final normalized = normalizePlaybackRate(rate);

@@ -48,6 +48,8 @@ class PhotoRenderJob {
       await PhotoRenderer._channel.invokeMethod<void>('cancel');
     } on PlatformException catch (_) {}
   }
+
+  void dispose() => _progress.dispose();
 }
 
 /// Render hasil edit foto resolusi penuh di native (channel

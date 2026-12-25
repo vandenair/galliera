@@ -50,3 +50,6 @@ devtools_options.yaml
 # Rust build artifacts
 rust/**/target/
 android/app/src/main/jniLibs/**/libgalliera_core.so
+
+# Screenshot referensi lokal (audit UX)
+docs/references/

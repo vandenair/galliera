@@ -245,6 +245,8 @@ class PhotoEdit {
 
 /// Riwayat edit untuk undo/redo. [current] = keadaan yang tampil.
 class PhotoEditHistory extends ChangeNotifier {
+  static const int maxHistory = 50;
+
   final List<PhotoEdit> _states = [PhotoEdit.original];
   int _index = 0;
 
@@ -271,6 +273,9 @@ class PhotoEditHistory extends ChangeNotifier {
     _states
       ..removeRange(_index + 1, _states.length)
       ..add(edit);
+    if (_states.length > maxHistory) {
+      _states.removeRange(0, _states.length - maxHistory);
+    }
     _index = _states.length - 1;
     notifyListeners();
   }

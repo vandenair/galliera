@@ -404,7 +404,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   void _selectPlaybackRate(double rate) {
     HapticFeedback.selectionClick();
-    unawaited(widget.player.setRate(rate));
+    unawaited(
+      widget.player.setRate(rate).catchError((Object e) {
+        debugPrint('Atur kecepatan putar gagal: $e');
+      }),
+    );
     setState(() => _speedPickerOpen = false);
     _showModeToast(Symbols.speed_rounded, formatPlaybackRate(rate));
     _scheduleAutoHide();
@@ -1658,7 +1662,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                                   child: ConstrainedBox(
                                     constraints: const BoxConstraints(
                                       minWidth: 48,
-                                      minHeight: 40,
+                                      minHeight: 48,
                                     ),
                                     child: Center(
                                       child: Padding(
@@ -1667,6 +1671,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                                         ),
                                         child: Text(
                                           formatPlaybackRate(rate),
+                                          maxLines: 1,
+                                          softWrap: false,
                                           style: Theme.of(context)
                                               .textTheme
                                               .labelLarge
@@ -2245,7 +2251,7 @@ class _QuickMarkPill extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 40),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Row(
@@ -2255,6 +2261,8 @@ class _QuickMarkPill extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   label,
+                  maxLines: 1,
+                  softWrap: false,
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: foreground,
                     fontFeatures: const [ui.FontFeature.tabularFigures()],

@@ -53,12 +53,20 @@ class PhotoEditorPage extends StatefulWidget {
 
 class _PhotoEditorPageState extends State<PhotoEditorPage> {
   final PhotoEditHistory _history = PhotoEditHistory();
-  late final Future<File?> _file = widget.asset.file;
+  File? _resolvedFile;
+  bool _fileLoaded = false;
+
+  ImageProvider? _previewImage;
+  int _previewW = 0;
+  int _previewH = 0;
+
+  ImageProvider? _filterThumbImage;
+  int _filterThumbPx = 0;
 
   _EditorTab _tab = _EditorTab.filter;
   AdjustTool _tool = AdjustTool.brightness;
 
-  /// Tekan lama pratinjau = lihat foto asli.
+  /// Tekan lama pratinjau / tombol bandingkan = lihat foto asli.
   bool _comparing = false;
 
   PhotoRenderJob? _job;
@@ -105,20 +113,74 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   @override
   void initState() {
     super.initState();
-    _history.addListener(_onHistory);
+    unawaited(_resolveAssetFile());
+  }
+
+  Future<void> _resolveAssetFile() async {
+    File? file;
+    try {
+      file = await widget.asset.file;
+    } catch (e) {
+      debugPrint('[Editor foto] gagal memuat file: $e');
+    }
+    if (!mounted) return;
+    setState(() {
+      _resolvedFile = file;
+      _fileLoaded = true;
+      _previewImage = null;
+      _filterThumbImage = null;
+    });
+  }
+
+  ImageProvider? _ensurePreviewImage(Size screenPx) {
+    final file = _resolvedFile;
+    if (file == null) return null;
+    final w = screenPx.width.round().clamp(1, 8192);
+    final h = screenPx.height.round().clamp(1, 8192);
+    if (_previewImage == null || _previewW != w || _previewH != h) {
+      _previewW = w;
+      _previewH = h;
+      _previewImage = ResizeImage(
+        FileImage(file),
+        width: w,
+        height: h,
+        policy: ResizeImagePolicy.fit,
+      );
+    }
+    return _previewImage;
+  }
+
+  ImageProvider? _ensureFilterThumbImage(double dpr) {
+    final file = _resolvedFile;
+    if (file == null) return null;
+    final px = (_FilterStrip._size * dpr).round().clamp(1, 512);
+    if (_filterThumbImage == null || _filterThumbPx != px) {
+      _filterThumbPx = px;
+      _filterThumbImage = ResizeImage(
+        FileImage(file),
+        width: px,
+        height: px,
+        policy: ResizeImagePolicy.fit,
+      );
+    }
+    return _filterThumbImage;
   }
 
   @override
   void dispose() {
-    unawaited(_job?.cancel());
-    _history
-      ..removeListener(_onHistory)
-      ..dispose();
+    final activeJob = _job;
+    _job = null;
+    if (activeJob != null) {
+      unawaited(activeJob.cancel());
+      activeJob.dispose();
+    }
+    _history.dispose();
     super.dispose();
   }
 
-  void _onHistory() {
-    if (mounted) setState(() {});
+  void _retireJob(PhotoRenderJob job) {
+    if (_job == job) _job = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) => job.dispose());
   }
 
   // ---------------------------------------------------------------------------
@@ -152,7 +214,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       return;
     }
     if (!mounted) return;
-    setState(() => _job = null);
+    setState(() => _retireJob(job));
     if (job.status == PhotoRenderResult.cancelled) return;
     messenger
       ..hideCurrentSnackBar()
@@ -231,7 +293,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       return;
     }
     if (!mounted) return;
-    setState(() => _job = null);
+    setState(() => _retireJob(job));
     // Batal render / izin ditolak: tanpa pesan.
     if (job.status == PhotoRenderResult.cancelled ||
         result == MediaEditResult.denied) {
@@ -396,206 +458,277 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   }
 
   Widget _buildScaffold(BuildContext context) {
-    final dirty = !_edit.isOriginal;
-    return PopScope(
-      canPop: !dirty && !_busy,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _onPopBlocked();
-      },
-      child: Scaffold(
+    final scheme = Theme.of(context).colorScheme;
+    final scaffold = Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
         backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          leading: IconButton(
-            icon: const Icon(Symbols.close_rounded),
-            tooltip: 'Batal',
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'Urungkan',
-              icon: const Icon(Symbols.undo_rounded),
-              onPressed: _busy || !_history.canUndo ? null : _history.undo,
-            ),
-            IconButton(
-              tooltip: 'Ulangi',
-              icon: const Icon(Symbols.redo_rounded),
-              onPressed: _busy || !_history.canRedo ? null : _history.redo,
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Lainnya',
-              icon: const Icon(Symbols.more_vert_rounded),
-              enabled: !_busy,
-              onSelected: (value) {
-                if (value == 'reset') _resetAll();
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'reset',
-                  enabled: dirty,
-                  child: const Text('Reset semua'),
-                ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: AppSpacing.sm),
-              child: _SaveSplitButton(
-                enabled: !_busy && dirty,
-                canOverwrite: _overwriteFormat != null,
-                onSaveCopy: _save,
-                onOverwrite: _overwrite,
-              ),
-            ),
-          ],
+        foregroundColor: Colors.white,
+        leading: IconButton(
+          icon: const Icon(Symbols.close_rounded),
+          tooltip: 'Batal',
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
-        body: SafeArea(
-          top: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final preview = _buildPreview(context);
-              final controls = Column(
+        actions: [
+          ListenableBuilder(
+            listenable: _history,
+            builder: (context, _) {
+              final dirty = !_edit.isOriginal;
+              return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _busy ? _buildRenderPanel(context) : _buildToolPanel(context),
-                  _buildTabs(context),
-                ],
-              );
-              if (constraints.maxWidth > constraints.maxHeight) {
-                return Row(
-                  children: [
-                    Expanded(child: preview),
-                    SizedBox(
-                      width: 360,
-                      child: Center(
-                        child: SingleChildScrollView(child: controls),
+                  IconButton(
+                    tooltip: 'Urungkan',
+                    icon: const Icon(Symbols.undo_rounded),
+                    onPressed: _busy || !_history.canUndo ? null : _history.undo,
+                  ),
+                  IconButton(
+                    tooltip: 'Ulangi',
+                    icon: const Icon(Symbols.redo_rounded),
+                    onPressed: _busy || !_history.canRedo ? null : _history.redo,
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Lainnya',
+                    icon: const Icon(Symbols.more_vert_rounded),
+                    enabled: !_busy,
+                    onSelected: (value) {
+                      if (value == 'reset') _resetAll();
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'reset',
+                        enabled: dirty,
+                        child: const Text('Reset semua'),
                       ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.sm),
+                    child: _SaveSplitButton(
+                      enabled: !_busy && dirty,
+                      canOverwrite: _overwriteFormat != null,
+                      onSaveCopy: _save,
+                      onOverwrite: _overwrite,
                     ),
-                  ],
-                );
-              }
-              return Column(
-                children: [
-                  Expanded(child: preview),
-                  controls,
+                  ),
                 ],
               );
             },
           ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isLandscape = constraints.maxWidth > constraints.maxHeight;
+            final preview = _buildPreview(context);
+            final controls = DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                border: isLandscape
+                    ? Border(left: BorderSide(color: scheme.outlineVariant))
+                    : Border(top: BorderSide(color: scheme.outlineVariant)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _busy
+                      ? _buildRenderPanel(context)
+                      : ListenableBuilder(
+                          listenable: _history,
+                          builder: (context, _) => _buildToolPanel(context),
+                        ),
+                  _buildTabs(context),
+                ],
+              ),
+            );
+            if (isLandscape) {
+              return Row(
+                children: [
+                  Expanded(child: preview),
+                  SizedBox(
+                    width: 360,
+                    child: Center(
+                      child: SingleChildScrollView(child: controls),
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                Expanded(child: preview),
+                controls,
+              ],
+            );
+          },
         ),
       ),
+    );
+
+    return ListenableBuilder(
+      listenable: _history,
+      child: scaffold,
+      builder: (context, child) {
+        final dirty = !_edit.isOriginal;
+        return PopScope(
+          canPop: !dirty && !_busy,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _onPopBlocked();
+          },
+          child: child!,
+        );
+      },
     );
   }
 
   /// Foto seukuran layar (aturan performa #4) dengan matriks warna GPU.
   Widget _buildPreview(BuildContext context) {
+    if (!_fileLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
     final media = MediaQuery.of(context);
-    final screen = media.size * media.devicePixelRatio;
-    return FutureBuilder<File?>(
-      future: _file,
-      builder: (context, snapshot) {
-        final file = snapshot.data;
-        if (file == null) {
-          return snapshot.connectionState == ConnectionState.done
-              ? const Center(
-                  child: Text(
-                    'Foto tidak bisa dibuka',
-                    style: TextStyle(color: Colors.white),
+    final image = _ensurePreviewImage(media.size * media.devicePixelRatio);
+    if (image == null) {
+      return const Center(
+        child: Text(
+          'Foto tidak bisa dibuka',
+          style: TextStyle(color: Colors.white),
+        ),
+      );
+    }
+
+    final cropping = _tab == _EditorTab.crop && !_busy;
+    return RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: _history,
+        builder: (context, _) {
+          final edit = _edit;
+          final Widget photo;
+          if (_comparing) {
+            photo = Image(
+              image: image,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            );
+          } else if (cropping) {
+            photo = CropEditor(
+              image: image,
+              base: _baseSize,
+              geometry: edit.geometry,
+              matrix: edit.matrix,
+              onChanged: (g) => _history.preview(_edit.withGeometry(g)),
+              onChangeEnd: (g) => _history.commit(_edit.withGeometry(g)),
+            );
+          } else {
+            photo = CroppedPhoto(
+              image: image,
+              base: _baseSize,
+              geometry: edit.geometry,
+              matrix: edit.matrix,
+            );
+          }
+
+          return Semantics(
+            label: cropping
+                ? 'Kotak potong. Geser sudut untuk mengubah ukuran'
+                : 'Pratinjau. Tekan lama untuk melihat foto asli',
+            child: GestureDetector(
+              // Di tab Potong, geser = kotak potong (tanpa bandingkan).
+              onLongPressStart: cropping
+                  ? null
+                  : (_) {
+                      HapticFeedback.lightImpact();
+                      setState(() => _comparing = true);
+                    },
+              onLongPressEnd: cropping
+                  ? null
+                  : (_) => setState(() => _comparing = false),
+              onLongPressCancel: cropping
+                  ? null
+                  : () => setState(() => _comparing = false),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    child: photo,
                   ),
-                )
-              : const Center(child: CircularProgressIndicator());
-        }
-        final image = ResizeImage(
-          FileImage(file),
-          width: screen.width.round(),
-          height: screen.height.round(),
-          policy: ResizeImagePolicy.fit,
-        );
-        final edit = _edit;
-        final cropping = _tab == _EditorTab.crop && !_busy;
-        final Widget photo;
-        if (_comparing) {
-          photo = Image(
-            image: image,
-            fit: BoxFit.contain,
-            gaplessPlayback: true,
-          );
-        } else if (cropping) {
-          photo = CropEditor(
-            image: image,
-            base: _baseSize,
-            geometry: edit.geometry,
-            matrix: edit.matrix,
-            onChanged: (g) => _history.preview(_edit.withGeometry(g)),
-            onChangeEnd: (g) => _history.commit(_edit.withGeometry(g)),
-          );
-        } else {
-          photo = CroppedPhoto(
-            image: image,
-            base: _baseSize,
-            geometry: edit.geometry,
-            matrix: edit.matrix,
-          );
-        }
-        return Semantics(
-          label: cropping
-              ? 'Kotak potong. Geser sudut untuk mengubah ukuran'
-              : 'Pratinjau. Tekan lama untuk melihat foto asli',
-          child: GestureDetector(
-            // Di tab Potong, geser = kotak potong (tanpa bandingkan).
-            onLongPressStart: cropping
-                ? null
-                : (_) {
-                    HapticFeedback.lightImpact();
-                    setState(() => _comparing = true);
-                  },
-            onLongPressEnd: cropping
-                ? null
-                : (_) => setState(() => _comparing = false),
-            onLongPressCancel: cropping
-                ? null
-                : () => setState(() => _comparing = false),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: photo,
-                ),
-                if (_comparing)
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: AppSpacing.lg),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: const Color(0x99000000),
-                          borderRadius: BorderRadius.circular(AppRadius.sm),
-                        ),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: AppSpacing.md,
-                            vertical: AppSpacing.xs,
+                  if (_comparing)
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.lg),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color(0x99000000),
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
                           ),
-                          child: Text(
-                            'Asli',
-                            style: TextStyle(color: Colors.white),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.xs,
+                            ),
+                            child: Text(
+                              'Asli',
+                              style: TextStyle(color: Colors.white),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                  if (!edit.isOriginal && !_busy)
+                    Positioned(
+                      right: AppSpacing.md,
+                      bottom: AppSpacing.md,
+                      child: Semantics(
+                        button: true,
+                        label: 'Tahan untuk melihat foto asli',
+                        excludeSemantics: true,
+                        child: GestureDetector(
+                          onTapDown: (_) {
+                            HapticFeedback.lightImpact();
+                            setState(() => _comparing = true);
+                          },
+                          onTapUp: (_) => setState(() => _comparing = false),
+                          onTapCancel: () => setState(() => _comparing = false),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: _comparing
+                                  ? Theme.of(context).colorScheme.primary
+                                  : const Color(0x8C000000),
+                              shape: BoxShape.circle,
+                            ),
+                            child: SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: Icon(
+                                Symbols.compare_rounded,
+                                fill: _comparing ? 1 : 0,
+                                weight: _comparing ? 600 : 500,
+                                color: _comparing
+                                    ? Theme.of(context).colorScheme.onPrimary
+                                    : Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
   Widget _buildTabs(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return NavigationBar(
-      backgroundColor: Colors.black,
+      backgroundColor: scheme.surfaceContainerLow,
       height: 64,
       selectedIndex: _tab.index,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -604,14 +737,28 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
           : (i) => setState(() => _tab = _EditorTab.values[i]),
       destinations: const [
         NavigationDestination(
-          icon: Icon(Symbols.crop_rotate_rounded),
+          icon: Icon(Symbols.crop_rotate_rounded, weight: 500),
+          selectedIcon: Icon(
+            Symbols.crop_rotate_rounded,
+            fill: 1,
+            weight: 600,
+          ),
           label: 'Potong & Putar',
         ),
         NavigationDestination(
-          icon: Icon(Symbols.photo_filter_rounded),
+          icon: Icon(Symbols.photo_filter_rounded, weight: 500),
+          selectedIcon: Icon(
+            Symbols.photo_filter_rounded,
+            fill: 1,
+            weight: 600,
+          ),
           label: 'Filter',
         ),
-        NavigationDestination(icon: Icon(Symbols.tune_rounded), label: 'Atur'),
+        NavigationDestination(
+          icon: Icon(Symbols.tune_rounded, weight: 500),
+          selectedIcon: Icon(Symbols.tune_rounded, fill: 1, weight: 600),
+          label: 'Atur',
+        ),
       ],
     );
   }
@@ -650,6 +797,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                     label: Text(ratio.label),
                     selected: g.ratio == ratio,
                     showCheckmark: false,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
                     onSelected: (_) => _pickRatio(ratio),
                   ),
                 ),
@@ -712,6 +860,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
               onPressed: g.isIdentity && g.ratio == CropRatio.free
                   ? null
                   : () => _commitGeometry(PhotoGeometry.none),
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               child: const Text('Reset potong & putar'),
             ),
           ),
@@ -757,15 +906,26 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                     children: [
                       Text('Intensitas', style: theme.textTheme.bodyMedium),
                       Expanded(
-                        child: Slider(
-                          value: edit.intensity * 100,
-                          max: 100,
-                          label: '${(edit.intensity * 100).round()}',
-                          onChanged: (v) => _history.preview(
-                            edit.withIntensity((v.roundToDouble()) / 100),
-                          ),
-                          onChangeEnd: (v) => _history.commit(
-                            _edit.withIntensity(v.roundToDouble() / 100),
+                        child: GestureDetector(
+                          // Ketuk dua kali slider intensitas = kembali ke 100.
+                          onDoubleTap: (edit.intensity - 1).abs() < 1e-3
+                              ? null
+                              : () {
+                                  HapticFeedback.lightImpact();
+                                  _history.commit(_edit.withIntensity(1));
+                                },
+                          child: Slider(
+                            value: edit.intensity * 100,
+                            max: 100,
+                            label: '${(edit.intensity * 100).round()}',
+                            semanticFormatterCallback: (v) =>
+                                'Intensitas ${v.round()} persen',
+                            onChanged: (v) => _history.preview(
+                              edit.withIntensity((v.roundToDouble()) / 100),
+                            ),
+                            onChangeEnd: (v) => _history.commit(
+                              _edit.withIntensity(v.roundToDouble() / 100),
+                            ),
                           ),
                         ),
                       ),
@@ -791,7 +951,9 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
         ),
         Expanded(
           child: _FilterStrip(
-            file: _file,
+            image: _ensureFilterThumbImage(
+              MediaQuery.devicePixelRatioOf(context),
+            ),
             edit: edit,
             onPick: _pickFilter,
             onPickCustom: _pickCustomPreset,
@@ -801,6 +963,13 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       ],
     );
   }
+
+  static IconData _iconForTool(AdjustTool tool) => switch (tool) {
+    AdjustTool.brightness => Symbols.light_mode_rounded,
+    AdjustTool.contrast => Symbols.contrast_rounded,
+    AdjustTool.saturation => Symbols.water_drop_rounded,
+    AdjustTool.warmth => Symbols.thermostat_rounded,
+  };
 
   Widget _buildAdjustPanel(BuildContext context) {
     final theme = Theme.of(context);
@@ -816,24 +985,94 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             children: [
-              for (final tool in AdjustTool.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: AppSpacing.sm),
-                  child: GestureDetector(
-                    // Ketuk dua kali = reset alat ini.
-                    onDoubleTap: () => _resetTool(tool),
-                    child: ChoiceChip(
-                      label: Text(
-                        edit.valueOf(tool) == 0
-                            ? tool.label
-                            : '${tool.label} ${_signed(edit.valueOf(tool))}',
+              for (final tool in AdjustTool.values) ...[
+                Builder(
+                  builder: (context) {
+                    final toolVal = edit.valueOf(tool);
+                    final modified = toolVal != 0;
+                    final selected = tool == _tool;
+                    final bg = selected
+                        ? scheme.primaryContainer
+                        : scheme.surfaceContainerHigh;
+                    final fg = selected
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurface;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: AppSpacing.sm),
+                      child: Semantics(
+                        button: true,
+                        selected: selected,
+                        label: modified
+                            ? '${tool.label} ${_signed(toolVal)}'
+                            : tool.label,
+                        excludeSemantics: true,
+                        child: Material(
+                          color: bg,
+                          borderRadius: BorderRadius.circular(999),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => setState(() => _tool = tool),
+                            // Ketuk dua kali = reset alat ini.
+                            onDoubleTap: () => _resetTool(tool),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.md,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _iconForTool(tool),
+                                      size: 18,
+                                      fill: selected ? 1 : 0,
+                                      weight: selected ? 600 : 500,
+                                      color: fg,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      modified
+                                          ? '${tool.label} ${_signed(toolVal)}'
+                                          : tool.label,
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            color: fg,
+                                            fontWeight: selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            fontFeatures: modified
+                                                ? const [
+                                                    FontFeature.tabularFigures(),
+                                                  ]
+                                                : null,
+                                          ),
+                                    ),
+                                    if (modified && !selected) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          color: scheme.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                      selected: tool == _tool,
-                      showCheckmark: false,
-                      onSelected: (_) => setState(() => _tool = tool),
-                    ),
-                  ),
+                    );
+                  },
                 ),
+              ],
             ],
           ),
         ),
@@ -852,9 +1091,18 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                     max: 100,
                     divisions: 200,
                     label: _signed(value),
-                    onChanged: (v) => _history.preview(
-                      _edit.withAdjust(_tool, v.roundToDouble()),
-                    ),
+                    semanticFormatterCallback: (v) =>
+                        '${_tool.label} ${_signed(v)}',
+                    onChanged: (v) {
+                      final next = v.roundToDouble();
+                      if (value != 0 &&
+                          (next == 0 ||
+                              (value < 0 && next > 0) ||
+                              (value > 0 && next < 0))) {
+                        HapticFeedback.selectionClick();
+                      }
+                      _history.preview(_edit.withAdjust(_tool, next));
+                    },
                     onChangeEnd: (v) => _history.commit(
                       _edit.withAdjust(_tool, v.roundToDouble()),
                     ),
@@ -952,14 +1200,14 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
 /// 10 preset bawaan dengan satu decode gambar bersama.
 class _FilterStrip extends StatelessWidget {
   const _FilterStrip({
-    required this.file,
+    required this.image,
     required this.edit,
     required this.onPick,
     required this.onPickCustom,
     required this.onLongPressCustom,
   });
 
-  final Future<File?> file;
+  final ImageProvider? image;
   final PhotoEdit edit;
   final ValueChanged<PhotoFilter> onPick;
   final ValueChanged<ColorPreset> onPickCustom;
@@ -971,7 +1219,6 @@ class _FilterStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
     final presetStore = ColorPresetScope.maybeOf(context);
 
     Widget buildList(List<ColorPreset> customPresets) {
@@ -979,59 +1226,59 @@ class _FilterStrip extends StatelessWidget {
         (p) => p!.matches(edit),
         orElse: () => null,
       );
-      return FutureBuilder<File?>(
-        future: file,
-        builder: (context, snapshot) {
-          final f = snapshot.data;
-          final image = f == null
-              ? null
-              : ResizeImage(
-                  FileImage(f),
-                  width: (_size * dpr).round(),
-                  height: (_size * dpr).round(),
-                  policy: ResizeImagePolicy.fit,
-                );
-          return ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            children: [
-              if (customPresets.isNotEmpty) ...[
-                for (final preset in customPresets)
-                  _CustomPresetTile(
-                    preset: preset,
-                    image: image,
-                    selected: matchedCustom?.id == preset.id,
-                    onTap: () => onPickCustom(preset),
-                    onLongPress: () => onLongPressCustom(preset),
-                    size: _size,
-                    scheme: scheme,
-                    style: theme.textTheme.labelSmall,
-                  ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                    vertical: 14,
-                  ),
-                  child: SizedBox(
-                    width: 1,
-                    child: ColoredBox(color: Colors.white24),
+      return ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        children: [
+          if (customPresets.isNotEmpty) ...[
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.xs),
+                child: RotatedBox(
+                  quarterTurns: 3,
+                  child: Text(
+                    'Kustom',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      letterSpacing: 0.4,
+                    ),
                   ),
                 ),
-              ],
-              for (final filter in PhotoFilter.all)
-                _FilterTile(
-                  filter: filter,
-                  image: image,
-                  selected:
-                      matchedCustom == null && filter.id == edit.filterId,
-                  onTap: () => onPick(filter),
-                  size: _size,
-                  scheme: scheme,
-                  style: theme.textTheme.labelSmall,
-                ),
-            ],
-          );
-        },
+              ),
+            ),
+            for (final preset in customPresets)
+              _CustomPresetTile(
+                preset: preset,
+                image: image,
+                selected: matchedCustom?.id == preset.id,
+                onTap: () => onPickCustom(preset),
+                onLongPress: () => onLongPressCustom(preset),
+                size: _size,
+                scheme: scheme,
+                style: theme.textTheme.labelSmall,
+              ),
+            const Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: 14,
+              ),
+              child: SizedBox(
+                width: 1,
+                child: ColoredBox(color: Colors.white24),
+              ),
+            ),
+          ],
+          for (final filter in PhotoFilter.all)
+            _FilterTile(
+              filter: filter,
+              image: image,
+              selected: matchedCustom == null && filter.id == edit.filterId,
+              onTap: () => onPick(filter),
+              size: _size,
+              scheme: scheme,
+              style: theme.textTheme.labelSmall,
+            ),
+        ],
       );
     }
 
@@ -1341,6 +1588,7 @@ class _SaveSplitButton extends StatelessWidget {
           onPressed: enabled ? onSaveCopy : null,
           style: FilledButton.styleFrom(
             minimumSize: const Size(0, height),
+            tapTargetSize: MaterialTapTargetSize.padded,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             shape: const RoundedRectangleBorder(
               borderRadius: BorderRadius.horizontal(
@@ -1387,6 +1635,7 @@ class _SaveSplitButton extends StatelessWidget {
                 : null,
             style: FilledButton.styleFrom(
               minimumSize: const Size(height, height),
+              tapTargetSize: MaterialTapTargetSize.padded,
               padding: EdgeInsets.zero,
               shape: const RoundedRectangleBorder(
                 borderRadius: BorderRadius.horizontal(

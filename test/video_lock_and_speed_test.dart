@@ -5,11 +5,12 @@ import 'package:galliera/player/widgets/video_gesture_layer.dart';
 
 void main() {
   group('playback_rate helpers', () {
-    test('kPlaybackRates berisi 6 preset yang diharapkan', () {
-      expect(kPlaybackRates, [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]);
+    test('kPlaybackRates berisi 7 preset termasuk 0.25×', () {
+      expect(kPlaybackRates, [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0]);
     });
 
     test('formatPlaybackRate memformat semua preset dengan tanda ×', () {
+      expect(formatPlaybackRate(0.25), '0.25×');
       expect(formatPlaybackRate(0.5), '0.5×');
       expect(formatPlaybackRate(0.75), '0.75×');
       expect(formatPlaybackRate(1.0), '1×');
@@ -23,7 +24,9 @@ void main() {
       expect(normalizePlaybackRate(double.infinity), kDefaultPlaybackRate);
       expect(normalizePlaybackRate(0), kDefaultPlaybackRate);
       expect(normalizePlaybackRate(-1.5), kDefaultPlaybackRate);
-      expect(normalizePlaybackRate(0.1), 0.5);
+      expect(normalizePlaybackRate(0.1), 0.25);
+      expect(normalizePlaybackRate(0.35), 0.25);
+      expect(normalizePlaybackRate(0.4), 0.5);
       expect(normalizePlaybackRate(0.65), 0.75);
       expect(normalizePlaybackRate(1.1), 1.0);
       expect(normalizePlaybackRate(1.3), 1.25);
