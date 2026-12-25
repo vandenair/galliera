@@ -59,6 +59,20 @@ typedef _GifGetProgressDart = int Function();
 typedef _GifCancelNative = ffi.Void Function(ffi.Uint32);
 typedef _GifCancelDart = void Function(int);
 
+typedef _AnalyzePhotosBatchNative =
+    ffi.Pointer<Utf8> Function(ffi.Uint32, ffi.Pointer<Utf8>, ffi.Uint32);
+typedef _AnalyzePhotosBatchDart =
+    ffi.Pointer<Utf8> Function(int, ffi.Pointer<Utf8>, int);
+
+typedef _FreeStringNative = ffi.Void Function(ffi.Pointer<Utf8>);
+typedef _FreeStringDart = void Function(ffi.Pointer<Utf8>);
+
+typedef _AnalysisGetProgressNative = ffi.Int32 Function();
+typedef _AnalysisGetProgressDart = int Function();
+
+typedef _AnalysisCancelNative = ffi.Void Function(ffi.Uint32);
+typedef _AnalysisCancelDart = void Function(int);
+
 final class _NativeFrameMetrics extends ffi.Struct {
   @ffi.Int32()
   external int ok;
@@ -87,6 +101,54 @@ typedef ThumbBatchPair = ({String inputPath, String outputPath});
 /// Spesifikasi satu frame untuk encoder GIF Rust (`barPct`: tinggi bar hitam
 /// sinematik atas/bawah dalam rasio `0.0..0.45`).
 typedef GifFrameSpec = ({String path, double barPct});
+
+/// Hasil analisis visual satu foto dari engine Rust `galliera_core` (ABI >= 3).
+///
+/// Nilai [dHash] dan [pHash] di-*parse* sekali ke integer 64-bit agar
+/// perhitungan jarak Hamming saat klastering menggunakan operasi bitwise `^`
+/// tanpa *parse* hex berulang.
+@immutable
+class PhotoVisualHash {
+  const PhotoVisualHash({
+    required this.index,
+    required this.path,
+    required this.dHash,
+    required this.pHash,
+    required this.blurScore,
+  });
+
+  final int index;
+  final String path;
+  final int dHash;
+  final int pHash;
+  final double blurScore;
+
+  String get dHashHex => formatHash64Hex(dHash);
+  String get pHashHex => formatHash64Hex(pHash);
+
+  /// Parse string hex 64-bit (hingga 16 karakter) secara aman termasuk bit-63
+  /// (`0x8000000000000000`–`0xffffffffffffffff`) tanpa `FormatException`.
+  static int parseHash64Hex(String hex) {
+    var clean = hex.trim().toLowerCase();
+    if (clean.startsWith('0x')) clean = clean.substring(2);
+    if (clean.isEmpty) return 0;
+    final padded = clean.length >= 16
+        ? clean.substring(clean.length - 16)
+        : clean.padLeft(16, '0');
+    final hi = int.parse(padded.substring(0, 8), radix: 16);
+    final lo = int.parse(padded.substring(8, 16), radix: 16);
+    return (hi << 32) | lo;
+  }
+
+  /// Format integer 64-bit menjadi string hex 16 karakter *lowercase*.
+  /// Dipisah 2×32-bit karena `toRadixString(16)` di Dart VM tetap menambahkan
+  /// tanda `-` pada nilai dengan bit-63 menyala.
+  static String formatHash64Hex(int hash) {
+    final hi = ((hash >>> 32) & 0xffffffff).toRadixString(16).padLeft(8, '0');
+    final lo = (hash & 0xffffffff).toRadixString(16).padLeft(8, '0');
+    return '$hi$lo';
+  }
+}
 
 /// Statistik kecerahan (BT.709) dan persentase bar hitam letterbox satu frame.
 class FrameMetrics {
@@ -207,6 +269,33 @@ int _runGifEncodeInIsolate(
   }
 }
 
+String? _runAnalyzePhotosInIsolate(
+  int jobId,
+  String pathsPayload,
+  int maxThreads,
+) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final batchFn = lib
+      .lookupFunction<_AnalyzePhotosBatchNative, _AnalyzePhotosBatchDart>(
+        'galliera_core_analyze_photos_batch',
+      );
+  final freeFn = lib.lookupFunction<_FreeStringNative, _FreeStringDart>(
+    'galliera_core_free_string',
+  );
+  final inPtr = pathsPayload.toNativeUtf8();
+  try {
+    final resPtr = batchFn(jobId, inPtr, maxThreads);
+    if (resPtr == ffi.nullptr) return null;
+    try {
+      return resPtr.toDartString();
+    } finally {
+      freeFn(resPtr);
+    }
+  } finally {
+    calloc.free(inPtr);
+  }
+}
+
 /// Bridge FFI tipis ke library native Rust `libgalliera_core.so`.
 ///
 /// Library dibuka secara lazy hanya saat pertama kali diakses di Android,
@@ -222,11 +311,14 @@ class RustBridge {
   ffi.DynamicLibrary? _lib;
   bool _attemptedLoad = false;
   int _gifJobCounter = 0;
+  int _analysisJobCounter = 0;
 
   _AbiVersionDart? _abiVersionFn;
   _AddSmokeDart? _addSmokeFn;
   _GifGetProgressDart? _gifProgressFn;
   _GifCancelDart? _gifCancelFn;
+  _AnalysisGetProgressDart? _analysisProgressFn;
+  _AnalysisCancelDart? _analysisCancelFn;
 
   void _ensureLoaded() {
     if (_attemptedLoad) return;
@@ -253,6 +345,21 @@ class RustBridge {
         _gifProgressFn = null;
         _gifCancelFn = null;
       }
+      try {
+        _analysisProgressFn = lib
+            .lookupFunction<
+              _AnalysisGetProgressNative,
+              _AnalysisGetProgressDart
+            >('galliera_core_analysis_get_progress');
+        _analysisCancelFn = lib
+            .lookupFunction<_AnalysisCancelNative, _AnalysisCancelDart>(
+              'galliera_core_analysis_cancel',
+            );
+      } catch (_) {
+        // Tetap kompatibel bila .so versi ABI < 3 masih terpasang.
+        _analysisProgressFn = null;
+        _analysisCancelFn = null;
+      }
       _lib = lib;
     } catch (_) {
       _lib = null;
@@ -260,6 +367,8 @@ class RustBridge {
       _addSmokeFn = null;
       _gifProgressFn = null;
       _gifCancelFn = null;
+      _analysisProgressFn = null;
+      _analysisCancelFn = null;
     }
   }
 
@@ -273,6 +382,12 @@ class RustBridge {
   bool get supportsGifEngine {
     final ver = abiVersion();
     return ver != null && ver >= 2 && _gifCancelFn != null;
+  }
+
+  /// True jika engine analisis duplikat & buram Rust (ABI >= 3) tersedia.
+  bool get supportsPhotoAnalysis {
+    final ver = abiVersion();
+    return ver != null && ver >= 3 && _analysisCancelFn != null;
   }
 
   /// Versi ABI `galliera_core`, atau `null` bila library native tidak tersedia.
@@ -300,6 +415,83 @@ class RustBridge {
   void cancelGifEncode(int jobId) {
     _ensureLoaded();
     if (jobId > 0) _gifCancelFn?.call(jobId);
+  }
+
+  /// ID job analisis foto monotonik (mulai dari 1).
+  int nextAnalysisJobId() => ++_analysisJobCounter;
+
+  /// Progres batch analisis foto aktif (`0..1000`), atau `0` bila tak tersedia.
+  int getAnalysisProgress() {
+    _ensureLoaded();
+    return _analysisProgressFn?.call() ?? 0;
+  }
+
+  /// Batalkan job analisis foto Rust yang sedang berjalan di Isolate lain.
+  void cancelPhotoAnalysis(int jobId) {
+    _ensureLoaded();
+    if (jobId > 0) _analysisCancelFn?.call(jobId);
+  }
+
+  /// Hitung `dHash`, `pHash`, dan skor ketajaman (*Variance of Laplacian*)
+  /// untuk daftar path foto secara paralel di Rust (`rayon`).
+  ///
+  /// Mengembalikan `null` bila dibatalkan, Rust ABI < 3, atau error fatal.
+  /// File korup / tidak terbaca di dalam batch otomatis dilewati oleh Rust.
+  Future<List<PhotoVisualHash>?> analyzePhotosBatch({
+    required int jobId,
+    required List<String> paths,
+    int maxThreads = 2,
+    ValueChanged<double>? onProgress,
+  }) async {
+    if (!supportsPhotoAnalysis) return null;
+    if (paths.isEmpty) {
+      onProgress?.call(1.0);
+      return const [];
+    }
+
+    final payload = paths.map((p) => p.replaceAll('\n', '')).join('\n');
+    Timer? progressTimer;
+    if (onProgress != null) {
+      progressTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+        onProgress((getAnalysisProgress() / 1000.0).clamp(0.0, 1.0));
+      });
+    }
+    try {
+      final raw = await Isolate.run(
+        () => _runAnalyzePhotosInIsolate(jobId, payload, maxThreads),
+      );
+      if (raw == null) return null;
+      onProgress?.call(1.0);
+      final results = <PhotoVisualHash>[];
+      for (final line in raw.split('\n')) {
+        if (line.isEmpty) continue;
+        final parts = line.split('\t');
+        if (parts.length != 4) continue;
+        final idx = int.tryParse(parts[0]);
+        final blur = double.tryParse(parts[3]);
+        if (idx == null || blur == null || idx < 0 || idx >= paths.length) {
+          continue;
+        }
+        try {
+          results.add(
+            PhotoVisualHash(
+              index: idx,
+              path: paths[idx],
+              dHash: PhotoVisualHash.parseHash64Hex(parts[1]),
+              pHash: PhotoVisualHash.parseHash64Hex(parts[2]),
+              blurScore: blur,
+            ),
+          );
+        } on FormatException {
+          continue;
+        }
+      }
+      return results;
+    } catch (_) {
+      return null;
+    } finally {
+      progressTimer?.cancel();
+    }
   }
 
   /// Analisis luma & deteksi bar hitam letterbox pada bytes gambar di Isolate

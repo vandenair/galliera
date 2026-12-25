@@ -1,7 +1,8 @@
 mod gif_engine;
 mod image_ops;
+mod media_analysis;
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CStr, CString};
 use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
@@ -20,7 +21,7 @@ use rayon::ThreadPoolBuilder;
 /// Versi ABI publik `galliera_core` untuk verifikasi kompatibilitas FFI.
 #[no_mangle]
 pub extern "C" fn galliera_core_abi_version() -> u32 {
-    2
+    3
 }
 
 /// Fungsi smoke test FFI untuk memastikan jembatan Dart -> Rust berjalan.
@@ -411,6 +412,65 @@ pub extern "C" fn galliera_core_gif_cancel(job_id: u32) {
     gif_engine::cancel_job(job_id);
 }
 
+/// Analisis visual paralel (`dHash`, `pHash`, skor ketajaman) untuk daftar
+/// path foto dipisah `\n`. Mengembalikan pointer string UTF-8 TSV:
+/// `<idx>\t<dhash_hex>\t<phash_hex>\t<blur_score>\n`.
+///
+/// File yang gagal/korup/format tak didukung dilewati tanpa menggagalkan batch.
+/// Pointer non-null **wajib** dibebaskan lewat `galliera_core_free_string`.
+/// Mengembalikan null bila dibatalkan, argumen tidak valid, atau error fatal.
+#[no_mangle]
+pub extern "C" fn galliera_core_analyze_photos_batch(
+    job_id: u32,
+    paths_utf8: *const c_char,
+    max_threads: u32,
+) -> *mut c_char {
+    if paths_utf8.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(|| {
+        let paths = match unsafe { CStr::from_ptr(paths_utf8) }.to_str() {
+            Ok(s) => s,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let tsv = match media_analysis::analyze_photos_batch_inner(
+            job_id,
+            paths,
+            max_threads as usize,
+        ) {
+            Some(s) => s,
+            None => return std::ptr::null_mut(),
+        };
+        match CString::new(tsv) {
+            Ok(c) => c.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Bebaskan string hasil alokasi Rust (`galliera_core_analyze_photos_batch`).
+#[no_mangle]
+pub extern "C" fn galliera_core_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        unsafe {
+            drop(CString::from_raw(ptr));
+        }
+    }
+}
+
+/// Progres batch analisis foto terakhir dalam skala permil `0..=1000`.
+#[no_mangle]
+pub extern "C" fn galliera_core_analysis_get_progress() -> i32 {
+    media_analysis::get_analysis_progress_permille()
+}
+
+/// Batalkan job analisis foto yang sedang berjalan.
+#[no_mangle]
+pub extern "C" fn galliera_core_analysis_cancel(job_id: u32) {
+    media_analysis::cancel_analysis_job(job_id);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,8 +478,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn abi_version_is_two() {
-        assert_eq!(galliera_core_abi_version(), 2);
+    fn abi_version_is_three() {
+        assert_eq!(galliera_core_abi_version(), 3);
     }
 
     #[test]
@@ -754,6 +814,138 @@ mod tests {
         assert_eq!(rc_cancel, 0);
         assert!(!cancelled_gif.exists());
         assert!(!dir.join("cancelled.gif.tmp").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn photo_analysis_sharp_vs_blurry_and_hashes() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_analysis_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Pola papan catur tajam untuk menguji ketajaman vs blur.
+        let sharp = RgbImage::from_fn(256, 256, |x, y| {
+            let block = ((x / 16) + (y / 16)) % 2;
+            let v = if block == 0 { 230 } else { 25 };
+            image::Rgb([v, v, v])
+        });
+        let blurry = imageops::blur(&sharp, 4.5);
+
+        let sharp_path = dir.join("sharp.png");
+        let blurry_path = dir.join("blurry.png");
+        sharp.save(&sharp_path).unwrap();
+        blurry.save(&blurry_path).unwrap();
+
+        let a_sharp = media_analysis::analyze_photo_file(&sharp_path).unwrap();
+        let a_blurry = media_analysis::analyze_photo_file(&blurry_path).unwrap();
+        assert!(
+            a_sharp.blur_score > a_blurry.blur_score * 5.0,
+            "skor tajam ({}) harus jauh > buram ({})",
+            a_sharp.blur_score,
+            a_blurry.blur_score
+        );
+
+        // Gambar struktur diagonal yang diubah ukuran + sedikit lebih terang
+        // harus menghasilkan jarak Hamming kecil dibanding gambar struktur berbeda.
+        let base = RgbImage::from_fn(240, 180, |x, y| {
+            let r = ((x as u32 * 255) / 240) as u8;
+            let g = ((y as u32 * 255) / 180) as u8;
+            let b = if x > y { 210 } else { 35 };
+            image::Rgb([r, g, b])
+        });
+        let brighter_resized = {
+            let mut tmp = imageops::resize(&base, 120, 90, ImageFilterType::Triangle);
+            for px in tmp.pixels_mut() {
+                px[0] = px[0].saturating_add(18);
+                px[1] = px[1].saturating_add(12);
+                px[2] = px[2].saturating_add(10);
+            }
+            tmp
+        };
+        let different = RgbImage::from_fn(240, 180, |x, y| {
+            let stripe = (y / 12) % 2 == 0;
+            if stripe {
+                image::Rgb([20, 220 - ((x * 2) % 180) as u8, 240])
+            } else {
+                image::Rgb([220, 40, ((x + y) % 100) as u8])
+            }
+        });
+
+        let p_base = dir.join("base.png");
+        let p_sim = dir.join("similar.png");
+        let p_diff = dir.join("different.png");
+        base.save(&p_base).unwrap();
+        brighter_resized.save(&p_sim).unwrap();
+        different.save(&p_diff).unwrap();
+
+        let h_base = media_analysis::analyze_photo_file(&p_base).unwrap();
+        let h_sim = media_analysis::analyze_photo_file(&p_sim).unwrap();
+        let h_diff = media_analysis::analyze_photo_file(&p_diff).unwrap();
+
+        let d_sim = (h_base.dhash ^ h_sim.dhash).count_ones();
+        let p_sim_dist = (h_base.phash ^ h_sim.phash).count_ones();
+        let d_diff = (h_base.dhash ^ h_diff.dhash).count_ones();
+        let p_diff_dist = (h_base.phash ^ h_diff.phash).count_ones();
+
+        assert!(d_sim <= 8, "dHash similar terlalu jauh: {d_sim}");
+        assert!(p_sim_dist <= 8, "pHash similar terlalu jauh: {p_sim_dist}");
+        assert!(
+            d_diff >= 16 || p_diff_dist >= 16,
+            "hash gambar berbeda terlalu dekat: d={d_diff}, p={p_diff_dist}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn analyze_photos_batch_fault_tolerant_and_cancel() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_batch_analysis_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let ok1 = dir.join("ok1.png");
+        let ok2 = dir.join("ok2.jpg");
+        let corrupt = dir.join("corrupt.jpg");
+        let missing = dir.join("missing.png");
+
+        RgbImage::from_pixel(128, 128, image::Rgb([50, 100, 180])).save(&ok1).unwrap();
+        RgbImage::from_pixel(128, 128, image::Rgb([200, 80, 40])).save(&ok2).unwrap();
+        fs::write(&corrupt, b"bukan file gambar valid").unwrap();
+
+        let payload = format!(
+            "{}\n{}\n{}\n{}\n",
+            ok1.to_string_lossy(),
+            corrupt.to_string_lossy(),
+            missing.to_string_lossy(),
+            ok2.to_string_lossy()
+        );
+        let c_payload = CString::new(payload).unwrap();
+
+        let raw_ptr = galliera_core_analyze_photos_batch(301, c_payload.as_ptr(), 2);
+        assert!(!raw_ptr.is_null());
+        let output = unsafe { CStr::from_ptr(raw_ptr) }.to_str().unwrap().to_string();
+        galliera_core_free_string(raw_ptr);
+
+        assert_eq!(galliera_core_analysis_get_progress(), 1000);
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 2, "harus berisi 2 hasil valid, dapat: {output}");
+        assert!(lines[0].starts_with("0\t"));
+        assert!(lines[1].starts_with("3\t"));
+
+        // Uji pembatalan sebelum mulai -> return null.
+        galliera_core_analysis_cancel(404);
+        let cancelled_ptr = galliera_core_analyze_photos_batch(404, c_payload.as_ptr(), 2);
+        assert!(cancelled_ptr.is_null());
+
+        // free_string pada null pointer wajib aman.
+        galliera_core_free_string(std::ptr::null_mut());
 
         let _ = fs::remove_dir_all(&dir);
     }

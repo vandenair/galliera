@@ -19,8 +19,8 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu sebelum mengu
 - Ikon `material_symbols_icons` (Rounded, `weight: 500` default / `600` aksi utama, `opticalSize: 24`, `fill: 0` nonaktif → `1` aktif). Catatan: jangan mengubah ikon khusus yang diminta tetap (favorit, kamera, screenshot, GIF, klip, video, plus, search).
 - `photo_manager` (akses media), `media_kit` + `media_kit_video` (pemutar), `ffmpeg_kit_flutter_new_min_gpl` (GIF/klip cepat/thumbnail video), `Media3 Transformer` (klip presisi di Android native), `path_provider`, `permission_handler`, `shared_preferences`, `reorderable_grid`, `screen_brightness`, `flutter_volume_controller`.
 - Database lokal: `sqflite` (`galliera.db` **v12**, 17 tabel, 8 indeks, migrasi idempoten `IF NOT EXISTS` + backup `.db` pra-migrasi otomatis di `pre_migration_backups/`).
-- **Rust native (`rust/galliera_core`, ABI `v2`)**: diintegrasikan lewat `dart:ffi` + `ffi: ^2.1.3` + `cargo-ndk` (`scripts/build_rust_android.ps1` → `android/app/src/main/jniLibs/arm64-v8a/libgalliera_core.so`, toolchain Windows host `stable-x86_64-pc-windows-gnu`, NDK `28.2.13676358`).
-  - Fitur aktif: engine thumbnail paralel (`image`, `fast_image_resize`, `rayon`), analyzer luma/black-bar letterbox (`FrameMetrics`) untuk `VideoThumbs` & Fase 6, serta **`I3a-core`** mesin GIF streaming 2-pass (`gif`, `color_quant`, delta transparency + sub-rect crop, dukungan matriks warna 4×5 & bar sinematik) & olah gambar SIMD (`image_ops.rs`).
+- **Rust native (`rust/galliera_core`, ABI `v3`)**: diintegrasikan lewat `dart:ffi` + `ffi: ^2.1.3` + `cargo-ndk` (`scripts/build_rust_android.ps1` → `android/app/src/main/jniLibs/arm64-v8a/libgalliera_core.so`, toolchain Windows host `stable-x86_64-pc-windows-gnu`, NDK `28.2.13676358`).
+  - Fitur aktif: engine thumbnail paralel (`image`, `fast_image_resize`, `rayon`), analyzer luma/black-bar letterbox (`FrameMetrics`) untuk `VideoThumbs` & Fase 6, **`I3a-core`** mesin GIF streaming 2-pass (`gif`, `color_quant`, delta transparency + sub-rect crop, dukungan matriks warna 4×5 & bar sinematik) & olah gambar SIMD (`image_ops.rs`), serta **`I3b-core`** analisis visual paralel (`dHash`/`pHash` 64-bit + *Variance of Laplacian*, *fault-tolerant* per file) di `media_analysis.rs`.
 - State: `ChangeNotifier` (`GalleryController` + store lokal per fitur). Jangan menambah Riverpod/Bloc tanpa diminta.
 - Platform: hanya Android (`minSdk = 24`). Jangan menambah kode untuk iOS/web/desktop.
 
@@ -124,7 +124,8 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
     - **`R7b-lib`** — Angkat pref grid/album/sampah ke Pengaturan, **Kelola `#Tag`**, **Detail ukuran** Mode Pilih Banyak, & **Urutkan album otomatis**
     - **`R7c-gvf`** — Angkat pref pemutar (`PlayerPrefs`: putar otomatis, Ambient, reset panduan gestur) & **Loop video default**
   - **`I3a-core`** — selesai & lolos uji HP (Mesin GIF streaming 2-pass & olah gambar SIMD Rust ABI `v2`, `GifSlidingFrameBuffer` maks 4 `ui.Image` + `Ticker` vsync, pratinjau 4K instan + ekstraksi `fast_bilinear`/`-q:v 4`, tutup `ISU-012`)
-- **Berikutnya:** **`I3b-core`** (`pHash`/`dHash` & deteksi buram Rust untuk `F10b-lib`) / **`I3c-core`** (enkripsi streaming Private Vault `F10a-lib`) → **`F10`–`F14`** sesuai `docs/PRD.md`.
+  - **`I3b-core`** — diimplementasikan, belum di-commit (Engine `dHash`/`pHash` 64-bit & skor ketajaman paralel Rust ABI `v3`, *fault-tolerant* per file, `PhotoSimilarityService` *complete-linkage* anti *over-chaining*)
+- **Berikutnya:** commit **`I3b-core`** → **`I3c-core`** (enkripsi streaming Private Vault `F10a-lib`) / **`F10b-lib`** (UI Swipe-to-Clean) sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 

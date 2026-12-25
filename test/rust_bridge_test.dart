@@ -25,13 +25,25 @@ void main() {
       expect(Platform.isAndroid, isFalse);
       expect(RustBridge.instance.isAvailable, isFalse);
       expect(RustBridge.instance.supportsGifEngine, isFalse);
+      expect(RustBridge.instance.supportsPhotoAnalysis, isFalse);
       expect(RustBridge.instance.abiVersion(), isNull);
       expect(RustBridge.instance.addSmoke(2, 3), isNull);
       expect(RustBridge.instance.getGifProgress(), 0);
+      expect(RustBridge.instance.getAnalysisProgress(), 0);
       final jobId = RustBridge.instance.nextGifJobId();
       expect(jobId, greaterThan(0));
       expect(RustBridge.instance.nextGifJobId(), greaterThan(jobId));
+      final analysisJobId = RustBridge.instance.nextAnalysisJobId();
+      expect(analysisJobId, greaterThan(0));
+      expect(
+        RustBridge.instance.nextAnalysisJobId(),
+        greaterThan(analysisJobId),
+      );
       expect(() => RustBridge.instance.cancelGifEncode(jobId), returnsNormally);
+      expect(
+        () => RustBridge.instance.cancelPhotoAnalysis(analysisJobId),
+        returnsNormally,
+      );
       expect(
         await RustBridge.instance.generateThumbsBatch([
           (inputPath: 'a.jpg', outputPath: 'b.jpg'),
@@ -60,8 +72,31 @@ void main() {
         ),
         -1,
       );
+      expect(
+        await RustBridge.instance.analyzePhotosBatch(
+          jobId: analysisJobId,
+          paths: ['a.jpg', 'b.jpg'],
+        ),
+        isNull,
+      );
     },
   );
+
+  test('PhotoVisualHash.parseHash64Hex & formatHash64Hex aman 64-bit', () {
+    const samples = [
+      '0000000000000000',
+      '8000000000000000',
+      'ffffffffffffffff',
+      '0123456789abcdef',
+      'fedcba9876543210',
+    ];
+    for (final hex in samples) {
+      final parsed = PhotoVisualHash.parseHash64Hex(hex);
+      expect(PhotoVisualHash.formatHash64Hex(parsed), equals(hex));
+    }
+    expect(PhotoVisualHash.parseHash64Hex('0xFF'), equals(0xff));
+    expect(PhotoVisualHash.parseHash64Hex(''), equals(0));
+  });
 
   test('FrameMetrics mendeteksi letterbox simetris dengan benar', () {
     const letterbox = FrameMetrics(
