@@ -111,10 +111,23 @@ Uint8List _makeSqliteHeaderBytes(int userVersion, {int totalLength = 128}) {
 }
 
 void main() {
-  group('Audit skema & migrasi LocalDb (v1 -> v11)', () {
+  group('Audit skema & migrasi LocalDb (v1 -> v12)', () {
     test('seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah', () {
-      expect(LocalDb.version, 11);
-      expect(LocalDb.migrationVersions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      expect(LocalDb.version, 12);
+      expect(LocalDb.migrationVersions, [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+      ]);
     });
 
     test('seluruh DDL CREATE TABLE & CREATE INDEX memakai IF NOT EXISTS', () async {
@@ -135,7 +148,7 @@ void main() {
           if (sql.toUpperCase().contains('CREATE INDEX')) sql,
       ];
 
-      expect(createTables.length, 16);
+      expect(createTables.length, 17);
       for (final stmt in createTables) {
         expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
       }
@@ -145,7 +158,7 @@ void main() {
       }
     });
 
-    test('runMigrations berjalan bersih dari setiap versi awal 0..10 ke 11 & idempoten', () async {
+    test('runMigrations berjalan bersih dari setiap versi awal 0..11 ke 12 & idempoten', () async {
       for (var from = 0; from < LocalDb.version; from++) {
         final db = _RecordingDb();
         await LocalDb.runMigrations(db, from, LocalDb.version);
@@ -298,9 +311,39 @@ void main() {
       expect(payload.albumGroups, isEmpty);
       expect(payload.albumOrder, isEmpty);
       expect(payload.cinematicSegments, isEmpty);
+      expect(payload.colorPresets, isEmpty);
 
       final decoded = BackupPayload.decode(payload.encode());
       expect(decoded.favorites.single.assetKey, '42');
+      expect(decoded.colorPresets, isEmpty);
+    });
+
+    test('membaca tabel color_presets pada skema v12', () async {
+      final db = _RecordingDb(
+        existingTables: const {'color_presets'},
+        tableRows: const {
+          'color_presets': [
+            {
+              'id': 123,
+              'name': 'Senja',
+              'filter_id': 'hangat',
+              'filter_intensity': 0.8,
+              'brightness': 10.0,
+              'contrast': 15.0,
+              'saturation': -5.0,
+              'warmth': 20.0,
+              'created_at': 1700000000000,
+              'updated_at': 1700000001000,
+            },
+          ],
+        },
+      );
+
+      final payload = await LocalDb.buildPreMigrationPayload(db);
+      expect(payload.colorPresets.length, 1);
+      expect(payload.colorPresets.single.name, 'Senja');
+      expect(payload.colorPresets.single.filterId, 'hangat');
+      expect(payload.colorPresets.single.warmth, 20.0);
     });
 
     test('membaca seluruh tabel kurasi lokal pada skema v8', () async {

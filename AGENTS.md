@@ -18,7 +18,7 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu sebelum mengu
 - Font **Plus Jakarta Sans** (`assets/fonts/plus-jakarta-sans/`).
 - Ikon `material_symbols_icons` (Rounded, `weight: 500` default / `600` aksi utama, `opticalSize: 24`, `fill: 0` nonaktif → `1` aktif). Catatan: jangan mengubah ikon khusus yang diminta tetap (favorit, kamera, screenshot, GIF, klip, video, plus, search).
 - `photo_manager` (akses media), `media_kit` + `media_kit_video` (pemutar), `ffmpeg_kit_flutter_new_min_gpl` (GIF/klip cepat/thumbnail video), `Media3 Transformer` (klip presisi di Android native), `path_provider`, `permission_handler`, `shared_preferences`, `reorderable_grid`, `screen_brightness`, `flutter_volume_controller`.
-- Database lokal: `sqflite` (`galliera.db` **v11**, 16 tabel, 8 indeks, migrasi idempoten `IF NOT EXISTS` + backup `.db` pra-migrasi otomatis di `pre_migration_backups/`).
+- Database lokal: `sqflite` (`galliera.db` **v12**, 17 tabel, 8 indeks, migrasi idempoten `IF NOT EXISTS` + backup `.db` pra-migrasi otomatis di `pre_migration_backups/`).
 - **Rust native (`rust/galliera_core`)**: diintegrasikan lewat `dart:ffi` + `ffi: ^2.1.3` + `cargo-ndk` (`scripts/build_rust_android.ps1` → `android/app/src/main/jniLibs/arm64-v8a/libgalliera_core.so`, toolchain Windows host `stable-x86_64-pc-windows-gnu`, NDK `28.2.13676358`).
   - Fitur aktif: engine thumbnail paralel (`image`, `fast_image_resize`, `rayon`) & analyzer luma/black-bar letterbox (`FrameMetrics`) untuk `VideoThumbs` serta fondasi Fase 6.
 - State: `ChangeNotifier` (`GalleryController` + store lokal per fitur). Jangan menambah Riverpod/Bloc tanpa diminta.
@@ -33,7 +33,7 @@ lib/
   data/
     gallery_controller.dart          ← state + cache-first bootstrap + smart resume
     gallery_repository.dart          ← wrapper PhotoManager (pageSize 240)
-    local_db.dart                    ← galliera.db v11 (idempoten + pre-migration backup)
+    local_db.dart                    ← galliera.db v12 (idempoten + pre-migration backup)
     media_index_cache.dart           ← cache metadata 240 item terbaru di SQLite
     thumb_disk_cache.dart            ← cache disk grid_thumbs_v1 (maks 5000, Image.file sinkron)
     thumb_prewarmer.dart             ← idle pre-warmer latar belakang via Rust
@@ -44,6 +44,7 @@ lib/
     watch_progress_store.dart        ← progres tonton video >= 3 menit (Fase 8)
     album_sort_store.dart            ← urutan natural/manual per album (Fase 8)
     cinematic_store.dart             ← segmen Mode Sinematik (Fase 6)
+    color_preset_store.dart          ← preset warna kustom lintas foto/video (F9d-xmf)
     video_thumbs.dart                ← thumbnail pintar video (luma via Rust)
     media_tools.dart                 ← FFmpeg helper
   models/date_section.dart
@@ -112,10 +113,10 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
   - Selipan 2A–2C — Crate Rust `galliera_core`, parallel thumbnail engine + `ThumbPrewarmer`, `Image.file` sinkron, pixel/black-bar analyzer (`VideoThumbs` + fondasi Fase 6)
   - Fase 6 — **6A-1** Mode Sinematik (DB v8), **6A-2** Editor momen sinematik + deteksi letterbox Rust, **6B** Mode Kunci Video & Kecepatan Putar, **6C** Info teknis video / "Dipotong dari" / Ambil audio `.m4a`, **6D** Editor Video "CapCut Lite" (`zoomable_timeline`, fix `ISU-019`/`ISU-020`)
   - **R5** — Review Fase 6 (tata letak bilah atas pemutar portrait/landscape + judul 2,5 dtk, target sentuh 48 dp & reset zoom 1× Editor Video/Sinematik, perbaikan & optimasi performa filter tanggal album)
-  - **F9** (bagian 1–3) — **F9a** Menu `⋮` utilitas harian, **`F9b-gvf`** Filter Warna Pemutar GPU (`ColorFiltered`) + konvensi tag cakupan, & **`F9c-tsf`** Ekspor klip/GIF dengan efek filter warna (`lut3d`) / bar sinematik (`drawbox`) opsional (default polos, auto-switch Cepat→Presisi)
+  - **F9** — **F9a** Menu `⋮` utilitas harian, **`F9b-gvf`** Filter Warna Pemutar GPU (`ColorFiltered`) + konvensi tag cakupan, **`F9c-tsf`** Ekspor klip/GIF dengan efek filter warna (`lut3d`) / bar sinematik (`drawbox`) opsional (default polos, auto-switch Cepat→Presisi), & **`F9d-xmf`** Personal Preset Sync (`color_presets` DB v12 + Backup I1 + Editor Foto ↔ Pemutar)
   - **`R6a-core`** — Lifecycle `imageCache` anti-putih, `warmIndexInBackground` lebih awal, `preferredRefreshRate`, & fix lint Auto Backup (`backup_rules.xml` / `data_extraction_rules.xml`)
   - **`R6b-lib`** — `imageCache` 750/128 MB, `ThumbnailCache` 1200, antrean *viewport-first*, placeholder tonal + fade-in khusus MediaStore, `cacheHeight`, `AlbumMemoryCache` LRU 8 album, feed instan `Terbaru`/`Video`, skeleton grid MD3, isolasi `gridColumnsNotifier` (tutup `ISU-011`)
-- **Berikutnya:** **`F9d-xmf`** (`Personal Preset Sync`: DB v12 `color_presets` + Backup I1 + Editor Foto ↔ Pemutar), diikuti `R6-tsf`/`R6-gvf` / `I3` / `F10`–`F12` sesuai `docs/PRD.md`.
+- **Berikutnya:** **`R6-tsf`** (polish Editor Foto) / **`R6-gvf`** (`0.25×` kecepatan putar), diikuti **`I3`** / **`F10`–`F12`** sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 

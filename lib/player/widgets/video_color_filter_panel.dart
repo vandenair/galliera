@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/color_preset_store.dart';
 import '../../editor/color_filters.dart';
 import '../../editor/photo_edit_state.dart';
 
@@ -37,6 +38,11 @@ class _VideoColorFilterPanelState extends State<VideoColorFilterPanel> {
     widget.colorEdit.value = filter.isNone
         ? current.withFilter(PhotoFilter.none.id).withIntensity(1)
         : current.withFilter(filter.id);
+  }
+
+  void _selectCustomPreset(ColorPreset preset) {
+    HapticFeedback.selectionClick();
+    widget.colorEdit.value = preset.toPhotoEdit();
   }
 
   void _resetAll() {
@@ -159,60 +165,84 @@ class _VideoColorFilterPanelState extends State<VideoColorFilterPanel> {
     Color primary,
   ) {
     final labelStyle = Theme.of(context).textTheme.labelMedium;
+    final presetStore = ColorPresetScope.maybeOf(context);
     final showIntensity = !edit.filter.isNone;
+
+    Widget buildPresetRow(List<ColorPreset> customPresets) {
+      final matchedCustom = customPresets.cast<ColorPreset?>().firstWhere(
+        (p) => p!.matches(edit),
+        orElse: () => null,
+      );
+      return SizedBox(
+        height: 48,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            if (customPresets.isNotEmpty) ...[
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text(
+                    'Kustom',
+                    style: labelStyle?.copyWith(color: Colors.white54),
+                  ),
+                ),
+              ),
+              for (var i = 0; i < customPresets.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                _buildCustomPresetPill(
+                  customPresets[i],
+                  selected: matchedCustom?.id == customPresets[i].id,
+                  primary: primary,
+                  labelStyle: labelStyle,
+                ),
+              ],
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Container(
+                    width: 1,
+                    height: 22,
+                    color: Colors.white24,
+                  ),
+                ),
+              ),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text(
+                    'Bawaan',
+                    style: labelStyle?.copyWith(color: Colors.white54),
+                  ),
+                ),
+              ),
+            ],
+            for (var i = 0; i < PhotoFilter.all.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              _buildBuiltInPresetPill(
+                PhotoFilter.all[i],
+                selected:
+                    matchedCustom == null &&
+                    edit.filterId == PhotoFilter.all[i].id,
+                primary: primary,
+                labelStyle: labelStyle,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          height: 48,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: PhotoFilter.all.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, index) {
-              final filter = PhotoFilter.all[index];
-              final selected = edit.filterId == filter.id;
-              return Center(
-                child: Semantics(
-                  button: true,
-                  selected: selected,
-                  label: 'Filter ${filter.name}',
-                  excludeSemantics: true,
-                  child: Material(
-                    color: selected
-                        ? primary
-                        : Colors.white.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => _selectPreset(filter),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 48,
-                          minHeight: 48,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          child: Center(
-                            child: Text(
-                              filter.name,
-                              style: labelStyle?.copyWith(
-                                color: Colors.white,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
+        if (presetStore == null)
+          buildPresetRow(const [])
+        else
+          ListenableBuilder(
+            listenable: presetStore,
+            builder: (context, _) => buildPresetRow(presetStore.presets),
           ),
-        ),
         if (showIntensity) ...[
           const SizedBox(height: 2),
           SizedBox(
@@ -252,6 +282,96 @@ class _VideoColorFilterPanelState extends State<VideoColorFilterPanel> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildCustomPresetPill(
+    ColorPreset preset, {
+    required bool selected,
+    required Color primary,
+    required TextStyle? labelStyle,
+  }) {
+    return Center(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'Preset kustom ${preset.name}',
+        excludeSemantics: true,
+        child: Material(
+          color: selected ? primary : Colors.white.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _selectCustomPreset(preset),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Symbols.bookmark_rounded,
+                      size: 16,
+                      fill: 1,
+                      color: selected ? Colors.white : Colors.white70,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      preset.name,
+                      style: labelStyle?.copyWith(
+                        color: Colors.white,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBuiltInPresetPill(
+    PhotoFilter filter, {
+    required bool selected,
+    required Color primary,
+    required TextStyle? labelStyle,
+  }) {
+    return Center(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'Filter ${filter.name}',
+        excludeSemantics: true,
+        child: Material(
+          color: selected ? primary : Colors.white.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _selectPreset(filter),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Center(
+                  child: Text(
+                    filter.name,
+                    style: labelStyle?.copyWith(
+                      color: Colors.white,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

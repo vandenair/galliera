@@ -8,10 +8,12 @@ import 'album_group_store.dart';
 import 'backup_codec.dart';
 import 'backup_saf.dart';
 import 'cinematic_store.dart';
+import 'color_preset_store.dart';
 import 'favorites_store.dart';
 import 'local_db.dart';
 import 'tag_store.dart';
 import 'virtual_album_store.dart';
+import '../editor/color_filters.dart';
 
 /// Ringkasan hasil pemulihan cadangan JSON.
 @immutable
@@ -25,6 +27,7 @@ class BackupRestoreSummary {
     required this.albumGroupsRestored,
     required this.orderEntriesRestored,
     required this.cinematicSegmentsRestored,
+    this.colorPresetsRestored = 0,
   });
 
   final int matchedItems;
@@ -35,6 +38,7 @@ class BackupRestoreSummary {
   final int albumGroupsRestored;
   final int orderEntriesRestored;
   final int cinematicSegmentsRestored;
+  final int colorPresetsRestored;
 
   /// Ringkasan utama sesuai PRD: "182 dari 190 item ditemukan".
   String get summaryLine => '$matchedItems dari $totalItems item ditemukan';
@@ -43,9 +47,10 @@ class BackupRestoreSummary {
 /// Servis backup & pulihkan kurasi lokal (I1).
 ///
 /// - Menyimpan lokasi folder SAF sekali di `SharedPreferences`.
-/// - Mendengarkan perubahan album virtual, grup, urutan, tag, favorit, dan
-///   segmen sinematik lalu mengekspor JSON v1 otomatis setelah debounce 10 dtk
-///   (maks 3 versi terakhir dikelola di native `BackupSafHandler`).
+/// - Mendengarkan perubahan album virtual, grup, urutan, tag, favorit,
+///   segmen sinematik, dan preset warna kustom lalu mengekspor JSON v1
+///   otomatis setelah debounce 10 dtk (maks 3 versi terakhir dikelola di
+///   native `BackupSafHandler`).
 /// - Memulihkan JSON lewat pencocokan berlapis terhadap MediaStore lalu
 ///   memuat ulang seluruh store.
 class BackupService extends ChangeNotifier {
@@ -56,6 +61,7 @@ class BackupService extends ChangeNotifier {
     required VirtualAlbumStore virtualAlbums,
     required AlbumGroupStore groups,
     required CinematicStore cinematic,
+    ColorPresetStore? colorPresets,
     BackupSafBackend saf = const MethodChannelBackupSaf(),
     Duration debounceDuration = const Duration(seconds: 10),
   }) : _db = db,
@@ -64,6 +70,7 @@ class BackupService extends ChangeNotifier {
        _virtualAlbums = virtualAlbums,
        _groups = groups,
        _cinematic = cinematic,
+       _colorPresets = colorPresets,
        _saf = saf,
        _debounceDuration = debounceDuration;
 
@@ -79,6 +86,7 @@ class BackupService extends ChangeNotifier {
   final VirtualAlbumStore _virtualAlbums;
   final AlbumGroupStore _groups;
   final CinematicStore _cinematic;
+  final ColorPresetStore? _colorPresets;
   final BackupSafBackend _saf;
   final Duration _debounceDuration;
 
@@ -115,7 +123,8 @@ class BackupService extends ChangeNotifier {
       _virtualAlbums.albums.isEmpty &&
       _groups.groups.isEmpty &&
       _groups.orderCount == 0 &&
-      !_cinematic.hasAny;
+      !_cinematic.hasAny &&
+      (_colorPresets?.isEmpty ?? true);
 
   /// Kartu "Punya cadangan Galliera? Pulihkan" tampil saat instal baru &
   /// DB lokal kosong, selama belum ditutup pengguna dan belum pernah backup.
@@ -167,6 +176,7 @@ class BackupService extends ChangeNotifier {
     _virtualAlbums.addListener(_onStoreChanged);
     _groups.addListener(_onStoreChanged);
     _cinematic.addListener(_onStoreChanged);
+    _colorPresets?.addListener(_onStoreChanged);
   }
 
   void _onStoreChanged() {
@@ -306,6 +316,7 @@ class BackupService extends ChangeNotifier {
       var albumGroupsRestored = 0;
       var orderEntriesRestored = 0;
       var cinematicSegmentsRestored = 0;
+      var colorPresetsRestored = 0;
 
       final db = await _db.database;
       await db.transaction((txn) async {
@@ -452,6 +463,61 @@ class BackupService extends ChangeNotifier {
           });
           cinematicSegmentsRestored++;
         }
+
+        // 7. Preset warna kustom (F9d-xmf: gabung tanpa menghapus preset lokal)
+        if (payload.colorPresets.isNotEmpty) {
+          final existingPresets = await txn.query('color_presets');
+          final existingByLowerName = <String>{
+            for (final row in existingPresets)
+              ((row['name'] as String?) ?? '').trim().toLowerCase(),
+          };
+          final builtInLowerNames = <String>{
+            for (final f in PhotoFilter.all) f.name.toLowerCase(),
+          };
+          final existingIds = <int>{};
+          var maxId = 0;
+          for (final row in existingPresets) {
+            final id = (row['id'] as num?)?.toInt();
+            if (id != null) {
+              existingIds.add(id);
+              if (id > maxId) maxId = id;
+            }
+          }
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          for (final preset in payload.colorPresets) {
+            final trimmed = preset.name.trim();
+            if (trimmed.isEmpty ||
+                trimmed.length > ColorPresetStore.maxNameLength) {
+              continue;
+            }
+            final lower = trimmed.toLowerCase();
+            if (builtInLowerNames.contains(lower) ||
+                existingByLowerName.contains(lower)) {
+              continue;
+            }
+            var targetId = preset.id > 0 ? preset.id : ++maxId;
+            if (existingIds.contains(targetId)) {
+              targetId = maxId < nowMs ? nowMs : maxId + 1;
+            }
+            if (targetId > maxId) maxId = targetId;
+            existingIds.add(targetId);
+            existingByLowerName.add(lower);
+
+            await txn.insert('color_presets', {
+              'id': targetId,
+              'name': trimmed,
+              'filter_id': PhotoFilter.byId(preset.filterId).id,
+              'filter_intensity': preset.filterIntensity.clamp(0.0, 1.0),
+              'brightness': preset.brightness.clamp(-100.0, 100.0),
+              'contrast': preset.contrast.clamp(-100.0, 100.0),
+              'saturation': preset.saturation.clamp(-100.0, 100.0),
+              'warmth': preset.warmth.clamp(-100.0, 100.0),
+              'created_at': preset.createdAt > 0 ? preset.createdAt : nowMs,
+              'updated_at': preset.updatedAt > 0 ? preset.updatedAt : nowMs,
+            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            colorPresetsRestored++;
+          }
+        }
       });
 
       // Muat ulang seluruh store dari DB.
@@ -461,6 +527,7 @@ class BackupService extends ChangeNotifier {
         _virtualAlbums.reload(),
         _groups.reload(),
         _cinematic.reload(),
+        if (_colorPresets != null) _colorPresets.reload(),
       ]);
 
       _promptDismissed = true;
@@ -479,6 +546,7 @@ class BackupService extends ChangeNotifier {
         albumGroupsRestored: albumGroupsRestored,
         orderEntriesRestored: orderEntriesRestored,
         cinematicSegmentsRestored: cinematicSegmentsRestored,
+        colorPresetsRestored: colorPresetsRestored,
       );
     } finally {
       _restoring = false;
@@ -593,6 +661,25 @@ class BackupService extends ChangeNotifier {
           ),
     ];
 
+    final sortedPresets = (_colorPresets?.presets ?? const <ColorPreset>[])
+        .toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
+    final colorPresets = [
+      for (final p in sortedPresets)
+        BackupColorPreset(
+          id: p.id,
+          name: p.name,
+          filterId: p.filterId,
+          filterIntensity: p.filterIntensity,
+          brightness: p.brightness,
+          contrast: p.contrast,
+          saturation: p.saturation,
+          warmth: p.warmth,
+          createdAt: p.createdAt,
+          updatedAt: p.updatedAt,
+        ),
+    ];
+
     return BackupPayload(
       exportedAt: DateTime.now().millisecondsSinceEpoch,
       assets: assets,
@@ -602,6 +689,7 @@ class BackupService extends ChangeNotifier {
       albumGroups: albumGroups,
       albumOrder: Map.of(_groups.positionsSnapshot),
       cinematicSegments: cinematicSegments,
+      colorPresets: colorPresets,
     );
   }
 
@@ -645,6 +733,7 @@ class BackupService extends ChangeNotifier {
       _virtualAlbums.removeListener(_onStoreChanged);
       _groups.removeListener(_onStoreChanged);
       _cinematic.removeListener(_onStoreChanged);
+      _colorPresets?.removeListener(_onStoreChanged);
     }
     super.dispose();
   }

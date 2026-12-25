@@ -19,7 +19,7 @@ class LocalDb {
     : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 11;
+  static const version = 12;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -228,6 +228,24 @@ class LocalDb {
         'CREATE INDEX IF NOT EXISTS idx_media_cache_pos '
         'ON media_cache(position)',
       );
+    },
+    // Preset warna kustom (F9d-xmf): disinkronkan antara Editor Foto (5a) dan
+    // Pemutar Video (F9b-gvf) serta ikut cadangan JSON I1.
+    12: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS color_presets(
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          filter_id TEXT NOT NULL,
+          filter_intensity REAL NOT NULL,
+          brightness REAL NOT NULL,
+          contrast REAL NOT NULL,
+          saturation REAL NOT NULL,
+          warmth REAL NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      ''');
     },
   };
 
@@ -559,6 +577,31 @@ class LocalDb {
       }
     }
 
+    final colorPresets = <BackupColorPreset>[];
+    if (tables.contains('color_presets')) {
+      final presetRows = await db.query('color_presets', orderBy: 'id ASC');
+      for (final row in presetRows) {
+        final id = (row['id'] as num?)?.toInt();
+        final name = row['name'] as String?;
+        if (id == null || name == null || name.trim().isEmpty) continue;
+        colorPresets.add(
+          BackupColorPreset(
+            id: id,
+            name: name.trim(),
+            filterId: (row['filter_id'] as String?) ?? 'asli',
+            filterIntensity:
+                (row['filter_intensity'] as num?)?.toDouble() ?? 1.0,
+            brightness: (row['brightness'] as num?)?.toDouble() ?? 0.0,
+            contrast: (row['contrast'] as num?)?.toDouble() ?? 0.0,
+            saturation: (row['saturation'] as num?)?.toDouble() ?? 0.0,
+            warmth: (row['warmth'] as num?)?.toDouble() ?? 0.0,
+            createdAt: (row['created_at'] as num?)?.toInt() ?? 0,
+            updatedAt: (row['updated_at'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+    }
+
     var fingerprints = const <String, MediaFingerprint>{};
     if (saf != null && assetIds.isNotEmpty) {
       try {
@@ -587,6 +630,7 @@ class LocalDb {
       albumGroups: albumGroups,
       albumOrder: albumOrder,
       cinematicSegments: cinematicSegments,
+      colorPresets: colorPresets,
     );
   }
 
@@ -600,7 +644,8 @@ class LocalDb {
       if (payload.assets.isEmpty &&
           payload.virtualAlbums.isEmpty &&
           payload.albumGroups.isEmpty &&
-          payload.albumOrder.isEmpty) {
+          payload.albumOrder.isEmpty &&
+          payload.colorPresets.isEmpty) {
         return;
       }
       final ts = DateTime.now().millisecondsSinceEpoch;

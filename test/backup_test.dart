@@ -7,10 +7,12 @@ import 'package:galliera/data/backup_saf.dart';
 import 'package:galliera/data/backup_service.dart';
 import 'package:galliera/data/cinematic_store.dart';
 import 'package:galliera/data/clip_origin_store.dart';
+import 'package:galliera/data/color_preset_store.dart';
 import 'package:galliera/data/favorites_store.dart';
 import 'package:galliera/data/local_db.dart';
 import 'package:galliera/data/tag_store.dart';
 import 'package:galliera/data/virtual_album_store.dart';
+import 'package:galliera/editor/photo_edit_state.dart';
 
 class _FakeBackupSaf implements BackupSafBackend {
   BackupFolderInfo? folderToPick;
@@ -116,6 +118,20 @@ void main() {
             transitionMs: 500,
           ),
         ],
+        colorPresets: [
+          BackupColorPreset(
+            id: 7001,
+            name: 'Senja Hangat',
+            filterId: 'hangat',
+            filterIntensity: 0.85,
+            brightness: 8,
+            contrast: 12,
+            saturation: 5,
+            warmth: 24,
+            createdAt: 1732600500000,
+            updatedAt: 1732600600000,
+          ),
+        ],
       );
 
       final raw = payload.encode();
@@ -134,6 +150,30 @@ void main() {
       expect(decoded.albumOrder['group:6001'], 0);
       expect(decoded.cinematicSegments.single.startMs, 3000);
       expect(decoded.cinematicSegments.single.endMs, 9000);
+      expect(decoded.colorPresets.single.name, 'Senja Hangat');
+      expect(decoded.colorPresets.single.filterId, 'hangat');
+      expect(decoded.colorPresets.single.filterIntensity, 0.85);
+      expect(decoded.colorPresets.single.warmth, 24);
+    });
+
+    test('decode tetap kompatibel dengan JSON lama tanpa colorPresets', () {
+      const legacyJson = '''
+      {
+        "version": 1,
+        "exportedAt": 1732612345678,
+        "app": "galliera",
+        "assets": {},
+        "favorites": [],
+        "tags": [],
+        "virtualAlbums": [],
+        "albumGroups": [],
+        "albumOrder": {},
+        "cinematicSegments": []
+      }
+      ''';
+      final decoded = BackupPayload.decode(legacyJson);
+      expect(decoded.version, kBackupSchemaVersion);
+      expect(decoded.colorPresets, isEmpty);
     });
 
     test('encodeCanonical mengabaikan perbedaan exportedAt', () {
@@ -344,6 +384,7 @@ void main() {
       final virtualAlbums = VirtualAlbumStore(db, clips);
       final groups = AlbumGroupStore(db);
       final cinematic = CinematicStore(db);
+      final colorPresets = ColorPresetStore(db);
       final saf = _FakeBackupSaf()
         ..folderToPick = const BackupFolderInfo(
           uri: 'content://tree/backup',
@@ -366,6 +407,7 @@ void main() {
         virtualAlbums: virtualAlbums,
         groups: groups,
         cinematic: cinematic,
+        colorPresets: colorPresets,
         saf: saf,
         debounceDuration: const Duration(milliseconds: 50),
       );
@@ -378,9 +420,17 @@ void main() {
       expect(service.hasFolder, isTrue);
       expect(service.folderName, 'Download/Galliera');
 
-      // Dua perubahan beruntun → harus di-debounce jadi 1 kali tulis.
+      // Tiga perubahan beruntun → harus di-debounce jadi 1 kali tulis.
       favorites.setFavorite('101', true);
       tags.add('101', 'favoritku');
+      colorPresets.create(
+        name: 'Preset Uji',
+        edit: const PhotoEdit(
+          filterId: 'hangat',
+          intensity: 0.7,
+          adjust: {AdjustTool.warmth: 15},
+        ),
+      );
       expect(service.shouldShowRestorePrompt, isFalse);
 
       await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -393,6 +443,8 @@ void main() {
       expect(exported.favorites.single.assetKey, '101');
       expect(exported.assets['101']!.name, 'IMG_101.jpg');
       expect(exported.tags.single.name, 'favoritku');
+      expect(exported.colorPresets.single.name, 'Preset Uji');
+      expect(exported.colorPresets.single.warmth, 15);
 
       service.dispose();
       favorites.dispose();
@@ -400,6 +452,7 @@ void main() {
       virtualAlbums.dispose();
       groups.dispose();
       cinematic.dispose();
+      colorPresets.dispose();
     });
 
     test('BackupRestoreSummary format ringkasan sesuai PRD', () {
@@ -412,8 +465,10 @@ void main() {
         albumGroupsRestored: 1,
         orderEntriesRestored: 4,
         cinematicSegmentsRestored: 2,
+        colorPresetsRestored: 3,
       );
       expect(summary.summaryLine, '182 dari 190 item ditemukan');
+      expect(summary.colorPresetsRestored, 3);
     });
   });
 }

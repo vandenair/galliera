@@ -10,6 +10,7 @@ import 'data/backup_service.dart';
 import 'data/cinematic_store.dart';
 import 'data/clip_basket_store.dart';
 import 'data/clip_origin_store.dart';
+import 'data/color_preset_store.dart';
 import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
 import 'data/gallery_controller_scope.dart';
@@ -47,6 +48,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final ClipBasketStore _clipBasket = ClipBasketStore(_db);
   late final OriginalBackupStore _backups = OriginalBackupStore(_db);
   late final CinematicStore _cinematic = CinematicStore(_db);
+  late final ColorPresetStore _colorPresets = ColorPresetStore(_db);
   late final VirtualAlbumStore _virtualAlbums = VirtualAlbumStore(_db, _clips);
   late final AlbumGroupStore _groups = AlbumGroupStore(_db);
   late final AlbumSortStore _albumSort = AlbumSortStore(_db);
@@ -60,6 +62,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     virtualAlbums: _virtualAlbums,
     groups: _groups,
     cinematic: _cinematic,
+    colorPresets: _colorPresets,
   );
 
   @override
@@ -98,6 +101,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     unawaited(_watchProgress.load());
     unawaited(_backups.load());
     final cinematicLoaded = _cinematic.load();
+    final colorPresetsLoaded = _colorPresets.load();
     final valbumFuture = _virtualAlbums.load().whenComplete(() {
       if (!_virtualAlbumsLoaded.isCompleted) {
         _virtualAlbumsLoaded.complete();
@@ -110,6 +114,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
           tagsLoaded,
           groupsLoaded,
           cinematicLoaded,
+          colorPresetsLoaded,
           valbumFuture,
         ]),
       ),
@@ -181,6 +186,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _clipBasket.dispose();
     _backups.dispose();
     _cinematic.dispose();
+    _colorPresets.dispose();
     _groups.dispose();
     _albumSort.dispose();
     _watchProgress.dispose();
@@ -204,32 +210,35 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
               store: _clipBasket,
               child: CinematicScope(
                 store: _cinematic,
-                child: OriginalBackupScope(
-                  store: _backups,
-                  child: ClipOriginScope(
-                    store: _clips,
-                    child: TagScope(
-                      store: _tags,
-                      child: VirtualAlbumScope(
-                        store: _virtualAlbums,
-                        child: AlbumGroupScope(
-                          store: _groups,
-                          child: TrashScope(
-                            store: _trash,
-                            child: MaterialApp(
-                              title: 'Galliera',
-                              debugShowCheckedModeBanner: false,
-                              theme: AppTheme.light(),
-                              darkTheme: AppTheme.dark(),
-                              themeMode: ThemeMode.system,
-                              // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                              locale: const Locale('id'),
-                              supportedLocales: const [Locale('id')],
-                              localizationsDelegates:
-                                  GlobalMaterialLocalizations.delegates,
-                              home: GalleryShell(
-                                controller: _controller,
-                                favorites: _favorites,
+                child: ColorPresetScope(
+                  store: _colorPresets,
+                  child: OriginalBackupScope(
+                    store: _backups,
+                    child: ClipOriginScope(
+                      store: _clips,
+                      child: TagScope(
+                        store: _tags,
+                        child: VirtualAlbumScope(
+                          store: _virtualAlbums,
+                          child: AlbumGroupScope(
+                            store: _groups,
+                            child: TrashScope(
+                              store: _trash,
+                              child: MaterialApp(
+                                title: 'Galliera',
+                                debugShowCheckedModeBanner: false,
+                                theme: AppTheme.light(),
+                                darkTheme: AppTheme.dark(),
+                                themeMode: ThemeMode.system,
+                                // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                                locale: const Locale('id'),
+                                supportedLocales: const [Locale('id')],
+                                localizationsDelegates:
+                                    GlobalMaterialLocalizations.delegates,
+                                home: GalleryShell(
+                                  controller: _controller,
+                                  favorites: _favorites,
+                                ),
                               ),
                             ),
                           ),

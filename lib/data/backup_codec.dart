@@ -209,6 +209,60 @@ class BackupCinematicSegment {
       );
 }
 
+@immutable
+class BackupColorPreset {
+  const BackupColorPreset({
+    required this.id,
+    required this.name,
+    required this.filterId,
+    required this.filterIntensity,
+    required this.brightness,
+    required this.contrast,
+    required this.saturation,
+    required this.warmth,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final int id;
+  final String name;
+  final String filterId;
+  final double filterIntensity;
+  final double brightness;
+  final double contrast;
+  final double saturation;
+  final double warmth;
+  final int createdAt;
+  final int updatedAt;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'filterId': filterId,
+    'filterIntensity': filterIntensity,
+    'brightness': brightness,
+    'contrast': contrast,
+    'saturation': saturation,
+    'warmth': warmth,
+    'createdAt': createdAt,
+    'updatedAt': updatedAt,
+  };
+
+  factory BackupColorPreset.fromJson(Map<String, Object?> m) =>
+      BackupColorPreset(
+        id: (m['id'] as num?)?.toInt() ?? 0,
+        name: (m['name'] as String?) ?? '',
+        filterId: (m['filterId'] as String?) ?? 'asli',
+        filterIntensity: (m['filterIntensity'] as num?)?.toDouble() ?? 1.0,
+        brightness: (m['brightness'] as num?)?.toDouble() ?? 0.0,
+        contrast: (m['contrast'] as num?)?.toDouble() ?? 0.0,
+        saturation: (m['saturation'] as num?)?.toDouble() ?? 0.0,
+        warmth: (m['warmth'] as num?)?.toDouble() ?? 0.0,
+        createdAt: (m['createdAt'] as num?)?.toInt() ?? 0,
+        updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
 /// Seluruh isi cadangan kurasi lokal Galliera (JSON v1).
 @immutable
 class BackupPayload {
@@ -222,6 +276,7 @@ class BackupPayload {
     required this.albumGroups,
     required this.albumOrder,
     required this.cinematicSegments,
+    this.colorPresets = const [],
   });
 
   final int version;
@@ -233,6 +288,7 @@ class BackupPayload {
   final List<BackupAlbumGroup> albumGroups;
   final Map<String, int> albumOrder;
   final List<BackupCinematicSegment> cinematicSegments;
+  final List<BackupColorPreset> colorPresets;
 
   Map<String, Object?> _contentMap() {
     final sortedAssetKeys = assets.keys.toList()..sort();
@@ -247,6 +303,7 @@ class BackupPayload {
       'albumGroups': [for (final g in albumGroups) g.toJson()],
       'albumOrder': {for (final k in sortedOrderKeys) k: albumOrder[k]},
       'cinematicSegments': [for (final s in cinematicSegments) s.toJson()],
+      'colorPresets': [for (final p in colorPresets) p.toJson()],
     };
   }
 
@@ -320,6 +377,10 @@ class BackupPayload {
         for (final s
             in (decoded['cinematicSegments'] as List<Object?>? ?? const []))
           if (s is Map<String, Object?>) BackupCinematicSegment.fromJson(s),
+      ],
+      colorPresets: [
+        for (final p in (decoded['colorPresets'] as List<Object?>? ?? const []))
+          if (p is Map<String, Object?>) BackupColorPreset.fromJson(p),
       ],
     );
   }

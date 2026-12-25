@@ -47,6 +47,8 @@ class _RestoreSummaryDialog extends StatelessWidget {
         '${summary.albumGroupsRestored} grup album',
       if (summary.cinematicSegmentsRestored > 0)
         '${summary.cinematicSegmentsRestored} segmen sinematik',
+      if (summary.colorPresetsRestored > 0)
+        '${summary.colorPresetsRestored} preset warna',
     ];
 
     return AlertDialog(

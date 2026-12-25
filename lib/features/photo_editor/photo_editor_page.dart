@@ -7,6 +7,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/color_preset_store.dart';
 import '../../data/media_edit.dart';
 import '../../data/media_saver.dart';
 import '../../data/original_backup_store.dart';
@@ -274,9 +275,100 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   // ---------------------------------------------------------------------------
 
   void _pickFilter(PhotoFilter filter) {
-    if (filter.id == _edit.filterId) return;
+    if (filter.id == _edit.filterId && !_edit.hasAdjust) return;
     HapticFeedback.selectionClick();
     _history.commit(_edit.withFilter(filter.id));
+  }
+
+  void _pickCustomPreset(ColorPreset preset) {
+    HapticFeedback.selectionClick();
+    _history.commit(preset.toPhotoEdit(geometry: _edit.geometry));
+  }
+
+  Future<void> _savePresetDialog() async {
+    final store = ColorPresetScope.maybeOf(context);
+    if (store == null || !_edit.hasColor) return;
+    final name = await _showPresetNameDialog(
+      context,
+      title: 'Simpan preset',
+      confirmLabel: 'Simpan',
+      hintText: 'Mis. Senja hangat',
+      validator: store.validateName,
+    );
+    if (name == null || !mounted) return;
+    store.create(name: name, edit: _edit);
+  }
+
+  Future<void> _showCustomPresetMenu(ColorPreset preset) async {
+    final store = ColorPresetScope.maybeOf(context);
+    if (store == null) return;
+    HapticFeedback.mediumImpact();
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Symbols.bookmark_rounded),
+              title: Text(
+                preset.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: const Text('Preset warna kustom'),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Symbols.edit_rounded),
+              title: const Text('Ganti nama'),
+              onTap: () => Navigator.pop(sheetContext, 'rename'),
+            ),
+            ListTile(
+              leading: Icon(
+                Symbols.delete_rounded,
+                color: Theme.of(sheetContext).colorScheme.error,
+              ),
+              title: Text(
+                'Hapus',
+                style: TextStyle(
+                  color: Theme.of(sheetContext).colorScheme.error,
+                ),
+              ),
+              onTap: () => Navigator.pop(sheetContext, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'rename') {
+      final newName = await _showPresetNameDialog(
+        context,
+        title: 'Ganti nama preset',
+        confirmLabel: 'Simpan',
+        initialValue: preset.name,
+        validator: (value) => store.validateName(value, ignoreId: preset.id),
+      );
+      if (newName == null || !mounted) return;
+      store.rename(preset.id, newName);
+    } else if (action == 'delete') {
+      final deleted = store.delete(preset.id);
+      if (deleted == null || !mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            persist: false,
+            content: Text('Preset "${deleted.name}" dihapus'),
+            action: SnackBarAction(
+              label: 'Urungkan',
+              onPressed: () => store.restore(deleted),
+            ),
+          ),
+        );
+    }
   }
 
   void _resetTool(AdjustTool tool) {
@@ -631,15 +723,35 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   Widget _buildFilterPanel(BuildContext context) {
     final theme = Theme.of(context);
     final edit = _edit;
+    final hasPresetStore = ColorPresetScope.maybeOf(context) != null;
     return Column(
       children: [
         SizedBox(
           height: 56,
           child: edit.filter.isNone
-              ? null
+              ? (hasPresetStore
+                    ? Align(
+                        alignment: Alignment.centerRight,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: AppSpacing.sm),
+                          child: TextButton.icon(
+                            onPressed: edit.hasColor ? _savePresetDialog : null,
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            icon: const Icon(
+                              Symbols.bookmark_add_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('Simpan preset'),
+                          ),
+                        ),
+                      )
+                    : null)
               : Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.lg,
+                  padding: const EdgeInsets.only(
+                    left: AppSpacing.lg,
+                    right: AppSpacing.xs,
                   ),
                   child: Row(
                     children: [
@@ -667,12 +779,24 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                           ),
                         ),
                       ),
+                      if (hasPresetStore)
+                        IconButton(
+                          tooltip: 'Simpan preset',
+                          icon: const Icon(Symbols.bookmark_add_rounded),
+                          onPressed: edit.hasColor ? _savePresetDialog : null,
+                        ),
                     ],
                   ),
                 ),
         ),
         Expanded(
-          child: _FilterStrip(file: _file, edit: edit, onPick: _pickFilter),
+          child: _FilterStrip(
+            file: _file,
+            edit: edit,
+            onPick: _pickFilter,
+            onPickCustom: _pickCustomPreset,
+            onLongPressCustom: _showCustomPresetMenu,
+          ),
         ),
       ],
     );
@@ -752,14 +876,24 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
             ],
           ),
         ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.sm),
-            child: TextButton(
-              onPressed: value == 0 ? null : () => _resetTool(_tool),
-              child: Text('Reset ${_tool.label.toLowerCase()}'),
-            ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          child: Row(
+            children: [
+              if (ColorPresetScope.maybeOf(context) != null)
+                TextButton.icon(
+                  onPressed: edit.hasColor ? _savePresetDialog : null,
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  icon: const Icon(Symbols.bookmark_add_rounded, size: 18),
+                  label: const Text('Simpan preset'),
+                ),
+              const Spacer(),
+              TextButton(
+                onPressed: value == 0 ? null : () => _resetTool(_tool),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                child: Text('Reset ${_tool.label.toLowerCase()}'),
+              ),
+            ],
           ),
         ),
       ],
@@ -814,18 +948,22 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   }
 }
 
-/// Deretan pratinjau filter: foto kecil (satu decode, dipakai bersama)
-/// dengan matriks tiap preset.
+/// Deretan pratinjau filter: preset kustom di depan (bila ada), diikuti
+/// 10 preset bawaan dengan satu decode gambar bersama.
 class _FilterStrip extends StatelessWidget {
   const _FilterStrip({
     required this.file,
     required this.edit,
     required this.onPick,
+    required this.onPickCustom,
+    required this.onLongPressCustom,
   });
 
   final Future<File?> file;
   final PhotoEdit edit;
   final ValueChanged<PhotoFilter> onPick;
+  final ValueChanged<ColorPreset> onPickCustom;
+  final ValueChanged<ColorPreset> onLongPressCustom;
 
   static const _size = 64.0;
 
@@ -834,35 +972,270 @@ class _FilterStrip extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    return FutureBuilder<File?>(
-      future: file,
-      builder: (context, snapshot) {
-        final f = snapshot.data;
-        final image = f == null
-            ? null
-            : ResizeImage(
-                FileImage(f),
-                width: (_size * dpr).round(),
-                height: (_size * dpr).round(),
-                policy: ResizeImagePolicy.fit,
-              );
-        return ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-          children: [
-            for (final filter in PhotoFilter.all)
-              _FilterTile(
-                filter: filter,
-                image: image,
-                selected: filter.id == edit.filterId,
-                onTap: () => onPick(filter),
-                size: _size,
-                scheme: scheme,
-                style: theme.textTheme.labelSmall,
-              ),
-          ],
-        );
-      },
+    final presetStore = ColorPresetScope.maybeOf(context);
+
+    Widget buildList(List<ColorPreset> customPresets) {
+      final matchedCustom = customPresets.cast<ColorPreset?>().firstWhere(
+        (p) => p!.matches(edit),
+        orElse: () => null,
+      );
+      return FutureBuilder<File?>(
+        future: file,
+        builder: (context, snapshot) {
+          final f = snapshot.data;
+          final image = f == null
+              ? null
+              : ResizeImage(
+                  FileImage(f),
+                  width: (_size * dpr).round(),
+                  height: (_size * dpr).round(),
+                  policy: ResizeImagePolicy.fit,
+                );
+          return ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            children: [
+              if (customPresets.isNotEmpty) ...[
+                for (final preset in customPresets)
+                  _CustomPresetTile(
+                    preset: preset,
+                    image: image,
+                    selected: matchedCustom?.id == preset.id,
+                    onTap: () => onPickCustom(preset),
+                    onLongPress: () => onLongPressCustom(preset),
+                    size: _size,
+                    scheme: scheme,
+                    style: theme.textTheme.labelSmall,
+                  ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                    vertical: 14,
+                  ),
+                  child: SizedBox(
+                    width: 1,
+                    child: ColoredBox(color: Colors.white24),
+                  ),
+                ),
+              ],
+              for (final filter in PhotoFilter.all)
+                _FilterTile(
+                  filter: filter,
+                  image: image,
+                  selected:
+                      matchedCustom == null && filter.id == edit.filterId,
+                  onTap: () => onPick(filter),
+                  size: _size,
+                  scheme: scheme,
+                  style: theme.textTheme.labelSmall,
+                ),
+            ],
+          );
+        },
+      );
+    }
+
+    if (presetStore == null) return buildList(const []);
+    return ListenableBuilder(
+      listenable: presetStore,
+      builder: (context, _) => buildList(presetStore.presets),
+    );
+  }
+}
+
+class _CustomPresetTile extends StatelessWidget {
+  const _CustomPresetTile({
+    required this.preset,
+    required this.image,
+    required this.selected,
+    required this.onTap,
+    required this.onLongPress,
+    required this.size,
+    required this.scheme,
+    required this.style,
+  });
+
+  final ColorPreset preset;
+  final ImageProvider? image;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  final double size;
+  final ColorScheme scheme;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final picture = image == null
+        ? const ColoredBox(color: Color(0xFF222222))
+        : Image(image: image!, fit: BoxFit.cover, gaplessPlayback: true);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Preset kustom ${preset.name}. Tekan lama untuk ubah atau hapus',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xs,
+            vertical: AppSpacing.xs,
+          ),
+          child: SizedBox(
+            width: size,
+            child: Column(
+              children: [
+                Stack(
+                  children: [
+                    Container(
+                      width: size,
+                      height: size,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        border: Border.all(
+                          color: selected
+                              ? scheme.primary
+                              : Colors.white.withValues(alpha: 0.2),
+                          width: 2,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: ColorFiltered(
+                        colorFilter: ColorFilter.matrix(preset.matrix),
+                        child: picture,
+                      ),
+                    ),
+                    Positioned(
+                      top: 3,
+                      right: 3,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            Symbols.bookmark_rounded,
+                            size: 12,
+                            fill: 1,
+                            color: selected ? scheme.primary : Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  preset.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: style?.copyWith(
+                    color: selected ? scheme.primary : Colors.white,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<String?> _showPresetNameDialog(
+  BuildContext context, {
+  required String title,
+  required String confirmLabel,
+  required String? Function(String) validator,
+  String initialValue = '',
+  String? hintText,
+}) async {
+  return showDialog<String>(
+    context: context,
+    builder: (dialogContext) => _PresetNameDialog(
+      title: title,
+      confirmLabel: confirmLabel,
+      initialValue: initialValue,
+      hintText: hintText,
+      validator: validator,
+    ),
+  );
+}
+
+class _PresetNameDialog extends StatefulWidget {
+  const _PresetNameDialog({
+    required this.title,
+    required this.confirmLabel,
+    required this.initialValue,
+    required this.validator,
+    this.hintText,
+  });
+
+  final String title;
+  final String confirmLabel;
+  final String initialValue;
+  final String? hintText;
+  final String? Function(String) validator;
+
+  @override
+  State<_PresetNameDialog> createState() => _PresetNameDialogState();
+}
+
+class _PresetNameDialogState extends State<_PresetNameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialValue,
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final err = widget.validator(_controller.text);
+    if (err != null) {
+      setState(() => _error = err);
+      return;
+    }
+    Navigator.of(context).pop(_controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: ColorPresetStore.maxNameLength,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: InputDecoration(
+          labelText: 'Nama preset',
+          hintText: widget.hintText,
+          errorText: _error,
+        ),
+        onChanged: (value) {
+          if (_error != null) {
+            setState(() => _error = widget.validator(value));
+          }
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+      ],
     );
   }
 }
