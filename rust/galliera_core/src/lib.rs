@@ -1,6 +1,7 @@
 mod gif_engine;
 mod image_ops;
 mod media_analysis;
+mod vault_crypto;
 
 use std::ffi::{c_char, CStr, CString};
 use std::fs;
@@ -21,7 +22,7 @@ use rayon::ThreadPoolBuilder;
 /// Versi ABI publik `galliera_core` untuk verifikasi kompatibilitas FFI.
 #[no_mangle]
 pub extern "C" fn galliera_core_abi_version() -> u32 {
-    3
+    4
 }
 
 /// Fungsi smoke test FFI untuk memastikan jembatan Dart -> Rust berjalan.
@@ -471,6 +472,146 @@ pub extern "C" fn galliera_core_analysis_cancel(job_id: u32) {
     media_analysis::cancel_analysis_job(job_id);
 }
 
+/// Enkripsi file secara *chunked streaming* (`GLV1`, `ChaCha20-Poly1305`).
+///
+/// Mengembalikan: `1` = ok, `0` = batal, `-1` = argumen, `-2` = I/O,
+/// `-3` = format, `-4` = autentikasi.
+#[no_mangle]
+pub extern "C" fn galliera_core_vault_encrypt_file(
+    job_id: u32,
+    input_utf8: *const c_char,
+    output_utf8: *const c_char,
+    key_32: *const u8,
+    key_len: usize,
+    chunk_size: u32,
+) -> i32 {
+    if input_utf8.is_null()
+        || output_utf8.is_null()
+        || key_32.is_null()
+        || key_len != vault_crypto::KEY_LEN
+    {
+        return vault_crypto::VAULT_ERR_ARGS;
+    }
+    catch_unwind(|| {
+        let input = match unsafe { CStr::from_ptr(input_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return vault_crypto::VAULT_ERR_ARGS,
+        };
+        let output = match unsafe { CStr::from_ptr(output_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return vault_crypto::VAULT_ERR_ARGS,
+        };
+        let key_slice = unsafe { slice::from_raw_parts(key_32, vault_crypto::KEY_LEN) };
+        let mut key = [0u8; vault_crypto::KEY_LEN];
+        key.copy_from_slice(key_slice);
+        let rc = vault_crypto::encrypt_file_inner(job_id, input, output, &key, chunk_size);
+        zeroize::Zeroize::zeroize(&mut key);
+        rc
+    })
+    .unwrap_or(vault_crypto::VAULT_ERR_IO)
+}
+
+/// Dekripsi file `GLV1` secara *chunked streaming* (`ChaCha20-Poly1305`).
+///
+/// Mengembalikan: `1` = ok, `0` = batal, `-1` = argumen, `-2` = I/O,
+/// `-3` = format, `-4` = autentikasi (kunci salah/rusak/truncated/reordered).
+#[no_mangle]
+pub extern "C" fn galliera_core_vault_decrypt_file(
+    job_id: u32,
+    input_utf8: *const c_char,
+    output_utf8: *const c_char,
+    key_32: *const u8,
+    key_len: usize,
+) -> i32 {
+    if input_utf8.is_null()
+        || output_utf8.is_null()
+        || key_32.is_null()
+        || key_len != vault_crypto::KEY_LEN
+    {
+        return vault_crypto::VAULT_ERR_ARGS;
+    }
+    catch_unwind(|| {
+        let input = match unsafe { CStr::from_ptr(input_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return vault_crypto::VAULT_ERR_ARGS,
+        };
+        let output = match unsafe { CStr::from_ptr(output_utf8) }.to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return vault_crypto::VAULT_ERR_ARGS,
+        };
+        let key_slice = unsafe { slice::from_raw_parts(key_32, vault_crypto::KEY_LEN) };
+        let mut key = [0u8; vault_crypto::KEY_LEN];
+        key.copy_from_slice(key_slice);
+        let rc = vault_crypto::decrypt_file_inner(job_id, input, output, &key);
+        zeroize::Zeroize::zeroize(&mut key);
+        rc
+    })
+    .unwrap_or(vault_crypto::VAULT_ERR_IO)
+}
+
+/// Progres job enkripsi/dekripsi vault dalam skala permil `0..=1000`.
+#[no_mangle]
+pub extern "C" fn galliera_core_vault_get_progress(job_id: u32) -> i32 {
+    vault_crypto::get_vault_progress(job_id)
+}
+
+/// Batalkan job enkripsi/dekripsi vault yang sedang berjalan.
+#[no_mangle]
+pub extern "C" fn galliera_core_vault_cancel(job_id: u32) {
+    vault_crypto::cancel_vault_job(job_id);
+}
+
+/// Derivasi kunci 32 byte dari PIN memakai `PBKDF2-HMAC-SHA256`.
+/// Mengembalikan `1` bila sukses, `-1` bila argumen tidak valid.
+#[no_mangle]
+pub extern "C" fn galliera_core_vault_derive_pin_key(
+    pin_ptr: *const u8,
+    pin_len: usize,
+    salt_ptr: *const u8,
+    salt_len: usize,
+    iterations: u32,
+    out_key_32: *mut u8,
+) -> i32 {
+    if pin_ptr.is_null() || salt_ptr.is_null() || out_key_32.is_null() || pin_len == 0 {
+        return vault_crypto::VAULT_ERR_ARGS;
+    }
+    catch_unwind(|| {
+        let pin = unsafe { slice::from_raw_parts(pin_ptr, pin_len) };
+        let salt = unsafe { slice::from_raw_parts(salt_ptr, salt_len) };
+        let mut out_key = [0u8; vault_crypto::KEY_LEN];
+        let ok = vault_crypto::derive_pin_key_pbkdf2(pin, salt, iterations, &mut out_key);
+        if ok {
+            let dst = unsafe { slice::from_raw_parts_mut(out_key_32, vault_crypto::KEY_LEN) };
+            dst.copy_from_slice(&out_key);
+        }
+        zeroize::Zeroize::zeroize(&mut out_key);
+        if ok {
+            vault_crypto::VAULT_OK
+        } else {
+            vault_crypto::VAULT_ERR_ARGS
+        }
+    })
+    .unwrap_or(vault_crypto::VAULT_ERR_ARGS)
+}
+
+/// Isi buffer dengan byte acak kriptografis (`getrandom`).
+/// Mengembalikan `1` bila sukses, `-1` bila gagal/argumen tidak valid.
+#[no_mangle]
+pub extern "C" fn galliera_core_vault_random_bytes(out_ptr: *mut u8, out_len: usize) -> i32 {
+    if out_ptr.is_null() || out_len == 0 {
+        return vault_crypto::VAULT_ERR_ARGS;
+    }
+    catch_unwind(|| {
+        let dst = unsafe { slice::from_raw_parts_mut(out_ptr, out_len) };
+        if vault_crypto::fill_random_bytes(dst) {
+            vault_crypto::VAULT_OK
+        } else {
+            vault_crypto::VAULT_ERR_IO
+        }
+    })
+    .unwrap_or(vault_crypto::VAULT_ERR_IO)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,8 +619,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn abi_version_is_three() {
-        assert_eq!(galliera_core_abi_version(), 3);
+    fn abi_version_is_four() {
+        assert_eq!(galliera_core_abi_version(), 4);
     }
 
     #[test]
@@ -946,6 +1087,313 @@ mod tests {
 
         // free_string pada null pointer wajib aman.
         galliera_core_free_string(std::ptr::null_mut());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn make_pattern_bytes(len: usize) -> Vec<u8> {
+        let mut seed: u32 = 0x9e37_79b9;
+        (0..len)
+            .map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                ((seed >> 24) as u8).wrapping_add(i as u8)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn vault_round_trip_empty_small_exact_and_multichunk() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_vault_rt_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let key = [0x42u8; vault_crypto::KEY_LEN];
+        let cases: &[(usize, u32, &str)] = &[
+            (0, 0, "empty"),
+            (1337, 0, "small"),
+            (16_384, 16_384, "exact_1_chunk"),
+            (32_768, 16_384, "exact_2_chunks"),
+            (1_200_000, 0, "over_1mb_default_256k"),
+        ];
+
+        for (i, &(size, chunk_size, label)) in cases.iter().enumerate() {
+            let plain_path = dir.join(format!("{label}.bin"));
+            let enc_path = dir.join(format!("{label}.glv"));
+            let dec_path = dir.join(format!("{label}.dec"));
+            let original = make_pattern_bytes(size);
+            fs::write(&plain_path, &original).unwrap();
+
+            let c_plain = CString::new(plain_path.to_string_lossy().as_ref()).unwrap();
+            let c_enc = CString::new(enc_path.to_string_lossy().as_ref()).unwrap();
+            let c_dec = CString::new(dec_path.to_string_lossy().as_ref()).unwrap();
+
+            let enc_job = 1000 + (i as u32) * 2;
+            let dec_job = enc_job + 1;
+
+            let rc_enc = galliera_core_vault_encrypt_file(
+                enc_job,
+                c_plain.as_ptr(),
+                c_enc.as_ptr(),
+                key.as_ptr(),
+                key.len(),
+                chunk_size,
+            );
+            assert_eq!(rc_enc, vault_crypto::VAULT_OK, "enkripsi gagal: {label}");
+            assert_eq!(galliera_core_vault_get_progress(enc_job), 1000);
+            assert!(!dir.join(format!("{label}.glv.tmp")).exists());
+
+            let rc_dec = galliera_core_vault_decrypt_file(
+                dec_job,
+                c_enc.as_ptr(),
+                c_dec.as_ptr(),
+                key.as_ptr(),
+                key.len(),
+            );
+            assert_eq!(rc_dec, vault_crypto::VAULT_OK, "dekripsi gagal: {label}");
+            assert_eq!(galliera_core_vault_get_progress(dec_job), 1000);
+            assert!(!dir.join(format!("{label}.dec.tmp")).exists());
+
+            let decrypted = fs::read(&dec_path).unwrap();
+            assert_eq!(decrypted, original, "mismatch round-trip: {label}");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vault_rejects_wrong_key_corrupt_truncated_reordered_and_cleans_up() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_vault_sec_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let key = [0x11u8; vault_crypto::KEY_LEN];
+        let wrong_key = [0x99u8; vault_crypto::KEY_LEN];
+        let chunk_size: u32 = 16_384;
+        let enc_chunk_len = chunk_size as usize + vault_crypto::TAG_LEN;
+
+        let plain_path = dir.join("orig.bin");
+        let enc_path = dir.join("orig.glv");
+        let original = make_pattern_bytes(chunk_size as usize * 3 + 500);
+        fs::write(&plain_path, &original).unwrap();
+
+        let c_plain = CString::new(plain_path.to_string_lossy().as_ref()).unwrap();
+        let c_enc = CString::new(enc_path.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(
+            galliera_core_vault_encrypt_file(
+                2001,
+                c_plain.as_ptr(),
+                c_enc.as_ptr(),
+                key.as_ptr(),
+                key.len(),
+                chunk_size,
+            ),
+            vault_crypto::VAULT_OK
+        );
+        let enc_bytes = fs::read(&enc_path).unwrap();
+
+        // 1. Kunci salah -> VAULT_ERR_AUTH & tidak ada file output / .tmp.
+        let bad_key_out = dir.join("bad_key.dec");
+        let c_bad_key_out = CString::new(bad_key_out.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(
+            galliera_core_vault_decrypt_file(
+                2002,
+                c_enc.as_ptr(),
+                c_bad_key_out.as_ptr(),
+                wrong_key.as_ptr(),
+                wrong_key.len(),
+            ),
+            vault_crypto::VAULT_ERR_AUTH
+        );
+        assert!(!bad_key_out.exists());
+        assert!(!dir.join("bad_key.dec.tmp").exists());
+
+        // 2. Ciphertext dibalik 1 bit -> VAULT_ERR_AUTH & bersih.
+        let corrupt_path = dir.join("corrupt.glv");
+        let mut corrupt_bytes = enc_bytes.clone();
+        corrupt_bytes[vault_crypto::HEADER_LEN + 42] ^= 0x01;
+        fs::write(&corrupt_path, &corrupt_bytes).unwrap();
+        let corrupt_out = dir.join("corrupt.dec");
+        assert_eq!(
+            galliera_core_vault_decrypt_file(
+                2003,
+                CString::new(corrupt_path.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                CString::new(corrupt_out.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                key.as_ptr(),
+                key.len(),
+            ),
+            vault_crypto::VAULT_ERR_AUTH
+        );
+        assert!(!corrupt_out.exists());
+        assert!(!dir.join("corrupt.dec.tmp").exists());
+
+        // 3. Truncated tepat di batas chunk 0 -> gagal karena is_final=0 di AAD.
+        let trunc_path = dir.join("trunc.glv");
+        fs::write(
+            &trunc_path,
+            &enc_bytes[..vault_crypto::HEADER_LEN + enc_chunk_len],
+        )
+        .unwrap();
+        let trunc_out = dir.join("trunc.dec");
+        assert_eq!(
+            galliera_core_vault_decrypt_file(
+                2004,
+                CString::new(trunc_path.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                CString::new(trunc_out.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                key.as_ptr(),
+                key.len(),
+            ),
+            vault_crypto::VAULT_ERR_AUTH
+        );
+        assert!(!trunc_out.exists());
+        assert!(!dir.join("trunc.dec.tmp").exists());
+
+        // 4. Reordering: tukar chunk 0 dan chunk 1 (keduanya penuh sama panjang).
+        let swap_path = dir.join("swap.glv");
+        let mut swapped = enc_bytes.clone();
+        let h = vault_crypto::HEADER_LEN;
+        let (c0, rest) = swapped[h..].split_at_mut(enc_chunk_len);
+        let c1 = &mut rest[..enc_chunk_len];
+        c0.swap_with_slice(c1);
+        fs::write(&swap_path, &swapped).unwrap();
+        let swap_out = dir.join("swap.dec");
+        assert_eq!(
+            galliera_core_vault_decrypt_file(
+                2005,
+                CString::new(swap_path.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                CString::new(swap_out.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                key.as_ptr(),
+                key.len(),
+            ),
+            vault_crypto::VAULT_ERR_AUTH
+        );
+        assert!(!swap_out.exists());
+        assert!(!dir.join("swap.dec.tmp").exists());
+
+        // 5. Header flags diubah -> VAULT_ERR_FORMAT.
+        let bad_hdr_path = dir.join("bad_hdr.glv");
+        let mut bad_hdr = enc_bytes;
+        bad_hdr[5] = 0x01;
+        fs::write(&bad_hdr_path, &bad_hdr).unwrap();
+        let bad_hdr_out = dir.join("bad_hdr.dec");
+        assert_eq!(
+            galliera_core_vault_decrypt_file(
+                2006,
+                CString::new(bad_hdr_path.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                CString::new(bad_hdr_out.to_string_lossy().as_ref())
+                    .unwrap()
+                    .as_ptr(),
+                key.as_ptr(),
+                key.len(),
+            ),
+            vault_crypto::VAULT_ERR_FORMAT
+        );
+        assert!(!bad_hdr_out.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vault_cancel_cleans_up_and_kdf_random_work() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_vault_cancel_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let plain_path = dir.join("big.bin");
+        let enc_path = dir.join("big.glv");
+        fs::write(&plain_path, make_pattern_bytes(256 * 1024 * 3)).unwrap();
+        let key = [0x55u8; vault_crypto::KEY_LEN];
+
+        // Batal sebelum mulai.
+        let job_id = 3001;
+        galliera_core_vault_cancel(job_id);
+        let rc = galliera_core_vault_encrypt_file(
+            job_id,
+            CString::new(plain_path.to_string_lossy().as_ref())
+                .unwrap()
+                .as_ptr(),
+            CString::new(enc_path.to_string_lossy().as_ref())
+                .unwrap()
+                .as_ptr(),
+            key.as_ptr(),
+            key.len(),
+            0,
+        );
+        assert_eq!(rc, vault_crypto::VAULT_CANCELLED);
+        assert!(!enc_path.exists());
+        assert!(!dir.join("big.glv.tmp").exists());
+
+        // Uji KDF PIN (deterministik untuk PIN+salt sama, beda jika PIN/salt beda).
+        let salt1 = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let salt2 = [9u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let mut out_a = [0u8; 32];
+        let mut out_b = [0u8; 32];
+        let mut out_c = [0u8; 32];
+        assert_eq!(
+            galliera_core_vault_derive_pin_key(
+                b"123456".as_ptr(),
+                6,
+                salt1.as_ptr(),
+                salt1.len(),
+                10_000,
+                out_a.as_mut_ptr(),
+            ),
+            vault_crypto::VAULT_OK
+        );
+        assert_eq!(
+            galliera_core_vault_derive_pin_key(
+                b"123456".as_ptr(),
+                6,
+                salt1.as_ptr(),
+                salt1.len(),
+                10_000,
+                out_b.as_mut_ptr(),
+            ),
+            vault_crypto::VAULT_OK
+        );
+        assert_eq!(
+            galliera_core_vault_derive_pin_key(
+                b"654321".as_ptr(),
+                6,
+                salt2.as_ptr(),
+                salt2.len(),
+                10_000,
+                out_c.as_mut_ptr(),
+            ),
+            vault_crypto::VAULT_OK
+        );
+        assert_eq!(out_a, out_b);
+        assert_ne!(out_a, out_c);
+
+        // Uji CSPRNG random bytes.
+        let mut rnd = [0u8; 32];
+        assert_eq!(
+            galliera_core_vault_random_bytes(rnd.as_mut_ptr(), rnd.len()),
+            vault_crypto::VAULT_OK
+        );
+        assert!(rnd.iter().any(|&b| b != 0));
 
         let _ = fs::remove_dir_all(&dir);
     }

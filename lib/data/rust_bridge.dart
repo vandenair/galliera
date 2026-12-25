@@ -73,6 +73,92 @@ typedef _AnalysisGetProgressDart = int Function();
 typedef _AnalysisCancelNative = ffi.Void Function(ffi.Uint32);
 typedef _AnalysisCancelDart = void Function(int);
 
+typedef _VaultEncryptFileNative =
+    ffi.Int32 Function(
+      ffi.Uint32,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<ffi.Uint8>,
+      ffi.Size,
+      ffi.Uint32,
+    );
+typedef _VaultEncryptFileDart =
+    int Function(
+      int,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      int,
+    );
+
+typedef _VaultDecryptFileNative =
+    ffi.Int32 Function(
+      ffi.Uint32,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<ffi.Uint8>,
+      ffi.Size,
+    );
+typedef _VaultDecryptFileDart =
+    int Function(
+      int,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<Utf8>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+    );
+
+typedef _VaultGetProgressNative = ffi.Int32 Function(ffi.Uint32);
+typedef _VaultGetProgressDart = int Function(int);
+
+typedef _VaultCancelNative = ffi.Void Function(ffi.Uint32);
+typedef _VaultCancelDart = void Function(int);
+
+typedef _VaultDerivePinKeyNative =
+    ffi.Int32 Function(
+      ffi.Pointer<ffi.Uint8>,
+      ffi.Size,
+      ffi.Pointer<ffi.Uint8>,
+      ffi.Size,
+      ffi.Uint32,
+      ffi.Pointer<ffi.Uint8>,
+    );
+typedef _VaultDerivePinKeyDart =
+    int Function(
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+    );
+
+typedef _VaultRandomBytesNative =
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size);
+typedef _VaultRandomBytesDart = int Function(ffi.Pointer<ffi.Uint8>, int);
+
+/// Status operasi enkripsi/dekripsi streaming Private Vault (`GLV1`, ABI >= 4).
+enum VaultCryptoStatus {
+  ok,
+  cancelled,
+  invalidArgs,
+  ioError,
+  invalidFormat,
+  authFailed,
+  unsupported;
+
+  static VaultCryptoStatus fromCode(int code) => switch (code) {
+    1 => VaultCryptoStatus.ok,
+    0 => VaultCryptoStatus.cancelled,
+    -1 => VaultCryptoStatus.invalidArgs,
+    -2 => VaultCryptoStatus.ioError,
+    -3 => VaultCryptoStatus.invalidFormat,
+    -4 => VaultCryptoStatus.authFailed,
+    _ => VaultCryptoStatus.unsupported,
+  };
+}
+
 final class _NativeFrameMetrics extends ffi.Struct {
   @ffi.Int32()
   external int ok;
@@ -349,6 +435,145 @@ Future<String?> _spawnAnalyzePhotosIsolate(
   int maxThreads,
 ) => Isolate.run(() => _runAnalyzePhotosInIsolate(jobId, payload, maxThreads));
 
+int _runVaultEncryptInIsolate(
+  int jobId,
+  String inputPath,
+  String outputPath,
+  Uint8List keyCopy,
+  int chunkSize,
+) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final fn = lib.lookupFunction<_VaultEncryptFileNative, _VaultEncryptFileDart>(
+    'galliera_core_vault_encrypt_file',
+  );
+  final inPtr = inputPath.toNativeUtf8();
+  final outPtr = outputPath.toNativeUtf8();
+  final keyPtr = calloc<ffi.Uint8>(keyCopy.length);
+  try {
+    keyPtr.asTypedList(keyCopy.length).setAll(0, keyCopy);
+    return fn(jobId, inPtr, outPtr, keyPtr, keyCopy.length, chunkSize);
+  } finally {
+    keyPtr.asTypedList(keyCopy.length).fillRange(0, keyCopy.length, 0);
+    keyCopy.fillRange(0, keyCopy.length, 0);
+    calloc.free(keyPtr);
+    calloc.free(inPtr);
+    calloc.free(outPtr);
+  }
+}
+
+int _runVaultDecryptInIsolate(
+  int jobId,
+  String inputPath,
+  String outputPath,
+  Uint8List keyCopy,
+) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final fn = lib.lookupFunction<_VaultDecryptFileNative, _VaultDecryptFileDart>(
+    'galliera_core_vault_decrypt_file',
+  );
+  final inPtr = inputPath.toNativeUtf8();
+  final outPtr = outputPath.toNativeUtf8();
+  final keyPtr = calloc<ffi.Uint8>(keyCopy.length);
+  try {
+    keyPtr.asTypedList(keyCopy.length).setAll(0, keyCopy);
+    return fn(jobId, inPtr, outPtr, keyPtr, keyCopy.length);
+  } finally {
+    keyPtr.asTypedList(keyCopy.length).fillRange(0, keyCopy.length, 0);
+    keyCopy.fillRange(0, keyCopy.length, 0);
+    calloc.free(keyPtr);
+    calloc.free(inPtr);
+    calloc.free(outPtr);
+  }
+}
+
+Uint8List? _runVaultDerivePinKeyInIsolate(
+  Uint8List pinBytes,
+  Uint8List saltCopy,
+  int iterations,
+) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final fn = lib
+      .lookupFunction<_VaultDerivePinKeyNative, _VaultDerivePinKeyDart>(
+        'galliera_core_vault_derive_pin_key',
+      );
+  final pinPtr = calloc<ffi.Uint8>(pinBytes.length);
+  final saltPtr = calloc<ffi.Uint8>(saltCopy.length);
+  final outPtr = calloc<ffi.Uint8>(32);
+  try {
+    pinPtr.asTypedList(pinBytes.length).setAll(0, pinBytes);
+    saltPtr.asTypedList(saltCopy.length).setAll(0, saltCopy);
+    final rc = fn(
+      pinPtr,
+      pinBytes.length,
+      saltPtr,
+      saltCopy.length,
+      iterations,
+      outPtr,
+    );
+    if (rc != 1) return null;
+    return Uint8List.fromList(outPtr.asTypedList(32));
+  } finally {
+    pinPtr.asTypedList(pinBytes.length).fillRange(0, pinBytes.length, 0);
+    pinBytes.fillRange(0, pinBytes.length, 0);
+    outPtr.asTypedList(32).fillRange(0, 32, 0);
+    calloc.free(pinPtr);
+    calloc.free(saltPtr);
+    calloc.free(outPtr);
+  }
+}
+
+Uint8List? _runVaultRandomBytesInIsolate(int length) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final fn = lib.lookupFunction<_VaultRandomBytesNative, _VaultRandomBytesDart>(
+    'galliera_core_vault_random_bytes',
+  );
+  final outPtr = calloc<ffi.Uint8>(length);
+  try {
+    final rc = fn(outPtr, length);
+    if (rc != 1) return null;
+    return Uint8List.fromList(outPtr.asTypedList(length));
+  } finally {
+    outPtr.asTypedList(length).fillRange(0, length, 0);
+    calloc.free(outPtr);
+  }
+}
+
+Future<int> _spawnVaultEncryptIsolate(
+  int jobId,
+  String inputPath,
+  String outputPath,
+  Uint8List keyCopy,
+  int chunkSize,
+) => Isolate.run(
+  () => _runVaultEncryptInIsolate(
+    jobId,
+    inputPath,
+    outputPath,
+    keyCopy,
+    chunkSize,
+  ),
+);
+
+Future<int> _spawnVaultDecryptIsolate(
+  int jobId,
+  String inputPath,
+  String outputPath,
+  Uint8List keyCopy,
+) => Isolate.run(
+  () => _runVaultDecryptInIsolate(jobId, inputPath, outputPath, keyCopy),
+);
+
+Future<Uint8List?> _spawnVaultDerivePinKeyIsolate(
+  Uint8List pinBytes,
+  Uint8List saltCopy,
+  int iterations,
+) => Isolate.run(
+  () => _runVaultDerivePinKeyInIsolate(pinBytes, saltCopy, iterations),
+);
+
+Future<Uint8List?> _spawnVaultRandomBytesIsolate(int length) =>
+    Isolate.run(() => _runVaultRandomBytesInIsolate(length));
+
 /// Bridge FFI tipis ke library native Rust `libgalliera_core.so`.
 ///
 /// Library dibuka secara lazy hanya saat pertama kali diakses di Android,
@@ -365,6 +590,7 @@ class RustBridge {
   bool _attemptedLoad = false;
   int _gifJobCounter = 0;
   int _analysisJobCounter = 0;
+  int _vaultJobCounter = 0;
   String? _lastAnalysisError;
 
   /// Ringkasan error terakhir dari `analyzePhotosBatch` (untuk diagnostik UI
@@ -377,6 +603,8 @@ class RustBridge {
   _GifCancelDart? _gifCancelFn;
   _AnalysisGetProgressDart? _analysisProgressFn;
   _AnalysisCancelDart? _analysisCancelFn;
+  _VaultGetProgressDart? _vaultProgressFn;
+  _VaultCancelDart? _vaultCancelFn;
 
   void _ensureLoaded() {
     if (_attemptedLoad) return;
@@ -418,6 +646,20 @@ class RustBridge {
         _analysisProgressFn = null;
         _analysisCancelFn = null;
       }
+      try {
+        _vaultProgressFn = lib
+            .lookupFunction<_VaultGetProgressNative, _VaultGetProgressDart>(
+              'galliera_core_vault_get_progress',
+            );
+        _vaultCancelFn = lib
+            .lookupFunction<_VaultCancelNative, _VaultCancelDart>(
+              'galliera_core_vault_cancel',
+            );
+      } catch (_) {
+        // Tetap kompatibel bila .so versi ABI < 4 masih terpasang.
+        _vaultProgressFn = null;
+        _vaultCancelFn = null;
+      }
       _lib = lib;
     } catch (_) {
       _lib = null;
@@ -427,6 +669,8 @@ class RustBridge {
       _gifCancelFn = null;
       _analysisProgressFn = null;
       _analysisCancelFn = null;
+      _vaultProgressFn = null;
+      _vaultCancelFn = null;
     }
   }
 
@@ -446,6 +690,12 @@ class RustBridge {
   bool get supportsPhotoAnalysis {
     final ver = abiVersion();
     return ver != null && ver >= 3 && _analysisCancelFn != null;
+  }
+
+  /// True jika engine enkripsi streaming Private Vault Rust (ABI >= 4) tersedia.
+  bool get supportsVaultCrypto {
+    final ver = abiVersion();
+    return ver != null && ver >= 4 && _vaultCancelFn != null;
   }
 
   /// Versi ABI `galliera_core`, atau `null` bila library native tidak tersedia.
@@ -488,6 +738,136 @@ class RustBridge {
   void cancelPhotoAnalysis(int jobId) {
     _ensureLoaded();
     if (jobId > 0) _analysisCancelFn?.call(jobId);
+  }
+
+  /// ID job vault monotonik (mulai dari 1).
+  int nextVaultJobId() => ++_vaultJobCounter;
+
+  /// Progres job enkripsi/dekripsi vault (`0..1000`), atau `0` bila tak tersedia.
+  int getVaultProgress(int jobId) {
+    _ensureLoaded();
+    if (jobId <= 0) return 0;
+    return _vaultProgressFn?.call(jobId) ?? 0;
+  }
+
+  /// Batalkan job enkripsi/dekripsi vault yang sedang berjalan.
+  void cancelVaultJob(int jobId) {
+    _ensureLoaded();
+    if (jobId > 0) _vaultCancelFn?.call(jobId);
+  }
+
+  /// Enkripsi file secara *chunked streaming* (`GLV1`, `ChaCha20-Poly1305`)
+  /// di Isolate terpisah. Buffer kunci otomatis dinolkan setelah dipakai.
+  Future<VaultCryptoStatus> vaultEncryptFile({
+    required int jobId,
+    required String inputPath,
+    required String outputPath,
+    required Uint8List key,
+    int chunkSize = 256 * 1024,
+    ValueChanged<double>? onProgress,
+  }) async {
+    if (inputPath.isEmpty || outputPath.isEmpty || key.length != 32) {
+      return VaultCryptoStatus.invalidArgs;
+    }
+    if (!supportsVaultCrypto) return VaultCryptoStatus.unsupported;
+
+    final keyCopy = Uint8List.fromList(key);
+    Timer? progressTimer;
+    if (onProgress != null) {
+      progressTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+        onProgress((getVaultProgress(jobId) / 1000.0).clamp(0.0, 1.0));
+      });
+    }
+    try {
+      final rc = await _spawnVaultEncryptIsolate(
+        jobId,
+        inputPath,
+        outputPath,
+        keyCopy,
+        chunkSize,
+      );
+      if (rc == 1) onProgress?.call(1.0);
+      return VaultCryptoStatus.fromCode(rc);
+    } catch (e) {
+      debugPrint('[RustBridge] vaultEncryptFile gagal: $e');
+      return VaultCryptoStatus.ioError;
+    } finally {
+      progressTimer?.cancel();
+      keyCopy.fillRange(0, keyCopy.length, 0);
+    }
+  }
+
+  /// Dekripsi file `GLV1` secara *chunked streaming* (`ChaCha20-Poly1305`)
+  /// di Isolate terpisah. Buffer kunci otomatis dinolkan setelah dipakai.
+  Future<VaultCryptoStatus> vaultDecryptFile({
+    required int jobId,
+    required String inputPath,
+    required String outputPath,
+    required Uint8List key,
+    ValueChanged<double>? onProgress,
+  }) async {
+    if (inputPath.isEmpty || outputPath.isEmpty || key.length != 32) {
+      return VaultCryptoStatus.invalidArgs;
+    }
+    if (!supportsVaultCrypto) return VaultCryptoStatus.unsupported;
+
+    final keyCopy = Uint8List.fromList(key);
+    Timer? progressTimer;
+    if (onProgress != null) {
+      progressTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+        onProgress((getVaultProgress(jobId) / 1000.0).clamp(0.0, 1.0));
+      });
+    }
+    try {
+      final rc = await _spawnVaultDecryptIsolate(
+        jobId,
+        inputPath,
+        outputPath,
+        keyCopy,
+      );
+      if (rc == 1) onProgress?.call(1.0);
+      return VaultCryptoStatus.fromCode(rc);
+    } catch (e) {
+      debugPrint('[RustBridge] vaultDecryptFile gagal: $e');
+      return VaultCryptoStatus.ioError;
+    } finally {
+      progressTimer?.cancel();
+      keyCopy.fillRange(0, keyCopy.length, 0);
+    }
+  }
+
+  /// Derivasi kunci 32 byte dari PIN memakai `PBKDF2-HMAC-SHA256` di Rust.
+  Future<Uint8List?> vaultDerivePinKey({
+    required String pin,
+    required Uint8List salt,
+    int iterations = 100000,
+  }) async {
+    if (pin.isEmpty || salt.length < 8 || !supportsVaultCrypto) return null;
+    final pinBytes = Uint8List.fromList(pin.codeUnits);
+    final saltCopy = Uint8List.fromList(salt);
+    try {
+      return await _spawnVaultDerivePinKeyIsolate(
+        pinBytes,
+        saltCopy,
+        iterations,
+      );
+    } catch (e) {
+      debugPrint('[RustBridge] vaultDerivePinKey gagal: $e');
+      return null;
+    } finally {
+      pinBytes.fillRange(0, pinBytes.length, 0);
+    }
+  }
+
+  /// Hasilkan byte acak kriptografis (`getrandom`) dari Rust.
+  Future<Uint8List?> vaultRandomBytes(int length) async {
+    if (length <= 0 || !supportsVaultCrypto) return null;
+    try {
+      return await _spawnVaultRandomBytesIsolate(length);
+    } catch (e) {
+      debugPrint('[RustBridge] vaultRandomBytes gagal: $e');
+      return null;
+    }
   }
 
   /// Hitung `dHash`, `pHash`, dan skor ketajaman (*Variance of Laplacian*)

@@ -104,8 +104,62 @@ void main() {
         ),
         isNull,
       );
+      expect(RustBridge.instance.supportsVaultCrypto, isFalse);
+      final vaultJobId = RustBridge.instance.nextVaultJobId();
+      expect(vaultJobId, greaterThan(0));
+      expect(RustBridge.instance.nextVaultJobId(), greaterThan(vaultJobId));
+      expect(RustBridge.instance.getVaultProgress(vaultJobId), 0);
+      expect(
+        () => RustBridge.instance.cancelVaultJob(vaultJobId),
+        returnsNormally,
+      );
+      expect(
+        await RustBridge.instance.vaultEncryptFile(
+          jobId: vaultJobId,
+          inputPath: 'in.jpg',
+          outputPath: 'out.glv',
+          key: Uint8List(16),
+        ),
+        VaultCryptoStatus.invalidArgs,
+      );
+      expect(
+        await RustBridge.instance.vaultEncryptFile(
+          jobId: vaultJobId,
+          inputPath: 'in.jpg',
+          outputPath: 'out.glv',
+          key: Uint8List(32),
+        ),
+        VaultCryptoStatus.unsupported,
+      );
+      expect(
+        await RustBridge.instance.vaultDecryptFile(
+          jobId: vaultJobId,
+          inputPath: 'out.glv',
+          outputPath: 'dec.jpg',
+          key: Uint8List(32),
+        ),
+        VaultCryptoStatus.unsupported,
+      );
+      expect(
+        await RustBridge.instance.vaultDerivePinKey(
+          pin: '123456',
+          salt: Uint8List(16),
+        ),
+        isNull,
+      );
+      expect(await RustBridge.instance.vaultRandomBytes(32), isNull);
     },
   );
+
+  test('VaultCryptoStatus.fromCode memetakan seluruh kode return FFI', () {
+    expect(VaultCryptoStatus.fromCode(1), VaultCryptoStatus.ok);
+    expect(VaultCryptoStatus.fromCode(0), VaultCryptoStatus.cancelled);
+    expect(VaultCryptoStatus.fromCode(-1), VaultCryptoStatus.invalidArgs);
+    expect(VaultCryptoStatus.fromCode(-2), VaultCryptoStatus.ioError);
+    expect(VaultCryptoStatus.fromCode(-3), VaultCryptoStatus.invalidFormat);
+    expect(VaultCryptoStatus.fromCode(-4), VaultCryptoStatus.authFailed);
+    expect(VaultCryptoStatus.fromCode(-99), VaultCryptoStatus.unsupported);
+  });
 
   test('PhotoVisualHash.parseHash64Hex & formatHash64Hex aman 64-bit', () {
     const samples = [
