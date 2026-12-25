@@ -81,4 +81,28 @@ void main() {
     ]);
     expect(byYear[1].assets.map((e) => e.id).toList(), ['a1']);
   });
+
+  test('setGridColumns hanya memicu gridColumnsNotifier tanpa notifyListeners global', () {
+    SharedPreferences.setMockInitialValues({});
+    final controller = GalleryController(repository: _NoopRepository());
+    addTearDown(controller.dispose);
+
+    var scopedNotifications = 0;
+    var globalNotifications = 0;
+    controller.gridColumnsNotifier.addListener(() => scopedNotifications++);
+    controller.addListener(() => globalNotifications++);
+
+    expect(controller.gridColumns, 4);
+    expect(controller.gridColumnsNotifier.value, 4);
+
+    controller.setGridColumns(4);
+    expect(scopedNotifications, 0);
+    expect(globalNotifications, 0);
+
+    controller.setGridColumns(3);
+    expect(controller.gridColumns, 3);
+    expect(controller.gridColumnsNotifier.value, 3);
+    expect(scopedNotifications, 1);
+    expect(globalNotifications, 0);
+  });
 }

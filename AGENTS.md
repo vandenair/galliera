@@ -114,7 +114,8 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
   - **R5** — Review Fase 6 (tata letak bilah atas pemutar portrait/landscape + judul 2,5 dtk, target sentuh 48 dp & reset zoom 1× Editor Video/Sinematik, perbaikan & optimasi performa filter tanggal album)
   - **F9** (bagian 1–2) — **F9a** Menu `⋮` utilitas harian & **`F9b-gvf`** Filter Warna Pemutar GPU (`ColorFiltered`) + konvensi tag cakupan
   - **`R6a-core`** — Lifecycle `imageCache` anti-putih, `warmIndexInBackground` lebih awal, `preferredRefreshRate`, & fix lint Auto Backup (`backup_rules.xml` / `data_extraction_rules.xml`)
-- **Berikutnya:** **`R6b-lib`** (placeholder tonal + fade-in, `cacheHeight`, antrean thumbnail, `cacheExtent` & isolasi `gridColumnsNotifier`) → kembali ke **`F9c-tsf`** (Ekspor dengan Efek opsional) → **`F9d-xmf`** (Personal Preset Sync), diikuti `R6-tsf`/`R6-gvf` / `I3` / `F10`–`F12` sesuai `docs/PRD.md`.
+  - **`R6b-lib`** — `imageCache` 750/128 MB, `ThumbnailCache` 1200, antrean *viewport-first*, placeholder tonal + fade-in khusus MediaStore, `cacheHeight`, `AlbumMemoryCache` LRU 8 album, feed instan `Terbaru`/`Video`, skeleton grid MD3, isolasi `gridColumnsNotifier` (tutup `ISU-011`)
+- **Berikutnya:** **`F9c-tsf`** (Ekspor dengan Efek opsional) → **`F9d-xmf`** (Personal Preset Sync), diikuti `R6-tsf`/`R6-gvf` / `I3` / `F10`–`F12` sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 

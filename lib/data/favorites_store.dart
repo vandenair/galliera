@@ -162,9 +162,15 @@ class FavoritesStore extends ChangeNotifier {
       }
     }
     // Item di Sampah tidak dibersihkan (favorit/tag kembali saat
-    // dipulihkan).
-    final gone = await MediaTrash.withoutTrashed(missing);
-    if (gone.isNotEmpty) _removeMissing(gone);
+    // dipulihkan). Jalankan di background agar first paint tidak terblokir.
+    if (missing.isNotEmpty) {
+      unawaited(
+        MediaTrash.withoutTrashed(missing).then((gone) {
+          if (_disposed || gone.isEmpty) return;
+          _removeMissing(gone);
+        }),
+      );
+    }
     return assets;
   }
 
@@ -215,10 +221,16 @@ class FavoritesStore extends ChangeNotifier {
     }
   }
 
+  int _revision = 0;
+
+  /// Naik setiap kali daftar favorit berubah di memori.
+  int get revision => _revision;
+
   /// Perbarui UI segera (jumlah, ikon hati). Cover menyusul lewat
   /// [refreshCoverIfStale].
   void _changed() {
     if (_disposed) return;
+    _revision++;
     final newest = idsNewestFirst.firstOrNull;
     summary = AlbumSummary(
       cover: newest == null ? null : summary.cover,

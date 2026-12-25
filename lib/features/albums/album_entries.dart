@@ -50,6 +50,7 @@ class AlbumEntries {
     Key? key,
     IconData? icon,
     String? groupKey,
+    RequestType? feedType,
   }) {
     return AlbumEntry(
       key: key ?? ValueKey(album.id),
@@ -62,6 +63,14 @@ class AlbumEntries {
         albumKey: key is ValueKey<String> ? key.value : 'folder:${album.id}',
         controller: controller,
         favorites: favorites,
+        initialAssets: feedType == null
+            ? null
+            : controller.cachedFeedFor(feedType),
+        initialHasMore: feedType == null
+            ? null
+            : controller.feedHasMore(feedType),
+        forceBackgroundRefresh:
+            feedType != null && controller.isFeedSeededFromCache(feedType),
         // Ikut berubah saat galeri berubah (screenshot/GIF baru, file
         // dihapus aplikasi lain) tanpa membuka ulang album.
         reloadOn: controller.libraryChanges,
@@ -98,6 +107,7 @@ class AlbumEntries {
       name: 'Terbaru',
       summary: controller.albumSummaries[all.id],
       icon: Symbols.schedule_rounded,
+      feedType: RequestType.common,
     );
   }
 
@@ -110,6 +120,7 @@ class AlbumEntries {
       name: 'Video',
       summary: controller.videoSummary,
       icon: Symbols.play_circle_rounded,
+      feedType: RequestType.video,
     );
   }
 
@@ -124,6 +135,7 @@ class AlbumEntries {
       controller: controller,
       favorites: favorites,
       emptyMessage: favoritesEmptyMessage,
+      storeVersion: () => favorites.revision,
       // Muat ulang saat favorit / Sampah berubah; entitas yang sudah ada
       // dipakai lagi, file yang sudah dihapus dari HP dibersihkan dari DB.
       reloadOn: Listenable.merge([favorites, MediaTrash.changes]),
@@ -216,6 +228,7 @@ class AlbumEntries {
         controller: controller,
         favorites: favorites,
         virtualAlbumId: album.id,
+        storeVersion: () => store.revision,
         // Muat ulang saat isi album berubah (tambah / keluarkan / Urungkan)
         // atau Sampah berubah; entitas yang sudah tampil dipakai lagi.
         reloadOn: Listenable.merge([store, MediaTrash.changes]),

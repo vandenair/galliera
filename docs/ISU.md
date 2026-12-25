@@ -91,7 +91,7 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 
 ### ISU-011 — Grid Gambar dibangun ulang penuh tiap notifikasi controller
 
-- **Jenis:** Performa · **Prioritas:** Sedang · **Status:** Terbuka
+- **Jenis:** Performa · **Prioritas:** Sedang · **Status:** Selesai (`R6b-lib`, lolos uji HP)
 - **Penyebab:** `ListenableBuilder(controller)` membungkus seluruh grid; tiap
   `notifyListeners` (loadMore 2×/halaman, ringkasan album, ketik cari, ganti
   kolom) menghitung ulang `GalleryGrouping.byDay` untuk semua item, peta
@@ -99,13 +99,12 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
   memakai `indexWhere` (O(n) per tile; isi album sudah memakai peta).
   `AlbumDetailPage` ikut dibangun ulang tiap notifikasi controller hanya demi
   `gridColumns`.
-- **Usulan:** memo hasil pengelompokan per daftar; peta id → index per
-  section; satu notifikasi per halaman; grid album mendengar kolom saja.
-  Tile: decode thumbnail 400 px dengan `cacheWidth` sesuai ukuran tile
-  (rendah).
-- **Ukur (15 Nov 2026, profile):** scroll cepat ±24 detik: rata-rata ±2%
-  frame > 16,7 ms, lonjakan sesekali 4–6% (raster maks 39 ms), kemungkinan
-  saat loadMore. Terasa mulus. **Prioritas turun ke Rendah.**
+- **Solusi (`R6b-lib`):** memo hasil pengelompokan + `assetIndex` +
+  `selection.universe` + peta id → index per section (`findChildIndexCallback`
+  O(1)); isolasi `gridColumnsNotifier` & `albumGroupingNotifier` tanpa
+  `notifyListeners()` global; `cacheWidth` (`160..256`) + `cacheHeight`
+  untuk foto vertikal ekstrem; `cacheExtent` 1000/900; antrean
+  *viewport-first*; `AlbumMemoryCache` LRU 8 album + skeleton MD3.
 
 ### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori
 

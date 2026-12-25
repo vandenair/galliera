@@ -341,7 +341,7 @@ class _PicturesPageState extends State<PicturesPage>
     // Favorit tidak ikut di sini: ikon hati di tile mendengarkan store
     // sendiri, jadi toggle favorit tidak membangun ulang seluruh grid.
     return ListenableBuilder(
-      listenable: controller,
+      listenable: Listenable.merge([controller, controller.gridColumnsNotifier]),
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(
@@ -427,7 +427,7 @@ class _PicturesPageState extends State<PicturesPage>
               child: CustomScrollView(
                 controller: _scroll,
                 physics: physics,
-                cacheExtent: 900.0,
+                cacheExtent: 1000.0,
                 slivers: [
                   // Hanya bilah atas yang mendengarkan seleksi (bukan grid).
                   ListenableBuilder(
@@ -533,33 +533,9 @@ class _PicturesPageState extends State<PicturesPage>
                     sliver: SliverMainAxisGroup(
                       slivers: [
                         if (controller.status == GalleryStatus.unknown)
-                          SliverPadding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.lg,
-                              vertical: AppSpacing.sm,
-                            ),
-                            sliver: SliverGrid(
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: columns,
-                                    mainAxisSpacing: AppSpacing.grid,
-                                    crossAxisSpacing: AppSpacing.grid,
-                                  ),
-                              delegate: SliverChildBuilderDelegate(
-                                (context, _) => DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.surfaceContainerLow,
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.xs,
-                                    ),
-                                  ),
-                                ),
-                                childCount: 24,
-                              ),
-                            ),
-                          )
+                          // Hindari skeleton 4×6 tanpa header tanggal yang
+                          // melompat saat snapshot media_cache selesai dimuat.
+                          const SliverToBoxAdapter(child: SizedBox.shrink())
                         else if (tagList)
                           _TagSearchResults(
                             tags: _tags,

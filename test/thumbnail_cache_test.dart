@@ -177,5 +177,47 @@ void main() {
       expect(await fKeep, Uint8List.fromList([1]));
       expect(started, ['active', 'newest', 'keep']);
     });
+
+    test('kapasitas default ThumbLoadQueue.instance sesuai R6b-lib', () {
+      expect(ThumbLoadQueue.instance.maxConcurrent, 8);
+      expect(ThumbLoadQueue.instance.maxVideoConcurrent, 3);
+    });
+
+    test('prioritas viewport-first mendahulukan priority kecil (atas ke bawah)', () async {
+      final queue = ThumbLoadQueue(maxConcurrent: 1, maxPending: 10);
+      final gate = Completer<Uint8List?>();
+      final started = <String>[];
+
+      final fActive = queue.enqueue(
+        isStillNeeded: () => true,
+        priority: 0,
+        task: () {
+          started.add('active');
+          return gate.future;
+        },
+      );
+      final fBottom = queue.enqueue(
+        isStillNeeded: () => true,
+        priority: 600,
+        task: () async {
+          started.add('bottom');
+          return Uint8List.fromList([2]);
+        },
+      );
+      final fTop = queue.enqueue(
+        isStillNeeded: () => true,
+        priority: 100,
+        task: () async {
+          started.add('top');
+          return Uint8List.fromList([1]);
+        },
+      );
+
+      gate.complete(Uint8List.fromList([0]));
+      expect(await fActive, Uint8List.fromList([0]));
+      expect(await fTop, Uint8List.fromList([1]));
+      expect(await fBottom, Uint8List.fromList([2]));
+      expect(started, ['active', 'top', 'bottom']);
+    });
   });
 }

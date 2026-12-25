@@ -5,6 +5,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/date_section.dart';
+import 'album_memory_cache.dart';
 import 'album_sections.dart';
 import 'gallery_repository.dart';
 import 'media_edit.dart';
@@ -23,6 +24,7 @@ class _Feed {
   int page = 0;
   bool hasMore = false;
   bool loaded = false;
+  bool seededFromCache = false;
   bool loadingMore = false;
 
   /// Naik setiap halaman pertama dimuat ulang; hasil usang dibuang.
@@ -76,6 +78,23 @@ class GalleryController extends ChangeNotifier {
     RequestType.image: _Feed(),
     RequestType.video: _Feed(),
   };
+
+  /// Cache LRU isi album yang baru dibuka (maks 8 album) agar buka ulang
+  /// album besar instan tanpa spinner/skeleton (`R6b-lib`).
+  final AlbumMemoryCache albumCache = AlbumMemoryCache();
+
+  /// Feed yang sudah termuat di memori untuk [type] (`common` = Terbaru,
+  /// `video` = Video), atau `null` bila belum pernah dimuat.
+  List<AssetEntity>? cachedFeedFor(RequestType type) {
+    final feed = _feeds[type];
+    if (feed == null || !feed.loaded) return null;
+    return feed.items;
+  }
+
+  bool feedHasMore(RequestType type) => _feeds[type]?.hasMore ?? false;
+
+  bool isFeedSeededFromCache(RequestType type) =>
+      _feeds[type]?.seededFromCache ?? false;
 
   static RequestType _typeOf(GalleryFilter filter) => switch (filter) {
     GalleryFilter.photo => RequestType.image,
@@ -145,6 +164,7 @@ class GalleryController extends ChangeNotifier {
       ..page = pages - 1
       ..hasMore = items.length >= count
       ..loaded = true
+      ..seededFromCache = false
       ..loadingMore = false;
     notifyListeners();
   }
@@ -290,6 +310,7 @@ class GalleryController extends ChangeNotifier {
       ..page = pages - 1
       ..hasMore = items.length >= count
       ..loaded = true
+      ..seededFromCache = false
       ..loadingMore = false;
     if (notify) notifyListeners();
   }
@@ -320,6 +341,7 @@ class GalleryController extends ChangeNotifier {
         ..page = cachedPages < 0 ? 0 : cachedPages
         ..hasMore = true
         ..loaded = true
+        ..seededFromCache = true
         ..loadingMore = false;
       _feeds[RequestType.image]!
         ..items = [
@@ -329,6 +351,7 @@ class GalleryController extends ChangeNotifier {
         ..page = 0
         ..hasMore = true
         ..loaded = true
+        ..seededFromCache = true
         ..loadingMore = false;
       _feeds[RequestType.video]!
         ..items = [
@@ -338,6 +361,7 @@ class GalleryController extends ChangeNotifier {
         ..page = 0
         ..hasMore = true
         ..loaded = true
+        ..seededFromCache = true
         ..loadingMore = false;
       status = GalleryStatus.ready;
       notifyListeners();
@@ -658,8 +682,10 @@ class GalleryController extends ChangeNotifier {
     final next = value.clamp(minGridColumns, maxGridColumns);
     if (next == gridColumns) return;
     gridColumns = next;
+    // Hanya PicturesPage & AlbumDetailPage yang mendengar gridColumnsNotifier;
+    // jangan panggil notifyListeners() global agar tab lain di IndexedStack
+    // dan ThumbPrewarmer tidak ikut terpicu saat pinch-to-zoom.
     gridColumnsNotifier.value = next;
-    notifyListeners();
     unawaited(() async {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -732,6 +758,7 @@ class GalleryController extends ChangeNotifier {
     libraryChanges.dispose();
     gridColumnsNotifier.dispose();
     albumGroupingNotifier.dispose();
+    albumCache.clear();
     _repository.dispose();
     super.dispose();
   }

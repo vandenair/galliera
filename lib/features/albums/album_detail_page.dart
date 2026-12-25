@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -6,6 +8,7 @@ import 'package:reorderable_grid/reorderable_grid.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/album_group_store.dart';
+import '../../data/album_memory_cache.dart';
 import '../../data/album_sort_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
@@ -40,6 +43,10 @@ class AlbumDetailPage extends StatefulWidget {
     this.loadPage,
     this.loadCount,
     this.virtualAlbumId,
+    this.initialAssets,
+    this.initialHasMore,
+    this.forceBackgroundRefresh = false,
+    this.storeVersion,
   });
 
   final String title;
@@ -75,6 +82,15 @@ class AlbumDetailPage extends StatefulWidget {
   /// Keluarkan di mode pilih.
   final int? virtualAlbumId;
 
+  /// Data awal instan dari feed memori (Terbaru / Video) agar frame pertama
+  /// langsung tampil tanpa spinner/skeleton.
+  final List<AssetEntity>? initialAssets;
+  final bool? initialHasMore;
+  final bool forceBackgroundRefresh;
+
+  /// Versi store lokal (Favorit / Album Virtual) untuk validasi cache LRU.
+  final int Function()? storeVersion;
+
   @override
   State<AlbumDetailPage> createState() => _AlbumDetailPageState();
 }
@@ -98,7 +114,55 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     super.initState();
     widget.reloadOn?.addListener(_load);
     widget.refreshOn?.addListener(_refresh);
-    _load();
+    _initAssets();
+  }
+
+  void _initAssets() {
+    final libVer = widget.controller.libraryChanges.value;
+    final rev = widget.storeVersion?.call() ?? 0;
+    final cached = widget.controller.albumCache.get(_albumKey);
+    if (cached != null) {
+      _assets = cached.assets;
+      _page = cached.page;
+      _hasMore = cached.hasMore;
+      if (!cached.isFresh(libraryVersion: libVer, storeVersion: rev)) {
+        unawaited(_load(fresh: cached.libraryVersion != libVer));
+      }
+      return;
+    }
+
+    final initial = widget.initialAssets;
+    if (initial != null) {
+      _assets = initial;
+      _page = initial.isEmpty
+          ? 0
+          : (initial.length - 1) ~/ GalleryRepository.pageSize;
+      _hasMore =
+          widget.initialHasMore ??
+          (initial.length >= GalleryRepository.pageSize);
+      _saveToCache();
+      if (widget.forceBackgroundRefresh) {
+        unawaited(_load());
+      }
+      return;
+    }
+
+    unawaited(_load());
+  }
+
+  void _saveToCache() {
+    final assets = _assets;
+    if (assets == null) return;
+    widget.controller.albumCache.put(
+      _albumKey,
+      CachedAlbumEntry(
+        assets: assets,
+        page: _page,
+        hasMore: _hasMore,
+        libraryVersion: widget.controller.libraryChanges.value,
+        storeVersion: widget.storeVersion?.call() ?? 0,
+      ),
+    );
   }
 
   @override
@@ -143,6 +207,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         _page = pages - 1;
         _hasMore = widget.loadPage != null && assets.length >= count;
       });
+      _saveToCache();
     } catch (e) {
       debugPrint('Muat album gagal: $e');
       if (generation == _generation) _freshPending = false;
@@ -176,6 +241,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         _page = next;
         _hasMore = extra.length >= GalleryRepository.pageSize;
       });
+      _saveToCache();
     } catch (e) {
       debugPrint('Muat lanjutan album gagal: $e');
     } finally {
@@ -524,7 +590,20 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                 onAction: _retry,
               )
             : assets == null
-            ? const Center(child: CircularProgressIndicator())
+            ? ListenableBuilder(
+                listenable: Listenable.merge([
+                  controller.gridColumnsNotifier,
+                  ?_sortStore,
+                ]),
+                builder: (context, _) {
+                  final sortMode =
+                      _sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
+                  return _AlbumSkeletonGrid(
+                    columns: controller.gridColumns,
+                    showDateHeader: sortMode == AlbumSortMode.date,
+                  );
+                },
+              )
             : assets.isEmpty
             ? _emptyView()
             // Jumlah kolom sama dengan halaman Gambar (pinch 2 jari 3–5).
@@ -579,7 +658,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                         child: CustomScrollView(
                           controller: _scroll,
                           physics: physics,
-                          cacheExtent: 400.0,
+                          cacheExtent: 900.0,
                           slivers: [
                             if (flatMode)
                               ListenableBuilder(
@@ -784,6 +863,84 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           findChildIndexCallback: (key) =>
               localIndex[(key as ValueKey<String>).value],
         ),
+      ),
+    );
+  }
+}
+
+/// Skeleton grid tonal MD3 (1 layar penuh tanpa animasi shimmer) saat
+/// album dibuka pertama kali dan belum ada cache di memori (`R6b-lib`).
+class _AlbumSkeletonGrid extends StatelessWidget {
+  const _AlbumSkeletonGrid({
+    required this.columns,
+    required this.showDateHeader,
+  });
+
+  final int columns;
+  final bool showDateHeader;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final gridWidth =
+        (size.width - AppSpacing.lg * 2 - AppSpacing.grid * (columns - 1))
+            .clamp(120.0, size.width);
+    final tileExtent = gridWidth / columns;
+    final rows =
+        ((size.height - kToolbarHeight) / (tileExtent + AppSpacing.grid))
+            .ceil()
+            .clamp(3, 8);
+    final tileCount = rows * columns;
+
+    return IgnorePointer(
+      child: CustomScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        slivers: [
+          if (showDateHeader)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                child: SizedBox(
+                  height: 48,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                      ),
+                      child: const SizedBox(width: 112, height: 16),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              showDateHeader ? 0 : AppSpacing.sm,
+              AppSpacing.lg,
+              0,
+            ),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisSpacing: AppSpacing.grid,
+                crossAxisSpacing: AppSpacing.grid,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, _) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(AppRadius.xs),
+                  ),
+                ),
+                childCount: tileCount,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

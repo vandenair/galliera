@@ -66,10 +66,11 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Batasi imageCache Flutter agar tidak menumpuk di perangkat ber-RAM ketat.
+    // Batasi imageCache Flutter agar lega untuk fling lintas beberapa bulan
+    // namun tetap aman di perangkat ber-RAM ketat.
     final imageCache = PaintingBinding.instance.imageCache;
-    imageCache.maximumSize = 600;
-    imageCache.maximumSizeBytes = 110 << 20;
+    imageCache.maximumSize = 750;
+    imageCache.maximumSizeBytes = 128 << 20;
     // Hangatkan indeks cache thumbnail disk sedini mungkin (tidak memakai
     // executor sqflite) agar `cachedFileSync` sudah hit sejak frame cold start.
     unawaited(ThumbDiskCache.instance.warmIndexInBackground());
@@ -150,7 +151,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
       _prewarmer.pause();
       // Pangkas ringan cache bytes saja; biarkan `imageCache` & live images
       // tetap hidup agar kembali dari Home / switch app tidak memutihkan grid.
-      ThumbnailCache.trimTo(180);
+      ThumbnailCache.trimTo(400);
     } else if (state == AppLifecycleState.resumed) {
       _prewarmer.resume();
       _controller.refreshOnResume();

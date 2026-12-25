@@ -405,8 +405,19 @@ class VirtualAlbumStore extends ChangeNotifier {
       }
     }
     sortForAlbum(assets);
-    // Item di Sampah tidak dibersihkan (kembali saat dipulihkan).
-    final gone = await MediaTrash.withoutTrashed(missing);
+    // Item di Sampah tidak dibersihkan (kembali saat dipulihkan). Jalankan di
+    // background agar first paint album tidak terblokir query Sampah.
+    if (missing.isNotEmpty) {
+      unawaited(
+        MediaTrash.withoutTrashed(missing).then((gone) {
+          if (_disposed || gone.isEmpty || !_albums.containsKey(albumId)) {
+            return;
+          }
+          _apply(albumId, {for (final id in gone) id: null});
+          _staleCovers.remove(albumId);
+        }),
+      );
+    }
     if (_albums.containsKey(albumId)) {
       // Cover ikut diperbarui tanpa query tambahan. Kartu album wajib diberi
       // tahu bila cover berganti (sebelumnya kartu baru ikut berubah saat
@@ -416,10 +427,7 @@ class VirtualAlbumStore extends ChangeNotifier {
       final coverChanged = _covers[albumId]?.id != cover?.id;
       _covers[albumId] = cover;
       _staleCovers.remove(albumId);
-      if (gone.isNotEmpty) {
-        _apply(albumId, {for (final id in gone) id: null});
-        _staleCovers.remove(albumId);
-      } else if (coverChanged) {
+      if (coverChanged) {
         _changed();
       }
     }
@@ -474,8 +482,14 @@ class VirtualAlbumStore extends ChangeNotifier {
 
   // ---------------------------------------------------------------------------
 
+  int _revision = 0;
+
+  /// Naik setiap kali isi/daftar album virtual berubah.
+  int get revision => _revision;
+
   void _changed() {
     if (_disposed) return;
+    _revision++;
     notifyListeners();
   }
 

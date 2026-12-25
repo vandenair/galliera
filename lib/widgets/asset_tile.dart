@@ -52,7 +52,7 @@ class AssetTile extends StatefulWidget {
 /// `Uint8List` yang sama juga membuat `MemoryImage` kena image cache Flutter.
 /// ±400 px JPEG q82 ≈ 20–40 KB → 400 entri ≈ 8–16 MB.
 abstract final class ThumbnailCache {
-  static const _capacity = 500;
+  static const _capacity = 1200;
   static final _entries = <String, Uint8List>{};
 
   /// Kunci memuat waktu ubah agar file yang diedit mendapat thumbnail baru.
@@ -90,8 +90,8 @@ abstract final class ThumbnailCache {
 /// MethodChannel dan thread decode Android.
 class ThumbLoadQueue {
   ThumbLoadQueue({
-    this.maxConcurrent = 6,
-    this.maxVideoConcurrent = 2,
+    this.maxConcurrent = 8,
+    this.maxVideoConcurrent = 3,
     this.maxPending = 96,
   });
 
@@ -104,6 +104,7 @@ class ThumbLoadQueue {
   final List<_ThumbJob> _pending = [];
   int _active = 0;
   int _activeVideo = 0;
+  int _nextSeq = 0;
 
   @visibleForTesting
   int get activeCount => _active;
@@ -111,10 +112,13 @@ class ThumbLoadQueue {
   @visibleForTesting
   int get pendingCount => _pending.length;
 
+  /// Masukkan tugas muat thumbnail ke antrean. [priority] lebih kecil
+  /// dijalankan lebih dulu (dipakai untuk viewport-first top-to-bottom).
   Future<Uint8List?> enqueue({
     required bool Function() isStillNeeded,
     required Future<Uint8List?> Function() task,
     bool isVideo = false,
+    int priority = 0,
   }) {
     if (!isStillNeeded()) return Future<Uint8List?>.value(null);
     final job = _ThumbJob(
@@ -122,6 +126,8 @@ class ThumbLoadQueue {
       task: task,
       completer: Completer<Uint8List?>(),
       isVideo: isVideo,
+      priority: priority,
+      seq: _nextSeq++,
     );
     if (_active < maxConcurrent &&
         (!isVideo || _activeVideo < maxVideoConcurrent)) {
@@ -129,8 +135,7 @@ class ThumbLoadQueue {
       return job.completer.future;
     }
     if (_pending.length >= maxPending) {
-      // Hanya bersihkan job yang sudah keluar layar; jangan membuang tile
-      // yang masih tampil agar tidak tertinggal kosong.
+      // Bersihkan job yang sudah keluar viewport agar slot antrean tidak penuh.
       for (var i = _pending.length - 1; i >= 0; i--) {
         if (!_pending[i].isStillNeeded()) {
           final stale = _pending.removeAt(i);
@@ -146,7 +151,7 @@ class ThumbLoadQueue {
 
   void _pump() {
     while (_active < maxConcurrent && _pending.isNotEmpty) {
-      var dispatched = false;
+      var bestIdx = -1;
       for (var i = _pending.length - 1; i >= 0; i--) {
         final job = _pending[i];
         if (!job.isStillNeeded()) {
@@ -154,17 +159,25 @@ class ThumbLoadQueue {
           if (!job.completer.isCompleted) {
             job.completer.complete(null);
           }
+          if (bestIdx > i) bestIdx--;
           continue;
         }
         if (job.isVideo && _activeVideo >= maxVideoConcurrent) {
           continue;
         }
-        _pending.removeAt(i);
-        unawaited(_run(job));
-        dispatched = true;
-        break;
+        if (bestIdx == -1) {
+          bestIdx = i;
+        } else {
+          final best = _pending[bestIdx];
+          if (job.priority < best.priority ||
+              (job.priority == best.priority && job.seq > best.seq)) {
+            bestIdx = i;
+          }
+        }
       }
-      if (!dispatched) break;
+      if (bestIdx == -1) break;
+      final nextJob = _pending.removeAt(bestIdx);
+      unawaited(_run(nextJob));
     }
   }
 
@@ -194,17 +207,22 @@ class _ThumbJob {
     required this.task,
     required this.completer,
     required this.isVideo,
+    required this.priority,
+    required this.seq,
   });
 
   final bool Function() isStillNeeded;
   final Future<Uint8List?> Function() task;
   final Completer<Uint8List?> completer;
   final bool isVideo;
+  final int priority;
+  final int seq;
 }
 
 class _AssetTileState extends State<AssetTile> {
   Uint8List? _bytes;
   File? _file;
+  bool _fadeIn = false;
 
   /// Thumbnail tidak bisa dibuat (file rusak / format tidak dikenal).
   bool _failed = false;
@@ -222,6 +240,7 @@ class _AssetTileState extends State<AssetTile> {
         ThumbnailCache.keyOf(widget.asset)) {
       _bytes = null;
       _file = null;
+      _fadeIn = false;
       _failed = false;
       _initOrLoad();
     }
@@ -264,11 +283,14 @@ class _AssetTileState extends State<AssetTile> {
       }
     }
 
-    // Cache disk (tanpa alokasi Uint8List di heap Dart).
+    // Cache disk (tanpa alokasi Uint8List di heap Dart; tampil instan).
     final diskFile = await ThumbDiskCache.instance.getFile(key);
     if (!mounted || ThumbnailCache.keyOf(widget.asset) != key) return;
     if (diskFile != null) {
-      setState(() => _file = diskFile);
+      setState(() {
+        _fadeIn = false;
+        _file = diskFile;
+      });
       return;
     }
 
@@ -288,6 +310,21 @@ class _AssetTileState extends State<AssetTile> {
     unawaited(_fetchFromMediaStore(key, asset, isVideo));
   }
 
+  int _viewportPriority() {
+    final ro = context.findRenderObject();
+    if (ro is RenderBox && ro.attached && ro.hasSize) {
+      final dy = ro.localToGlobal(Offset.zero).dy;
+      final screenH = MediaQuery.sizeOf(context).height;
+      // Tile di layar (0..screenH) diprioritaskan top-to-bottom (dy),
+      // tile off-screen di cacheExtent mendapat prioritas lebih rendah.
+      if (dy >= -ro.size.height && dy <= screenH) {
+        return dy.round().clamp(0, 99999);
+      }
+      return 100000 + dy.abs().round();
+    }
+    return 50000;
+  }
+
   Future<void> _fetchFromMediaStore(
     String key,
     AssetEntity asset,
@@ -297,6 +334,7 @@ class _AssetTileState extends State<AssetTile> {
     try {
       data = await ThumbLoadQueue.instance.enqueue(
         isVideo: isVideo,
+        priority: _viewportPriority(),
         isStillNeeded: () =>
             mounted && ThumbnailCache.keyOf(widget.asset) == key,
         task: () => asset.thumbnailDataWithSize(
@@ -314,7 +352,7 @@ class _AssetTileState extends State<AssetTile> {
       return;
     }
     if (data == null || data.isEmpty) return;
-    _show(key, data);
+    _show(key, data, fadeIn: true);
     unawaited(ThumbDiskCache.instance.put(key, data));
 
     if (isVideo) _checkVideo(key, asset, data);
@@ -334,25 +372,52 @@ class _AssetTileState extends State<AssetTile> {
     if (smart != null) _show(key, smart);
   }
 
-  void _show(String key, Uint8List? data) {
+  void _show(String key, Uint8List? data, {bool fadeIn = false}) {
     if (data != null) ThumbnailCache.put(key, data);
     // Abaikan hasil bila tile sudah dipakai untuk asset lain.
     if (mounted && ThumbnailCache.keyOf(widget.asset) == key) {
-      setState(() => _bytes = data);
+      setState(() {
+        _fadeIn = fadeIn;
+        _bytes = data;
+      });
     }
+  }
+
+  Widget _fadeFrame(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    if (wasSynchronouslyLoaded) return child;
+    return AnimatedOpacity(
+      opacity: frame == null ? 0 : 1,
+      duration: const Duration(milliseconds: 100),
+      curve: Curves.easeOut,
+      child: child,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final isVideo = widget.asset.type == AssetType.video;
     final selection = widget.selection;
+    final decodeWidth =
+        ((MediaQuery.sizeOf(context).width / 3) *
+                MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(160, 256);
+    final w = widget.asset.orientatedWidth;
+    final h = widget.asset.orientatedHeight;
+    final isTall = w > 0 && h > w * 2;
+    final decodeHeight = isTall ? (decodeWidth * 2).clamp(320, 512) : null;
 
     // SliverChildBuilderDelegate & SliverReorderableGrid sudah memasang
     // RepaintBoundary per item secara bawaan (addRepaintBoundaries: true),
     // jadi tidak perlu membungkus Material dengan RepaintBoundary ganda.
     final tile = Material(
-      // Placeholder polos (tanpa spinner per tile) sesuai DESIGN.md.
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      // Placeholder tonal lembut (bukan nyaris putih) sesuai DESIGN.md.
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
       borderRadius: BorderRadius.circular(widget.radius),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -364,23 +429,19 @@ class _AssetTileState extends State<AssetTile> {
               Image.file(
                 _file!,
                 fit: BoxFit.cover,
-                cacheWidth:
-                    ((MediaQuery.sizeOf(context).width / 3) *
-                            MediaQuery.devicePixelRatioOf(context))
-                        .round()
-                        .clamp(160, 256),
+                cacheWidth: decodeWidth,
+                cacheHeight: decodeHeight,
                 gaplessPlayback: true,
+                frameBuilder: _fadeIn ? _fadeFrame : null,
               )
             else if (_bytes != null)
               Image.memory(
                 _bytes!,
                 fit: BoxFit.cover,
-                cacheWidth:
-                    ((MediaQuery.sizeOf(context).width / 3) *
-                            MediaQuery.devicePixelRatioOf(context))
-                        .round()
-                        .clamp(160, 256),
+                cacheWidth: decodeWidth,
+                cacheHeight: decodeHeight,
                 gaplessPlayback: true,
+                frameBuilder: _fadeIn ? _fadeFrame : null,
               )
             else if (_failed)
               Icon(
