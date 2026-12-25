@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/cache_manager.dart';
 import '../../data/media_share.dart';
 import '../../data/favorites_store.dart';
 import '../albums/add_to_album_flow.dart';
@@ -380,18 +381,213 @@ class SelectionMoreMenu extends StatelessWidget {
       tooltip: 'Lainnya',
       icon: const Icon(Symbols.more_vert_rounded),
       itemBuilder: (context) => [
+        item('detail', Symbols.info_rounded, 'Detail'),
         item('tag', Symbols.sell_rounded, 'Tag'),
         if (albumId != null)
           item('remove', Symbols.remove_circle_rounded, 'Keluarkan dari album'),
       ],
       onSelected: (value) {
         switch (value) {
+          case 'detail':
+            final ids = selection.selectedInOrder;
+            if (ids.isNotEmpty) {
+              showDialog<void>(
+                context: context,
+                builder: (_) => _SelectionDetailDialog(ids: ids),
+              );
+            }
           case 'tag':
             _openTags(context);
           case 'remove':
             if (albumId != null) _removeFromAlbum(context, albumId);
         }
       },
+    );
+  }
+}
+
+class _SelectionDetailDialog extends StatefulWidget {
+  const _SelectionDetailDialog({required this.ids});
+
+  final List<String> ids;
+
+  @override
+  State<_SelectionDetailDialog> createState() => _SelectionDetailDialogState();
+}
+
+class _SelectionDetailDialogState extends State<_SelectionDetailDialog> {
+  int _photos = 0;
+  int _videos = 0;
+  int _totalBytes = 0;
+  int _totalDurationSec = 0;
+  int _unknownSize = 0;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _compute();
+  }
+
+  Future<void> _compute() async {
+    const batchSize = 8;
+    var photos = 0;
+    var videos = 0;
+    var totalBytes = 0;
+    var totalDurationSec = 0;
+    var unknownSize = 0;
+
+    final ids = widget.ids;
+    for (var i = 0; i < ids.length; i += batchSize) {
+      if (!mounted) return;
+      final end = (i + batchSize).clamp(0, ids.length);
+      final slice = ids.sublist(i, end);
+      await Future.wait(
+        slice.map((id) async {
+          try {
+            final entity = await AssetEntity.fromId(id);
+            if (entity == null) {
+              unknownSize++;
+              return;
+            }
+            if (entity.type == AssetType.video) {
+              videos++;
+              totalDurationSec += entity.duration;
+            } else {
+              photos++;
+            }
+            final file = await entity.originFile ?? await entity.file;
+            if (file != null) {
+              totalBytes += await file.length();
+            } else {
+              unknownSize++;
+            }
+          } catch (_) {
+            unknownSize++;
+          }
+        }),
+      );
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _photos = photos;
+      _videos = videos;
+      _totalBytes = totalBytes;
+      _totalDurationSec = totalDurationSec;
+      _unknownSize = unknownSize;
+      _loading = false;
+    });
+  }
+
+  String _formatDuration(int totalSeconds) {
+    final h = totalSeconds ~/ 3600;
+    final m = (totalSeconds % 3600) ~/ 60;
+    final s = totalSeconds % 60;
+    if (h > 0) return '$h jam $m mnt';
+    if (m > 0) return '$m mnt $s dtk';
+    return '$s dtk';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final breakdown = [
+      if (_photos > 0) '$_photos foto',
+      if (_videos > 0) '$_videos video',
+    ].join(' · ');
+
+    return AlertDialog(
+      icon: const Icon(Symbols.info_rounded),
+      title: const Text('Detail pilihan'),
+      content: _loading
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                Text('Menghitung ${widget.ids.length} item…'),
+              ],
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _DetailRow(
+                  label: 'Jumlah item',
+                  value: breakdown.isEmpty
+                      ? '${widget.ids.length} item'
+                      : '${widget.ids.length} item ($breakdown)',
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _DetailRow(
+                  label: 'Total ukuran',
+                  value: formatCacheSize(_totalBytes),
+                ),
+                if (_totalDurationSec > 0) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _DetailRow(
+                    label: 'Total durasi video',
+                    value: _formatDuration(_totalDurationSec),
+                  ),
+                ],
+                if (_unknownSize > 0) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    '$_unknownSize file tidak dapat dibaca ukurannya.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Tutup'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 120,
+          child: Text(
+            label,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurface,
+              fontWeight: FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

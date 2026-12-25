@@ -16,10 +16,13 @@ class TagScope extends InheritedWidget {
 
   final TagStore store;
 
+  static TagStore? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<TagScope>()?.store;
+
   static TagStore of(BuildContext context) {
-    final scope = context.getInheritedWidgetOfExactType<TagScope>();
-    assert(scope != null, 'TagScope tidak ditemukan');
-    return scope!.store;
+    final store = maybeOf(context);
+    assert(store != null, 'TagScope tidak ditemukan');
+    return store!;
   }
 
   @override

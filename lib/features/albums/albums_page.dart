@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/album_group_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/media_folder.dart';
@@ -210,6 +211,53 @@ class AlbumsPage extends StatelessWidget {
               pinned: true,
               title: const Text('Album'),
               actions: [
+                if (mine.isNotEmpty)
+                  PopupMenuButton<AlbumAutoSort>(
+                    tooltip: 'Urutkan Album saya',
+                    icon: const Icon(Symbols.sort_rounded),
+                    onSelected: (mode) {
+                      final keys = [
+                        for (final e in mine)
+                          if (e.orderKey != null) e.orderKey!,
+                      ];
+                      if (mode == AlbumAutoSort.resetDefault) {
+                        groups.clearOrder(keys);
+                        return;
+                      }
+                      final sortedKeys = computeAutoSortedAlbumKeys(
+                        [
+                          for (final e in mine)
+                            if (e.orderKey != null)
+                              (
+                                key: e.orderKey!,
+                                name: e.name,
+                                count: e.summary?.count ?? 0,
+                              ),
+                        ],
+                        mode,
+                      );
+                      groups.reorder(sortedKeys);
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: AlbumAutoSort.nameAsc,
+                        child: Text('Nama (A–Z)'),
+                      ),
+                      PopupMenuItem(
+                        value: AlbumAutoSort.nameDesc,
+                        child: Text('Nama (Z–A)'),
+                      ),
+                      PopupMenuItem(
+                        value: AlbumAutoSort.countDesc,
+                        child: Text('Jumlah terbanyak'),
+                      ),
+                      PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: AlbumAutoSort.resetDefault,
+                        child: Text('Reset urutan manual'),
+                      ),
+                    ],
+                  ),
                 PopupMenuButton<String>(
                   tooltip: 'Buat',
                   icon: const Icon(Symbols.add_rounded),

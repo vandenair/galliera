@@ -8,14 +8,21 @@ import '../../core/theme/app_theme.dart';
 import '../../data/backup_codec.dart';
 import '../../data/backup_service.dart';
 import '../../data/cache_manager.dart';
+import '../../data/gallery_controller_scope.dart';
 import '../../data/local_db.dart';
+import '../../data/media_trash.dart';
+import '../../models/date_section.dart';
+import '../tags/tag_sheet.dart';
+import '../trash/trash_flow.dart';
 import 'backup_flow.dart';
+import 'manage_tags_page.dart';
 
-/// Halaman Pengaturan Galliera (kerangka MD3 tonal `R7a-core`, Cadangan `I1`).
+/// Halaman Pengaturan Galliera (kerangka MD3 tonal `R7a-core`, pref `R7b-lib`,
+/// Cadangan `I1`).
 ///
-/// Seksi aktif saat ini: Penyimpanan & Cache, Cadangan Kurasi Lokal, Tentang.
-/// Seksi *Tampilan* (`R7b-lib`) dan *Pemutar & Viewer* (`R7c-gvf`) akan
-/// ditambahkan pada tahap berikutnya tanpa menampilkan seksi kosong.
+/// Seksi aktif: Tampilan, Organisasi & Sampah, Penyimpanan & Cache, Cadangan
+/// Kurasi Lokal, Tentang. Seksi *Pemutar & Viewer* (`R7c-gvf`) ditambahkan
+/// pada tahap berikutnya tanpa menampilkan seksi kosong.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -23,15 +30,48 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
   CacheStats? _cacheStats;
   bool _loadingCache = true;
   bool _clearingCache = false;
+  bool _awaitingManageMedia = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshCacheStats());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _awaitingManageMedia) {
+      _awaitingManageMedia = false;
+      final trash = TrashScope.maybeOf(context);
+      if (trash != null) unawaited(trash.loadSupport(refresh: true));
+    }
+  }
+
+  Future<void> _openManageMedia(TrashStore trash) async {
+    _awaitingManageMedia = true;
+    await TrashPrefs.markOffered();
+    final opened = await MediaTrash.openManageMediaSettings();
+    if (!opened && mounted) {
+      _awaitingManageMedia = false;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Tidak dapat membuka pengaturan Pengelola Media'),
+          ),
+        );
+    }
   }
 
   Future<void> _refreshCacheStats() async {
@@ -133,6 +173,9 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final service = BackupScope.of(context);
+    final controller = GalleryControllerScope.maybeOf(context);
+    final tags = TagScope.maybeOf(context);
+    final trash = TrashScope.maybeOf(context);
     final theme = Theme.of(context);
     final canClearCache =
         !_loadingCache && !_clearingCache && (_cacheStats?.totalBytes ?? 0) > 0;
@@ -159,6 +202,179 @@ class _SettingsPageState extends State<SettingsPage> {
               AppSpacing.xl,
             ),
             children: [
+              if (controller != null) ...[
+                _SettingsSection(
+                  title: 'Tampilan',
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.md,
+                        AppSpacing.lg,
+                        AppSpacing.md,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Symbols.grid_view_rounded),
+                              const SizedBox(width: AppSpacing.md),
+                              Expanded(
+                                child: Text(
+                                  'Jumlah kolom grid',
+                                  style: theme.textTheme.bodyLarge,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          ValueListenableBuilder<int>(
+                            valueListenable: controller.gridColumnsNotifier,
+                            builder: (context, cols, _) =>
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: SegmentedButton<int>(
+                                    showSelectedIcon: false,
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: 3,
+                                        label: Text('3 kolom'),
+                                      ),
+                                      ButtonSegment(
+                                        value: 4,
+                                        label: Text('4 kolom'),
+                                      ),
+                                      ButtonSegment(
+                                        value: 5,
+                                        label: Text('5 kolom'),
+                                      ),
+                                    ],
+                                    selected: {cols.clamp(3, 5)},
+                                    onSelectionChanged: (s) =>
+                                        controller.setGridColumns(s.first),
+                                  ),
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const _SettingsDivider(),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.md,
+                        AppSpacing.lg,
+                        AppSpacing.lg,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Symbols.calendar_month_rounded),
+                              const SizedBox(width: AppSpacing.md),
+                              Expanded(
+                                child: Text(
+                                  'Pengelompokan tanggal album',
+                                  style: theme.textTheme.bodyLarge,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          ValueListenableBuilder<DateGrouping>(
+                            valueListenable: controller.albumGroupingNotifier,
+                            builder: (context, grouping, _) => SizedBox(
+                              width: double.infinity,
+                              child: SegmentedButton<DateGrouping>(
+                                showSelectedIcon: false,
+                                segments: [
+                                  for (final g in DateGrouping.values)
+                                    ButtonSegment(
+                                      value: g,
+                                      label: Text(g.label),
+                                    ),
+                                ],
+                                selected: {grouping},
+                                onSelectionChanged: (s) =>
+                                    controller.setAlbumGrouping(s.first),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xl),
+              ],
+              if (tags != null || trash != null) ...[
+                _SettingsSection(
+                  title: 'Organisasi & Sampah',
+                  children: [
+                    if (tags != null)
+                      ListenableBuilder(
+                        listenable: tags,
+                        builder: (context, _) {
+                          final count = tags.byUsage.length;
+                          return ListTile(
+                            leading: const Icon(Symbols.sell_rounded),
+                            title: const Text('Kelola #Tag'),
+                            subtitle: Text(
+                              count == 0
+                                  ? 'Belum ada tag'
+                                  : '$count tag aktif · ganti nama atau hapus',
+                            ),
+                            trailing: const Icon(Symbols.chevron_right_rounded),
+                            minTileHeight: 64,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ManageTagsPage(),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    if (tags != null && trash != null)
+                      ListenableBuilder(
+                        listenable: trash,
+                        builder: (context, _) =>
+                            trash.support.manageMediaSupported
+                            ? const _SettingsDivider()
+                            : const SizedBox.shrink(),
+                      ),
+                    if (trash != null)
+                      ListenableBuilder(
+                        listenable: trash,
+                        builder: (context, _) {
+                          final support = trash.support;
+                          if (!support.manageMediaSupported) {
+                            return const SizedBox.shrink();
+                          }
+                          final granted = support.canManageMedia;
+                          return ListTile(
+                            leading: Icon(
+                              granted
+                                  ? Symbols.verified_user_rounded
+                                  : Symbols.delete_sweep_rounded,
+                            ),
+                            title: const Text('Izin Pengelola Media'),
+                            subtitle: Text(
+                              granted
+                                  ? 'Aktif · hapus ke Sampah tanpa dialog konfirmasi sistem'
+                                  : 'Belum aktif · ketuk untuk mempercepat hapus & pulihkan',
+                            ),
+                            trailing: const Icon(Symbols.chevron_right_rounded),
+                            minTileHeight: 64,
+                            onTap: () => _openManageMedia(trash),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xl),
+              ],
               _SettingsSection(
                 title: 'Penyimpanan & Cache',
                 children: [

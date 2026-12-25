@@ -14,11 +14,13 @@ class GalleryControllerScope extends InheritedWidget {
 
   final GalleryController controller;
 
+  static GalleryController? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<GalleryControllerScope>()?.controller;
+
   static GalleryController of(BuildContext context) {
-    final scope = context
-        .getInheritedWidgetOfExactType<GalleryControllerScope>();
-    assert(scope != null, 'GalleryControllerScope tidak ditemukan di tree');
-    return scope!.controller;
+    final controller = maybeOf(context);
+    assert(controller != null, 'GalleryControllerScope tidak ditemukan di tree');
+    return controller!;
   }
 
   @override

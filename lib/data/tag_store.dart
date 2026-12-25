@@ -147,6 +147,35 @@ class TagStore extends ChangeNotifier {
     return previous;
   }
 
+  /// Ganti nama [oldTag] menjadi hasil normalisasi [newRawName]. Bila nama
+  /// baru sudah ada, item dari kedua tag otomatis digabung. Mengembalikan
+  /// keadaan sebelumnya untuk fitur "Urungkan".
+  Map<String, Set<String>> renameTag(String oldTag, String newRawName) {
+    final oldNorm = normalize(oldTag);
+    final newNorm = normalize(newRawName);
+    if (oldNorm.isEmpty || newNorm.isEmpty || oldNorm == newNorm) {
+      return const {};
+    }
+    final ids = _byTag[oldNorm]?.toList();
+    if (ids == null || ids.isEmpty) return const {};
+    final previous = snapshot(ids);
+    final next = <String, Set<String>>{
+      for (final id in ids) id: ({...tagsOf(id)}..remove(oldNorm)..add(newNorm)),
+    };
+    _apply(next);
+    return previous;
+  }
+
+  /// Hapus [tag] dari seluruh item yang memakainya. Mengembalikan keadaan
+  /// sebelumnya untuk fitur "Urungkan".
+  Map<String, Set<String>> deleteTag(String tag) {
+    final norm = normalize(tag);
+    if (norm.isEmpty) return const {};
+    final ids = _byTag[norm]?.toList();
+    if (ids == null || ids.isEmpty) return const {};
+    return setMany(ids, norm, false);
+  }
+
   /// Kembalikan keadaan dari [snapshot] / [setMany].
   void restore(Map<String, Set<String>> previous) => _apply(previous);
 

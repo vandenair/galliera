@@ -3,6 +3,39 @@ import 'package:sqflite/sqflite.dart';
 
 import 'local_db.dart';
 
+/// Pilihan pengurutan otomatis daftar "Album saya" (`R7b-lib`).
+enum AlbumAutoSort { nameAsc, nameDesc, countDesc, resetDefault }
+
+/// Urutkan daftar album secara deterministik berdasarkan [mode].
+List<String> computeAutoSortedAlbumKeys(
+  List<({String key, String name, int count})> items,
+  AlbumAutoSort mode,
+) {
+  final copy = List<({String key, String name, int count})>.of(items);
+  switch (mode) {
+    case AlbumAutoSort.nameAsc:
+      copy.sort((a, b) {
+        final cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return cmp != 0 ? cmp : a.key.compareTo(b.key);
+      });
+    case AlbumAutoSort.nameDesc:
+      copy.sort((a, b) {
+        final cmp = b.name.toLowerCase().compareTo(a.name.toLowerCase());
+        return cmp != 0 ? cmp : a.key.compareTo(b.key);
+      });
+    case AlbumAutoSort.countDesc:
+      copy.sort((a, b) {
+        final cmp = b.count.compareTo(a.count);
+        if (cmp != 0) return cmp;
+        final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return byName != 0 ? byName : a.key.compareTo(b.key);
+      });
+    case AlbumAutoSort.resetDefault:
+      break;
+  }
+  return [for (final item in copy) item.key];
+}
+
 /// Jenis isi satu grup album (R2): grup hanya boleh berisi kumpulan album
 /// asli (folder perangkat) saja ATAU album virtual saja, tidak boleh campur.
 enum AlbumGroupKind { folder, virtual }
@@ -425,6 +458,17 @@ class AlbumGroupStore extends ChangeNotifier {
       });
       await batch.commit(noResult: true);
     });
+  }
+
+  /// Hapus posisi urutan manual untuk [keys] agar kembali ke urutan bawaan.
+  void clearOrder(Iterable<String> keys) {
+    final changes = <String, int?>{
+      for (final key in keys)
+        if (_positions.containsKey(key)) key: null,
+    };
+    if (changes.isEmpty) return;
+    _setPositions(changes);
+    _changed();
   }
 
   /// Keluarkan album [key] dari grupnya (mis. album virtual dihapus).
