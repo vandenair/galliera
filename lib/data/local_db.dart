@@ -15,11 +15,10 @@ import 'cinematic_store.dart';
 /// versi lewat [_migrations]: tambah entri baru + naikkan [version], jangan
 /// mengubah migrasi lama selain menjaga idempotensinya (`IF NOT EXISTS`).
 class LocalDb {
-  LocalDb({BackupSafBackend saf = const MethodChannelBackupSaf()})
-    : _saf = saf;
+  LocalDb({BackupSafBackend saf = const MethodChannelBackupSaf()}) : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 12;
+  static const version = 13;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -246,6 +245,31 @@ class LocalDb {
           updated_at INTEGER NOT NULL
         )
       ''');
+    },
+    // Brankas Pribadi (F10a-lib): metadata media terenkripsi GLV1 di folder
+    // privat aplikasi. Sengaja DIKECUALIKAN dari ekspor JSON polos Backup I1.
+    13: (db) async {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS vault_items(
+          id TEXT PRIMARY KEY,
+          original_filename TEXT NOT NULL,
+          original_rel_path TEXT NOT NULL,
+          mime_type TEXT,
+          media_type INTEGER NOT NULL,
+          width INTEGER NOT NULL,
+          height INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL,
+          file_size INTEGER NOT NULL,
+          date_taken_ms INTEGER NOT NULL,
+          enc_file_name TEXT NOT NULL,
+          thumb_enc_name TEXT,
+          added_at INTEGER NOT NULL
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_vault_items_added '
+        'ON vault_items(added_at DESC)',
+      );
     },
   };
 

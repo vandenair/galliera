@@ -9,12 +9,12 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.OrientationEventListener
 import android.view.WindowManager
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     /// Saat true (viewer terbuka), tombol volume fisik ditangani di sini
     /// tanpa panel volume sistem; Flutter menampilkan indikatornya sendiri
     /// lewat listener volume.
@@ -157,6 +157,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler(ClipCutterHandler(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/photo_render")
             .setMethodCallHandler(PhotoRenderHandler(this))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/vault_security")
+            .setMethodCallHandler(VaultSecurityHandler(this))
     }
 
     private var mediaEditHandler: MediaEditHandler? = null

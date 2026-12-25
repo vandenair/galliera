@@ -33,6 +33,7 @@ import '../photo_editor/photo_editor_page.dart';
 import '../info/info_sheet.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
+import '../vault/move_to_vault_flow.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/asset_tile.dart' show ThumbnailCache;
@@ -771,10 +772,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     final asset = _current;
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => CinematicEditorPage(
-          asset: asset,
-          initialPosition: start,
-        ),
+        builder: (_) =>
+            CinematicEditorPage(asset: asset, initialPosition: start),
       ),
     );
   }
@@ -845,6 +844,21 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
           margin: margin,
         ),
       );
+  }
+
+  /// Pindahkan item yang tampil ke Brankas Pribadi (F10a-lib).
+  Future<void> _moveToVault() async {
+    final asset = _current;
+    final moved = await moveAssetsToVaultFlow(context, assetIds: [asset.id]);
+    if (!moved || !mounted) return;
+    final index = _assets.indexWhere((a) => a.id == asset.id);
+    if (index < 0) return;
+    if (_assets.length == 1) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    final next = List.of(_assets)..removeAt(index);
+    _showIndex(next, index.clamp(0, next.length - 1));
   }
 
   /// Hapus item yang tampil → pindah ke item berikutnya (atau sebelumnya
@@ -1056,6 +1070,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           onSetWallpaper: _setWallpaper,
                           onRestoreOriginal: _confirmRestoreOriginal,
                           onExtractAudio: _extractAudio,
+                          onMoveToVault: _moveToVault,
                         ),
                       ],
                     ),
@@ -1198,6 +1213,7 @@ class _PreviewMoreMenu extends StatelessWidget {
     required this.onSetWallpaper,
     required this.onRestoreOriginal,
     required this.onExtractAudio,
+    required this.onMoveToVault,
   });
 
   final String assetId;
@@ -1213,6 +1229,9 @@ class _PreviewMoreMenu extends StatelessWidget {
 
   /// "Ambil audio (.m4a)" untuk video (Tahap 6C).
   final VoidCallback onExtractAudio;
+
+  /// "Pindahkan ke Brankas" (F10a-lib).
+  final VoidCallback onMoveToVault;
 
   @override
   Widget build(BuildContext context) {
@@ -1262,19 +1281,9 @@ class _PreviewMoreMenu extends StatelessWidget {
           hasSubmenu: true,
         ),
         const PopupMenuDivider(),
-        item(
-          'open_with',
-          Symbols.open_in_new_rounded,
-          'Buka dengan…',
-          false,
-        ),
+        item('open_with', Symbols.open_in_new_rounded, 'Buka dengan…', false),
         if (!isVideo) ...[
-          item(
-            'copy',
-            Symbols.content_copy_rounded,
-            'Salin gambar',
-            false,
-          ),
+          item('copy', Symbols.content_copy_rounded, 'Salin gambar', false),
           item(
             'wallpaper',
             Symbols.wallpaper_rounded,
@@ -1288,6 +1297,12 @@ class _PreviewMoreMenu extends StatelessWidget {
             'Ambil audio (.m4a)',
             false,
           ),
+        item(
+          'vault',
+          Symbols.enhanced_encryption_rounded,
+          'Pindahkan ke Brankas',
+          false,
+        ),
         if (OriginalBackupScope.of(context).has(assetId)) ...[
           const PopupMenuDivider(),
           item(
@@ -1316,6 +1331,8 @@ class _PreviewMoreMenu extends StatelessWidget {
             onSetWallpaper();
           case 'audio':
             onExtractAudio();
+          case 'vault':
+            onMoveToVault();
           case 'restore':
             onRestoreOriginal();
         }
@@ -2626,7 +2643,8 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
               adjust: widget.adjust,
               frameKey: _frameKey,
               videoRect: controller.rect,
-              onTrimFrom: (pos) => widget.onTrimFrom(pos, _currentExportEffects()),
+              onTrimFrom: (pos) =>
+                  widget.onTrimFrom(pos, _currentExportEffects()),
               onEditCinematic: widget.onEditCinematic,
               autoPlayNext: widget.autoPlayNext,
               onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
@@ -2755,10 +2773,7 @@ class _NextVideoCountdownBanner extends StatelessWidget {
 }
 
 class _ResumeOverlayPill extends StatelessWidget {
-  const _ResumeOverlayPill({
-    required this.timeLabel,
-    required this.onRestart,
-  });
+  const _ResumeOverlayPill({required this.timeLabel, required this.onRestart});
 
   final String timeLabel;
   final VoidCallback onRestart;

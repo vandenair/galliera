@@ -16,6 +16,7 @@ import '../../widgets/permission_view.dart';
 import '../albums/album_card.dart';
 import '../cleaner/smart_cleaner_page.dart';
 import '../settings/settings_page.dart';
+import '../vault/vault_page.dart';
 import '../stories/stories_page.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
@@ -326,6 +327,18 @@ class ExplorePage extends StatelessWidget {
                           MaterialPageRoute(
                             builder: (_) => const SmartCleanerPage(),
                           ),
+                        ),
+                      ),
+                      const Divider(indent: 56),
+                      ListTile(
+                        leading: const Icon(Symbols.lock_rounded),
+                        title: const Text('Brankas Pribadi'),
+                        subtitle: const Text(
+                          'Lindungi foto & video dengan enkripsi dan biometrik',
+                        ),
+                        trailing: const Icon(Symbols.chevron_right_rounded),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const VaultPage()),
                         ),
                       ),
                       const Divider(indent: 56),

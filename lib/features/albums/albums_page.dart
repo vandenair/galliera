@@ -13,6 +13,8 @@ import '../album_groups/album_group_scope.dart';
 import '../album_groups/group_member_picker_page.dart';
 import '../trash/trash_flow.dart';
 import '../trash/trash_page.dart';
+import '../vault/vault_page.dart';
+import '../vault/vault_scope.dart';
 import '../virtual_albums/album_name_dialog.dart';
 import '../virtual_albums/item_picker_page.dart';
 import '../virtual_albums/virtual_album_scope.dart';
@@ -224,18 +226,15 @@ class AlbumsPage extends StatelessWidget {
                         groups.clearOrder(keys);
                         return;
                       }
-                      final sortedKeys = computeAutoSortedAlbumKeys(
-                        [
-                          for (final e in mine)
-                            if (e.orderKey != null)
-                              (
-                                key: e.orderKey!,
-                                name: e.name,
-                                count: e.summary?.count ?? 0,
-                              ),
-                        ],
-                        mode,
-                      );
+                      final sortedKeys = computeAutoSortedAlbumKeys([
+                        for (final e in mine)
+                          if (e.orderKey != null)
+                            (
+                              key: e.orderKey!,
+                              name: e.name,
+                              count: e.summary?.count ?? 0,
+                            ),
+                      ], mode);
                       groups.reorder(sortedKeys);
                     },
                     itemBuilder: (_) => const [
@@ -317,6 +316,7 @@ class AlbumsPage extends StatelessWidget {
                 ),
               ),
             ],
+            const _VaultRow(),
             const _TrashRow(),
             // Ruang nav bar mengambang (Scaffold shell extendBody).
             SliverToBoxAdapter(
@@ -375,6 +375,51 @@ class _SectionHeader extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Baris Brankas Pribadi (F10a-lib) di tab Album.
+class _VaultRow extends StatelessWidget {
+  const _VaultRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final vault = VaultScope.maybeOf(context);
+    if (vault == null) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    return ListenableBuilder(
+      listenable: vault,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final count = vault.itemCount;
+        return SliverPadding(
+          padding: const EdgeInsets.only(top: AppSpacing.lg),
+          sliver: SliverToBoxAdapter(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+              ),
+              leading: const Icon(Symbols.lock_rounded),
+              title: const Text('Brankas Pribadi'),
+              trailing: Text(
+                !vault.isConfigured
+                    ? 'Atur PIN'
+                    : count == 0
+                    ? 'Kosong'
+                    : '${formatCount(count)} item',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const VaultPage())),
+            ),
+          ),
+        );
+      },
     );
   }
 }

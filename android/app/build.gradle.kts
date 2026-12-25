@@ -49,4 +49,6 @@ dependencies {
     // Potong klip presisi (Fase 5b): encoder hardware + trim optimization.
     implementation("androidx.media3:media3-transformer:1.8.0")
     implementation("androidx.media3:media3-common:1.8.0")
+    // BiometricPrompt resmi AndroidX untuk Private Vault (F10a-lib).
+    implementation("androidx.biometric:biometric:1.1.0")
 }

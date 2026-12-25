@@ -11,10 +11,10 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu.
 
 ## Status Ringkas
 
-- **Branch & commit terakhir:** `master` (`459a45e` — `I3c-core` selesai; sebelumnya `7ebe33f` `F10b-lib`, `6d4ee55` `I3b-core`, `ff3e2a8` `I3a-core`).
-- **Database & Backup:** `galliera.db` **`v12`** (17 tabel, 8 indeks; migrasi idempoten + pra-backup `I2`; SAF JSON + Auto Backup `I1`).
+- **Branch & commit terakhir:** `master` (`5df9060` — perampingan `AGENTS.md`; sebelumnya `459a45e` `I3c-core`, `7ebe33f` `F10b-lib`, `6d4ee55` `I3b-core`, `ff3e2a8` `I3a-core`).
+- **Database & Backup:** `galliera.db` **`v13`** (18 tabel, 9 indeks; migrasi idempoten + pra-backup `I2`; `vault_items` dikecualikan dari Backup SAF JSON `I1`).
 - **Mesin Rust:** `rust/galliera_core` **ABI `v4`** (`libgalliera_core.so` ~3,85 MB: thumbnail paralel, luma/letterbox, GIF streaming `I3a`, `dHash`/`pHash`/blur `I3b`, enkripsi streaming `GLV1` `I3c`).
-- **Antrean berikutnya:** **`F10a-lib`** (Private Vault) → **`F10c-gvf`** → **`F11`–`F14`** / **`I3d-core`** (lihat `docs/PRD.md` & `docs/ISU.md`).
+- **Antrean berikutnya:** **`F10c-gvf`** (Pilih Thumbnail Video Manual) → **`F11`–`F14`** / **`I3d-core`** (lihat `docs/PRD.md` & `docs/ISU.md`).
 
 ## Konvensi 3 Jalur (`F/I/R`) & Tag Cakupan
 

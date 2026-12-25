@@ -111,69 +111,80 @@ Uint8List _makeSqliteHeaderBytes(int userVersion, {int totalLength = 128}) {
 }
 
 void main() {
-  group('Audit skema & migrasi LocalDb (v1 -> v12)', () {
-    test('seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah', () {
-      expect(LocalDb.version, 12);
-      expect(LocalDb.migrationVersions, [
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12,
-      ]);
-    });
+  group('Audit skema & migrasi LocalDb (v1 -> v13)', () {
+    test(
+      'seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah',
+      () {
+        expect(LocalDb.version, 13);
+        expect(LocalDb.migrationVersions, [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+        ]);
+      },
+    );
 
-    test('seluruh DDL CREATE TABLE & CREATE INDEX memakai IF NOT EXISTS', () async {
-      final db = _RecordingDb();
-      await LocalDb.runMigrations(db, 0, LocalDb.version);
-
-      expect(db.executedSql, isNotEmpty);
-      final ddlStatements = [
-        for (final sql in db.executedSql) sql.replaceAll(RegExp(r'\s+'), ' ').trim(),
-      ];
-
-      final createTables = [
-        for (final sql in ddlStatements)
-          if (sql.toUpperCase().contains('CREATE TABLE')) sql,
-      ];
-      final createIndexes = [
-        for (final sql in ddlStatements)
-          if (sql.toUpperCase().contains('CREATE INDEX')) sql,
-      ];
-
-      expect(createTables.length, 17);
-      for (final stmt in createTables) {
-        expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
-      }
-      expect(createIndexes.length, 8);
-      for (final stmt in createIndexes) {
-        expect(stmt.toUpperCase(), contains('CREATE INDEX IF NOT EXISTS'));
-      }
-    });
-
-    test('runMigrations berjalan bersih dari setiap versi awal 0..11 ke 12 & idempoten', () async {
-      for (var from = 0; from < LocalDb.version; from++) {
+    test(
+      'seluruh DDL CREATE TABLE & CREATE INDEX memakai IF NOT EXISTS',
+      () async {
         final db = _RecordingDb();
-        await LocalDb.runMigrations(db, from, LocalDb.version);
-        expect(db.executedSql, isNotEmpty);
+        await LocalDb.runMigrations(db, 0, LocalDb.version);
 
-        // Jalankan ulang migrasi yang sama (simulasi skema parsial / re-run).
-        final countBefore = db.executedSql.length;
-        await LocalDb.runMigrations(db, from, LocalDb.version);
-        expect(db.executedSql.length, countBefore * 2);
-        for (final sql in db.executedSql) {
-          final norm = sql.replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
-          expect(norm.contains('IF NOT EXISTS'), isTrue);
+        expect(db.executedSql, isNotEmpty);
+        final ddlStatements = [
+          for (final sql in db.executedSql)
+            sql.replaceAll(RegExp(r'\s+'), ' ').trim(),
+        ];
+
+        final createTables = [
+          for (final sql in ddlStatements)
+            if (sql.toUpperCase().contains('CREATE TABLE')) sql,
+        ];
+        final createIndexes = [
+          for (final sql in ddlStatements)
+            if (sql.toUpperCase().contains('CREATE INDEX')) sql,
+        ];
+
+        expect(createTables.length, 18);
+        for (final stmt in createTables) {
+          expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
         }
-      }
-    });
+        expect(createIndexes.length, 9);
+        for (final stmt in createIndexes) {
+          expect(stmt.toUpperCase(), contains('CREATE INDEX IF NOT EXISTS'));
+        }
+      },
+    );
+
+    test(
+      'runMigrations berjalan bersih dari setiap versi awal 0..12 ke 13 & idempoten',
+      () async {
+        for (var from = 0; from < LocalDb.version; from++) {
+          final db = _RecordingDb();
+          await LocalDb.runMigrations(db, from, LocalDb.version);
+          expect(db.executedSql, isNotEmpty);
+
+          // Jalankan ulang migrasi yang sama (simulasi skema parsial / re-run).
+          final countBefore = db.executedSql.length;
+          await LocalDb.runMigrations(db, from, LocalDb.version);
+          expect(db.executedSql.length, countBefore * 2);
+          for (final sql in db.executedSql) {
+            final norm = sql.replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
+            expect(norm.contains('IF NOT EXISTS'), isTrue);
+          }
+        }
+      },
+    );
   });
 
   group('Deteksi versi SQLite & backup file DB pra-migrasi', () {
@@ -189,95 +200,140 @@ void main() {
       }
     });
 
-    test('readSqliteUserVersion membaca v1, v5, v8 serta menolak file korup/kosong', () async {
-      final missing = File('${tempDir.path}/tidak_ada.db');
-      expect(await LocalDb.readSqliteUserVersion(missing), isNull);
+    test(
+      'readSqliteUserVersion membaca v1, v5, v8 serta menolak file korup/kosong',
+      () async {
+        final missing = File('${tempDir.path}/tidak_ada.db');
+        expect(await LocalDb.readSqliteUserVersion(missing), isNull);
 
-      final shortFile = File('${tempDir.path}/pendek.db')
-        ..writeAsBytesSync([1, 2, 3, 4]);
-      expect(await LocalDb.readSqliteUserVersion(shortFile), isNull);
+        final shortFile = File('${tempDir.path}/pendek.db')
+          ..writeAsBytesSync([1, 2, 3, 4]);
+        expect(await LocalDb.readSqliteUserVersion(shortFile), isNull);
 
-      final corruptFile = File('${tempDir.path}/korup.db')
-        ..writeAsBytesSync(Uint8List(128));
-      expect(await LocalDb.readSqliteUserVersion(corruptFile), isNull);
+        final corruptFile = File('${tempDir.path}/korup.db')
+          ..writeAsBytesSync(Uint8List(128));
+        expect(await LocalDb.readSqliteUserVersion(corruptFile), isNull);
 
-      for (final v in [1, 5, 8]) {
-        final valid = File('${tempDir.path}/v$v.db')
-          ..writeAsBytesSync(_makeSqliteHeaderBytes(v));
-        expect(await LocalDb.readSqliteUserVersion(valid), v);
-      }
-    });
+        for (final v in [1, 5, 8, 12, 13]) {
+          final valid = File('${tempDir.path}/v$v.db')
+            ..writeAsBytesSync(_makeSqliteHeaderBytes(v));
+          expect(await LocalDb.readSqliteUserVersion(valid), v);
+        }
+      },
+    );
 
-    test('backupDatabaseFile menyalin .db + -wal/-shm & merotasi maks 3 versi', () async {
-      final dbFile = File('${tempDir.path}/galliera.db')
-        ..writeAsBytesSync(_makeSqliteHeaderBytes(5, totalLength: 256));
-      final walFile = File('${dbFile.path}-wal')..writeAsBytesSync([10, 20, 30]);
-      final shmFile = File('${dbFile.path}-shm')..writeAsBytesSync([40, 50]);
+    test(
+      'vault_items (v13) sengaja DIKECUALIKAN dari ekspor JSON Backup I1',
+      () async {
+        final db = _RecordingDb(
+          existingTables: {'favorites', 'vault_items'},
+          tableRows: {
+            'favorites': [
+              {'asset_id': 'pub_1', 'added_at': 1000},
+            ],
+            'vault_items': [
+              {
+                'id': 'secret_1',
+                'original_filename': 'rahasia_pribadi.jpg',
+                'original_rel_path': 'DCIM/Camera/',
+                'media_type': 1,
+                'width': 1000,
+                'height': 1000,
+                'duration_ms': 0,
+                'file_size': 50000,
+                'date_taken_ms': 1000,
+                'enc_file_name': 'secret_1.glv',
+                'added_at': 1000,
+              },
+            ],
+          },
+        );
+        final payload = await LocalDb.buildPreMigrationPayload(db);
+        final encoded = payload.encode();
+        expect(encoded, isNot(contains('rahasia_pribadi.jpg')));
+        expect(encoded, isNot(contains('secret_1')));
+        expect(encoded, isNot(contains('vault_items')));
+        expect(payload.favorites.length, 1);
+      },
+    );
 
-      final created = <File>[];
-      for (var i = 0; i < 4; i++) {
-        final copied = await LocalDb.backupDatabaseFile(
+    test(
+      'backupDatabaseFile menyalin .db + -wal/-shm & merotasi maks 3 versi',
+      () async {
+        final dbFile = File('${tempDir.path}/galliera.db')
+          ..writeAsBytesSync(_makeSqliteHeaderBytes(5, totalLength: 256));
+        final walFile = File('${dbFile.path}-wal')
+          ..writeAsBytesSync([10, 20, 30]);
+        final shmFile = File('${dbFile.path}-shm')..writeAsBytesSync([40, 50]);
+
+        final created = <File>[];
+        for (var i = 0; i < 4; i++) {
+          final copied = await LocalDb.backupDatabaseFile(
+            dbFile,
+            fromVersion: 5,
+            toVersion: 8,
+          );
+          expect(copied, isNotNull);
+          created.add(copied!);
+        }
+
+        final backupDir = Directory(
+          '${tempDir.path}${Platform.pathSeparator}${LocalDb.preMigrationBackupDirName}',
+        );
+        expect(backupDir.existsSync(), isTrue);
+
+        final dbBackups = backupDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.db'))
+            .toList();
+        expect(dbBackups.length, 3);
+        // File backup pertama harus sudah terhapus oleh rotasi maks 3 versi.
+        expect(created.first.existsSync(), isFalse);
+        expect(File('${created.first.path}-wal').existsSync(), isFalse);
+        expect(File('${created.first.path}-shm').existsSync(), isFalse);
+
+        // Backup terbaru utuh bersama sidecar WAL/SHM.
+        final newest = created.last;
+        expect(newest.existsSync(), isTrue);
+        expect(newest.readAsBytesSync(), equals(dbFile.readAsBytesSync()));
+        expect(
+          File('${newest.path}-wal').readAsBytesSync(),
+          equals(walFile.readAsBytesSync()),
+        );
+        expect(
+          File('${newest.path}-shm').readAsBytesSync(),
+          equals(shmFile.readAsBytesSync()),
+        );
+      },
+    );
+
+    test(
+      'bila migrasi gagal, galliera.db asli dan backup pra-migrasi tetap utuh',
+      () async {
+        final originalBytes = _makeSqliteHeaderBytes(4, totalLength: 256);
+        final dbFile = File('${tempDir.path}/galliera.db')
+          ..writeAsBytesSync(originalBytes);
+
+        final backup = await LocalDb.backupDatabaseFile(
           dbFile,
-          fromVersion: 5,
+          fromVersion: 4,
           toVersion: 8,
         );
-        expect(copied, isNotNull);
-        created.add(copied!);
-      }
+        expect(backup, isNotNull);
 
-      final backupDir = Directory(
-        '${tempDir.path}${Platform.pathSeparator}${LocalDb.preMigrationBackupDirName}',
-      );
-      expect(backupDir.existsSync(), isTrue);
+        final failingDb = _RecordingDb(failWhenSqlContains: 'clip_origins');
+        await expectLater(
+          LocalDb.runMigrations(failingDb, 4, 8),
+          throwsStateError,
+        );
 
-      final dbBackups = backupDir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.db'))
-          .toList();
-      expect(dbBackups.length, 3);
-      // File backup pertama harus sudah terhapus oleh rotasi maks 3 versi.
-      expect(created.first.existsSync(), isFalse);
-      expect(File('${created.first.path}-wal').existsSync(), isFalse);
-      expect(File('${created.first.path}-shm').existsSync(), isFalse);
-
-      // Backup terbaru utuh bersama sidecar WAL/SHM.
-      final newest = created.last;
-      expect(newest.existsSync(), isTrue);
-      expect(newest.readAsBytesSync(), equals(dbFile.readAsBytesSync()));
-      expect(
-        File('${newest.path}-wal').readAsBytesSync(),
-        equals(walFile.readAsBytesSync()),
-      );
-      expect(
-        File('${newest.path}-shm').readAsBytesSync(),
-        equals(shmFile.readAsBytesSync()),
-      );
-    });
-
-    test('bila migrasi gagal, galliera.db asli dan backup pra-migrasi tetap utuh', () async {
-      final originalBytes = _makeSqliteHeaderBytes(4, totalLength: 256);
-      final dbFile = File('${tempDir.path}/galliera.db')
-        ..writeAsBytesSync(originalBytes);
-
-      final backup = await LocalDb.backupDatabaseFile(
-        dbFile,
-        fromVersion: 4,
-        toVersion: 8,
-      );
-      expect(backup, isNotNull);
-
-      final failingDb = _RecordingDb(failWhenSqlContains: 'clip_origins');
-      await expectLater(
-        LocalDb.runMigrations(failingDb, 4, 8),
-        throwsStateError,
-      );
-
-      expect(dbFile.existsSync(), isTrue);
-      expect(dbFile.readAsBytesSync(), equals(originalBytes));
-      expect(backup!.existsSync(), isTrue);
-      expect(backup.readAsBytesSync(), equals(originalBytes));
-    });
+        expect(dbFile.existsSync(), isTrue);
+        expect(dbFile.readAsBytesSync(), equals(originalBytes));
+        expect(backup!.existsSync(), isTrue);
+        expect(backup.readAsBytesSync(), equals(originalBytes));
+      },
+    );
   });
 
   group('buildPreMigrationPayload untuk DB versi lama', () {

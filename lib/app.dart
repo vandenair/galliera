@@ -21,12 +21,14 @@ import 'data/original_backup_store.dart';
 import 'data/tag_store.dart';
 import 'data/thumb_disk_cache.dart';
 import 'data/thumb_prewarmer.dart';
+import 'data/vault_store.dart';
 import 'data/virtual_album_store.dart';
 import 'data/watch_progress_store.dart';
 import 'features/album_groups/album_group_scope.dart';
 import 'features/shell/gallery_shell.dart';
 import 'features/tags/tag_sheet.dart';
 import 'features/trash/trash_flow.dart';
+import 'features/vault/vault_scope.dart';
 import 'features/virtual_albums/virtual_album_scope.dart';
 import 'widgets/asset_tile.dart' show ThumbnailCache;
 
@@ -53,6 +55,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final AlbumGroupStore _groups = AlbumGroupStore(_db);
   late final AlbumSortStore _albumSort = AlbumSortStore(_db);
   late final WatchProgressStore _watchProgress = WatchProgressStore(_db);
+  late final VaultStore _vault = VaultStore(_db);
   late final TrashStore _trash = TrashStore(_controller);
   final ThumbPrewarmer _prewarmer = ThumbPrewarmer();
   late final BackupService _backup = BackupService(
@@ -82,7 +85,9 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _controller.addListener(_onGalleryStatus);
     _controller.addListener(_onGalleryForPrewarm);
     unawaited(_controller.bootstrap());
-    unawaited(_controller.initialCacheReady.then((_) => _loadSecondaryStores()));
+    unawaited(
+      _controller.initialCacheReady.then((_) => _loadSecondaryStores()),
+    );
   }
 
   final Completer<void> _virtualAlbumsLoaded = Completer<void>();
@@ -100,6 +105,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     unawaited(_albumSort.load());
     unawaited(_watchProgress.load());
     unawaited(_backups.load());
+    unawaited(_vault.load());
     final cinematicLoaded = _cinematic.load();
     final colorPresetsLoaded = _colorPresets.load();
     final valbumFuture = _virtualAlbums.load().whenComplete(() {
@@ -152,8 +158,10 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.hidden) {
       _prewarmer.pause();
+      _vault.lock();
     } else if (state == AppLifecycleState.paused) {
       _prewarmer.pause();
+      _vault.lock();
       // Pangkas ringan cache bytes saja; biarkan `imageCache` & live images
       // tetap hidup agar kembali dari Home / switch app tidak memutihkan grid.
       ThumbnailCache.trimTo(400);
@@ -190,6 +198,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _groups.dispose();
     _albumSort.dispose();
     _watchProgress.dispose();
+    _vault.dispose();
     _trash.dispose();
     _backup.dispose();
     unawaited(_db.close());
@@ -222,22 +231,25 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
                           store: _virtualAlbums,
                           child: AlbumGroupScope(
                             store: _groups,
-                            child: TrashScope(
-                              store: _trash,
-                              child: MaterialApp(
-                                title: 'Galliera',
-                                debugShowCheckedModeBanner: false,
-                                theme: AppTheme.light(),
-                                darkTheme: AppTheme.dark(),
-                                themeMode: ThemeMode.system,
-                                // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                                locale: const Locale('id'),
-                                supportedLocales: const [Locale('id')],
-                                localizationsDelegates:
-                                    GlobalMaterialLocalizations.delegates,
-                                home: GalleryShell(
-                                  controller: _controller,
-                                  favorites: _favorites,
+                            child: VaultScope(
+                              store: _vault,
+                              child: TrashScope(
+                                store: _trash,
+                                child: MaterialApp(
+                                  title: 'Galliera',
+                                  debugShowCheckedModeBanner: false,
+                                  theme: AppTheme.light(),
+                                  darkTheme: AppTheme.dark(),
+                                  themeMode: ThemeMode.system,
+                                  // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                                  locale: const Locale('id'),
+                                  supportedLocales: const [Locale('id')],
+                                  localizationsDelegates:
+                                      GlobalMaterialLocalizations.delegates,
+                                  home: GalleryShell(
+                                    controller: _controller,
+                                    favorites: _favorites,
+                                  ),
                                 ),
                               ),
                             ),

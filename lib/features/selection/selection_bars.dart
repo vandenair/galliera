@@ -11,6 +11,7 @@ import '../albums/add_to_album_flow.dart';
 import '../collage/collage_page.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
+import '../vault/move_to_vault_flow.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 import 'selection_controller.dart';
 
@@ -383,6 +384,11 @@ class SelectionMoreMenu extends StatelessWidget {
       itemBuilder: (context) => [
         item('detail', Symbols.info_rounded, 'Detail'),
         item('tag', Symbols.sell_rounded, 'Tag'),
+        item(
+          'vault',
+          Symbols.enhanced_encryption_rounded,
+          'Pindahkan ke Brankas',
+        ),
         if (albumId != null)
           item('remove', Symbols.remove_circle_rounded, 'Keluarkan dari album'),
       ],
@@ -398,6 +404,13 @@ class SelectionMoreMenu extends StatelessWidget {
             }
           case 'tag':
             _openTags(context);
+          case 'vault':
+            final ids = selection.selectedInOrder;
+            if (ids.isNotEmpty) {
+              moveAssetsToVaultFlow(context, assetIds: ids).then((moved) {
+                if (moved) selection.exit();
+              });
+            }
           case 'remove':
             if (albumId != null) _removeFromAlbum(context, albumId);
         }
