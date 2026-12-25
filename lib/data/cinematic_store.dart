@@ -200,6 +200,13 @@ abstract final class CinematicPrefs {
       return false;
     }
   }
+
+  static Future<void> resetFirstRotationHint() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_rotatedHintKey, false);
+    } catch (_) {}
+  }
 }
 
 /// Pembaca pengaturan sistem Android kecil untuk auto-rotate

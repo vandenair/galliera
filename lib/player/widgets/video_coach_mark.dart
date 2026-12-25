@@ -27,6 +27,15 @@ abstract final class VideoCoachMarkPrefs {
       debugPrint('Simpan preferensi coach mark gagal: $e');
     }
   }
+
+  static Future<void> reset() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_key, false);
+    } catch (e) {
+      debugPrint('Reset preferensi coach mark gagal: $e');
+    }
+  }
 }
 
 /// Coach mark sekali tampil: kecerahan (kiri), volume (kanan), scrub

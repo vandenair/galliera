@@ -119,7 +119,11 @@ Fitur baru: satu folder per fitur di `lib/features/<nama>/`; servis non-UI di `l
     - **`R6b-lib`** — `imageCache` 750/128 MB, `ThumbnailCache` 1200, antrean *viewport-first*, placeholder tonal + fade-in khusus MediaStore, `cacheHeight`, `AlbumMemoryCache` LRU 8 album, feed instan `Terbaru`/`Video`, skeleton grid MD3, isolasi `gridColumnsNotifier` (tutup `ISU-011`)
     - **`R6-gvf`** — Opsi kecepatan putar `0.25×` (`0.25×`–`2×`, target sentuh 48 dp, label anti-potong, guard `setRate`)
     - **`R6-tsf`** — Audit performa & polish Editor Foto `5a` (isolasi `ListenableBuilder`, cache `ResizeImage`, batas riwayat 50 langkah, *evenOdd* overlay potong, tombol Bandingkan 48 dp, chip Atur tonal + ikon, aksesibilitas MD3)
-- **Berikutnya:** **`R7`** (`R7a-core` → `R7b-lib` → `R7c-gvf` Quick Wins hasil audit referensi), diikuti **`I3`** / **`F10`–`F12`** / **`F13+`** sesuai `docs/PRD.md`.
+  - **`R7`** — selesai penuh & lolos uji HP (Quick Wins hasil audit referensi, tanpa migrasi DB):
+    - **`R7a-core`** — Rombak `SettingsPage` MD3 tonal, seksi **Tentang** (`galliera.db v12`), & **Penyimpanan & Cache** (`ThumbDiskCache` + `video_thumbs_v2`)
+    - **`R7b-lib`** — Angkat pref grid/album/sampah ke Pengaturan, **Kelola `#Tag`**, **Detail ukuran** Mode Pilih Banyak, & **Urutkan album otomatis**
+    - **`R7c-gvf`** — Angkat pref pemutar (`PlayerPrefs`: putar otomatis, Ambient, reset panduan gestur) & **Loop video default**
+- **Berikutnya:** **`I3a-core`** (Mesin GIF & Olah Gambar Rust, tutup `ISU-012`) → **`I3`** / **`F10`–`F14`** sesuai `docs/PRD.md`.
 
 ## Cara bekerja & aturan build/install
 

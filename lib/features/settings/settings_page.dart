@@ -12,6 +12,8 @@ import '../../data/gallery_controller_scope.dart';
 import '../../data/local_db.dart';
 import '../../data/media_trash.dart';
 import '../../models/date_section.dart';
+import '../../player/player_prefs.dart';
+import '../../player/widgets/ambient_backdrop.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
 import 'backup_flow.dart';
@@ -20,9 +22,8 @@ import 'manage_tags_page.dart';
 /// Halaman Pengaturan Galliera (kerangka MD3 tonal `R7a-core`, pref `R7b-lib`,
 /// Cadangan `I1`).
 ///
-/// Seksi aktif: Tampilan, Organisasi & Sampah, Penyimpanan & Cache, Cadangan
-/// Kurasi Lokal, Tentang. Seksi *Pemutar & Viewer* (`R7c-gvf`) ditambahkan
-/// pada tahap berikutnya tanpa menampilkan seksi kosong.
+/// Seksi aktif: Tampilan, Pemutar & Viewer, Organisasi & Sampah, Penyimpanan
+/// & Cache, Cadangan Kurasi Lokal, Tentang.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -36,11 +37,44 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   bool _clearingCache = false;
   bool _awaitingManageMedia = false;
 
+  bool _autoPlayNext = true;
+  bool _loopDefault = false;
+  bool _ambientDefault = false;
+  bool _loadingPlayerPrefs = true;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshCacheStats());
+    unawaited(_loadPlayerPrefs());
+  }
+
+  Future<void> _loadPlayerPrefs() async {
+    final results = await Future.wait([
+      PlayerPrefs.loadAutoPlayNext(),
+      PlayerPrefs.loadLoopDefault(),
+      AmbientPrefs.load(),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _autoPlayNext = results[0];
+      _loopDefault = results[1];
+      _ambientDefault = results[2];
+      _loadingPlayerPrefs = false;
+    });
+  }
+
+  Future<void> _resetPlayerHints() async {
+    await PlayerPrefs.resetHints();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Panduan gestur akan tampil saat memutar video'),
+        ),
+      );
   }
 
   @override
@@ -309,6 +343,66 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ),
                 const SizedBox(height: AppSpacing.xl),
               ],
+              _SettingsSection(
+                title: 'Pemutar & Viewer',
+                children: [
+                  SwitchListTile(
+                    secondary: const Icon(Symbols.skip_next_rounded),
+                    title: const Text('Putar otomatis berikutnya'),
+                    subtitle: const Text(
+                      'Lanjut ke video berikutnya dalam album setelah 5 detik',
+                    ),
+                    value: _autoPlayNext,
+                    onChanged: _loadingPlayerPrefs
+                        ? null
+                        : (value) {
+                            setState(() => _autoPlayNext = value);
+                            unawaited(PlayerPrefs.saveAutoPlayNext(value));
+                          },
+                  ),
+                  const _SettingsDivider(),
+                  SwitchListTile(
+                    secondary: const Icon(Symbols.repeat_one_rounded),
+                    title: const Text('Putar ulang video (Loop)'),
+                    subtitle: const Text(
+                      'Ulangi video secara otomatis saat selesai diputar',
+                    ),
+                    value: _loopDefault,
+                    onChanged: _loadingPlayerPrefs
+                        ? null
+                        : (value) {
+                            setState(() => _loopDefault = value);
+                            unawaited(PlayerPrefs.saveLoopDefault(value));
+                          },
+                  ),
+                  const _SettingsDivider(),
+                  SwitchListTile(
+                    secondary: const Icon(Symbols.blur_on_rounded),
+                    title: const Text('Mode Ambient bawaan'),
+                    subtitle: const Text(
+                      'Cahaya lembut di belakang bar hitam saat ukuran Pas',
+                    ),
+                    value: _ambientDefault,
+                    onChanged: _loadingPlayerPrefs
+                        ? null
+                        : (value) {
+                            setState(() => _ambientDefault = value);
+                            AmbientPrefs.save(value);
+                          },
+                  ),
+                  const _SettingsDivider(),
+                  ListTile(
+                    leading: const Icon(Symbols.gesture_rounded),
+                    title: const Text('Tampilkan ulang panduan gestur'),
+                    subtitle: const Text(
+                      'Reset panduan kecerahan, volume, scrub, & rotasi sinematik',
+                    ),
+                    minTileHeight: 64,
+                    onTap: _resetPlayerHints,
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xl),
               if (tags != null || trash != null) ...[
                 _SettingsSection(
                   title: 'Organisasi & Sampah',

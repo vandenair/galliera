@@ -7,7 +7,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/media_edit.dart';
@@ -22,6 +21,7 @@ import '../../data/video_export_effects.dart';
 import '../../data/video_thumbs.dart';
 import '../../data/watch_progress_store.dart';
 import '../../editor/photo_edit_state.dart';
+import '../../player/player_prefs.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/cinematic_bars.dart';
 import '../../player/widgets/custom_video_control.dart';
@@ -120,7 +120,6 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   bool _coachVisible = false;
 
   // --- Putar otomatis berikutnya (Fase 8) ---
-  static const _prefAutoPlayNext = 'auto_play_next_v1';
   bool _autoPlayNext = true;
   bool _enteringNextVideo = false;
   Timer? _countdownTimer;
@@ -189,25 +188,17 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   }
 
   Future<void> _loadAutoPlayPref() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getBool(_prefAutoPlayNext);
-      if (saved != null && mounted) {
-        setState(() => _autoPlayNext = saved);
-      }
-    } catch (_) {}
+    final saved = await PlayerPrefs.loadAutoPlayNext();
+    if (mounted) {
+      setState(() => _autoPlayNext = saved);
+    }
   }
 
   void _toggleAutoPlayNext() {
     final next = !_autoPlayNext;
     setState(() => _autoPlayNext = next);
     if (!next) _cancelAutoPlayCountdown();
-    unawaited(() async {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(_prefAutoPlayNext, next);
-      } catch (_) {}
-    }());
+    unawaited(PlayerPrefs.saveAutoPlayNext(next));
   }
 
   int? _nextVideoIndex() {
@@ -1912,6 +1903,13 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
         }
         widget.onCompleted?.call();
       });
+      unawaited(
+        PlayerPrefs.loadLoopDefault().then((loop) {
+          if (loop && mounted && _player == player) {
+            return player.setPlaylistMode(PlaylistMode.single);
+          }
+        }),
+      );
       _open();
     } else if (_ready) {
       _player!.play();
