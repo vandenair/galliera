@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/media_tools.dart';
+import '../../data/video_export_effects.dart';
 import 'gif_trimmer.dart';
 
 /// Hasil editor GIF: file GIF sementara (pemanggil yang menyimpan ke galeri
@@ -33,11 +34,15 @@ class GifEditorPage extends StatefulWidget {
     required this.videoPath,
     required this.totalDuration,
     required this.currentPosition,
+    this.exportEffects = VideoExportEffects.empty,
   });
 
   final String videoPath;
   final Duration totalDuration;
   final Duration currentPosition;
+
+  /// Snapshot efek tampilan dari pemutar (`F9c-tsf`: filter warna + sinematik).
+  final VideoExportEffects exportEffects;
 
   @override
   State<GifEditorPage> createState() => _GifEditorPageState();
@@ -52,6 +57,8 @@ class _GifEditorPageState extends State<GifEditorPage> {
   late Duration _start;
   late Duration _end;
   GifPlayMode _mode = GifPlayMode.forward;
+  bool _burnColor = false;
+  bool _burnCinematic = false;
 
   // Frame preview
   GifFrameJob? _frames;
@@ -269,33 +276,53 @@ class _GifEditorPageState extends State<GifEditorPage> {
       if (mounted && _renderJob != null) setState(() => _progress = value);
     }
 
-    // Dari frame yang sudah diambil bila lengkap (tanpa decode ulang video);
-    // selain itu langsung dari video.
-    final frames = _frames;
-    final range = _range();
-    final fromFrames =
-        frames != null && _framesDone && !_framesFailed && range != null;
-    final job = fromFrames
-        ? GifRenderer.renderFromFrames(
-            frames: frames,
-            firstIndex: range.$1,
-            count: range.$2 - range.$1,
-            mode: _mode,
-            onProgress: onProgress,
-          )
-        : GifRenderer.render(
-            inputPath: widget.videoPath,
-            start: _start,
-            length: _end - _start,
-            mode: _mode,
-            onProgress: onProgress,
-          );
-    setState(() {
-      _renderJob = job;
-      _progress = null;
-    });
-
+    String? tempCubePath;
     try {
+      final effects = widget.exportEffects;
+      if (_burnColor && effects.hasColor) {
+        tempCubePath = await VideoExportEffects.writeTempCubeLut(
+          effects.colorEdit!.matrix,
+        );
+      }
+      if (!mounted) return;
+      final videoFilter = VideoExportEffects.buildCombinedVideoFilter(
+        cubeLutPath: tempCubePath,
+        burnCinematic: _burnCinematic,
+        segments: effects.cinematicSegments,
+        clipStart: _start,
+        clipEnd: _end,
+        manualCinematic: effects.manualCinematic,
+        manualBarPct: effects.manualBarPct,
+      );
+
+      // Dari frame yang sudah diambil bila lengkap (tanpa decode ulang video);
+      // selain itu langsung dari video.
+      final frames = _frames;
+      final range = _range();
+      final fromFrames =
+          frames != null && _framesDone && !_framesFailed && range != null;
+      final job = fromFrames
+          ? GifRenderer.renderFromFrames(
+              frames: frames,
+              firstIndex: range.$1,
+              count: range.$2 - range.$1,
+              mode: _mode,
+              videoFilter: videoFilter,
+              onProgress: onProgress,
+            )
+          : GifRenderer.render(
+              inputPath: widget.videoPath,
+              start: _start,
+              length: _end - _start,
+              mode: _mode,
+              videoFilter: videoFilter,
+              onProgress: onProgress,
+            );
+      setState(() {
+        _renderJob = job;
+        _progress = null;
+      });
+
       final path = await job.result;
       if (!mounted) {
         unawaited(GifRenderer.deleteTemp(path));
@@ -319,6 +346,8 @@ class _GifEditorPageState extends State<GifEditorPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Gagal membuat GIF. Coba rentang lain.')),
       );
+    } finally {
+      await GifRenderer.deleteTemp(tempCubePath);
     }
   }
 
@@ -487,13 +516,77 @@ class _GifEditorPageState extends State<GifEditorPage> {
           ),
         ),
       ),
-      const SizedBox(height: AppSpacing.lg),
+      const SizedBox(height: AppSpacing.md),
+      _buildEffectsRow(context),
+      const SizedBox(height: AppSpacing.sm),
       _buildRenderPanel(context),
     ];
   }
 
+  Widget _buildEffectsRow(BuildContext context) {
+    final effects = widget.exportEffects;
+    final theme = Theme.of(context);
+    final hasColor = effects.hasColor;
+    final hasCinematic = effects.hasCinematic;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            Text(
+              'Sertakan efek:',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            FilterChip(
+              avatar: const Icon(Symbols.palette_rounded, size: 18),
+              label: const Text('Filter warna'),
+              selected: _burnColor,
+              onSelected: _rendering || !hasColor
+                  ? null
+                  : (value) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _burnColor = value);
+                    },
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            FilterChip(
+              avatar: const Icon(Symbols.theaters_rounded, size: 18),
+              label: const Text('Bar sinematik'),
+              selected: _burnCinematic,
+              onSelected: _rendering || !hasCinematic
+                  ? null
+                  : (value) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _burnCinematic = value);
+                    },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  double _previewCinematicBarPct(int frameIndex) {
+    if (!_burnCinematic) return 0;
+    final effects = widget.exportEffects;
+    if (effects.cinematicSegments.isNotEmpty) {
+      final t = _timeOf(frameIndex);
+      for (final seg in effects.cinematicSegments) {
+        if (seg.contains(t)) return seg.barPct;
+      }
+      return 0;
+    }
+    return effects.manualCinematic ? effects.manualBarPct : 0;
+  }
+
   Widget _buildPreview(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final effects = widget.exportEffects;
+    final applyColor = _burnColor && effects.hasColor;
 
     if (_framesFailed && _images.isEmpty) {
       return Center(
@@ -531,14 +624,55 @@ class _GifEditorPageState extends State<GifEditorPage> {
                   ),
                 );
               }
+              final img = _images[index];
+              Widget frameWidget = RawImage(
+                image: img,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.medium,
+              );
+              if (applyColor && effects.colorEdit != null) {
+                frameWidget = ColorFiltered(
+                  colorFilter: ColorFilter.matrix(effects.colorEdit!.matrix),
+                  child: frameWidget,
+                );
+              }
+              final barPct = _previewCinematicBarPct(index);
+              if (barPct > 0) {
+                final aspect = img.width / img.height;
+                frameWidget = Center(
+                  child: AspectRatio(
+                    aspectRatio: aspect,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        frameWidget,
+                        Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              flex: (barPct * 1000).round(),
+                              child: const ColoredBox(color: Colors.black),
+                            ),
+                            Spacer(
+                              flex: ((1 - barPct * 2) * 1000)
+                                  .round()
+                                  .clamp(1, 1000),
+                            ),
+                            Expanded(
+                              flex: (barPct * 1000).round(),
+                              child: const ColoredBox(color: Colors.black),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
               return Semantics(
                 image: true,
                 label: 'Pratinjau GIF',
-                child: RawImage(
-                  image: _images[index],
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.medium,
-                ),
+                child: frameWidget,
               );
             },
           ),

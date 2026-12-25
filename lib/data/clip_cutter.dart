@@ -7,7 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../editor/photo_edit_state.dart';
 import 'cinematic_store.dart';
+import 'video_export_effects.dart';
 
 /// Mode simpan Potong klip (Fase 5b).
 enum ClipMode {
@@ -107,7 +109,6 @@ abstract final class ClipCutter {
   /// Bangun filter FFmpeg `drawbox` untuk membakar bar hitam sinematik dari
   /// [segments] yang beririsan dengan `[clipStart, clipEnd]`. Mengembalikan
   /// `null` jika tidak ada segmen yang beririsan.
-  @visibleForTesting
   static String? buildCinematicVideoFilter(
     List<CinematicSegment> segments,
     Duration clipStart,
@@ -145,9 +146,27 @@ abstract final class ClipCutter {
     required Duration end,
     required ClipMode mode,
     List<CinematicSegment> cinematicSegments = const [],
+    PhotoEdit? colorEdit,
+    bool burnCinematic = false,
+    bool manualCinematic = false,
+    double manualBarPct = kCinematicBarPct,
   }) {
+    final effectiveBurnCinematic =
+        burnCinematic || (cinematicSegments.isNotEmpty && !manualCinematic);
     final job = ClipJob._(ValueNotifier<double?>(null));
-    job.result = _run(job, assetId, path, start, end, mode, cinematicSegments);
+    job.result = _run(
+      job,
+      assetId,
+      path,
+      start,
+      end,
+      mode,
+      cinematicSegments,
+      colorEdit,
+      effectiveBurnCinematic,
+      manualCinematic,
+      manualBarPct,
+    );
     return job;
   }
 
@@ -159,18 +178,34 @@ abstract final class ClipCutter {
     Duration end,
     ClipMode mode,
     List<CinematicSegment> cinematicSegments,
+    PhotoEdit? colorEdit,
+    bool burnCinematic,
+    bool manualCinematic,
+    double manualBarPct,
   ) async {
     final dir = Directory('${(await getTemporaryDirectory()).path}/clips');
     await dir.create(recursive: true);
     final output = '${dir.path}/clip_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    String? tempCubePath;
     try {
-      final videoFilter = buildCinematicVideoFilter(
-        cinematicSegments,
-        start,
-        end,
+      if (colorEdit != null && colorEdit.hasColor) {
+        tempCubePath = await VideoExportEffects.writeTempCubeLut(
+          colorEdit.matrix,
+        );
+      }
+      final videoFilter = VideoExportEffects.buildCombinedVideoFilter(
+        cubeLutPath: tempCubePath,
+        burnCinematic: burnCinematic,
+        segments: cinematicSegments,
+        clipStart: start,
+        clipEnd: end,
+        manualCinematic: manualCinematic,
+        manualBarPct: manualBarPct,
       );
       if (videoFilter != null) {
-        // Burn-in bar sinematik selalu lewat filter FFmpeg agar akurat.
+        // Burn-in efek (filter warna / bar sinematik) selalu lewat filter
+        // FFmpeg agar matriks warna 4×5 (`lut3d`) dan segmen `between(t,...)`
+        // akurat, tanpa menambah dependensi `media3-effect`.
         await _ffmpeg(
           job,
           _preciseArgs(path, start, end, output, videoFilter: videoFilter),
@@ -192,6 +227,8 @@ abstract final class ClipCutter {
     } catch (_) {
       unawaited(deleteTemp(output));
       rethrow;
+    } finally {
+      if (tempCubePath != null) unawaited(deleteTemp(tempCubePath));
     }
     // _progress sengaja tidak di-dispose: halaman masih mendengarkannya
     // sampai membangun ulang setelah hasil diterima.

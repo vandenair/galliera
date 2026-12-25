@@ -9,9 +9,11 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../data/cinematic_store.dart';
 import '../../data/clip_basket_store.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
+import '../../data/video_export_effects.dart';
 import '../../editor/photo_edit_state.dart';
 import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
@@ -871,6 +873,17 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _hideTimer?.cancel();
     final currentPosition = widget.player.state.position;
     final totalDuration = widget.player.state.duration;
+    final cState = widget.cinematic.value;
+    final segments =
+        CinematicScope.maybeOf(context)?.segmentsOf(widget.assetId) ??
+        const <CinematicSegment>[];
+    final exportEffects = VideoExportEffects(
+      colorEdit: widget.colorEdit?.value,
+      manualCinematic:
+          cState.active || cState.buttonState == CinematicButtonState.suspended,
+      manualBarPct: cState.barPct,
+      cinematicSegments: segments,
+    );
 
     final result = await Navigator.of(context).push<GifEditorResult>(
       MaterialPageRoute(
@@ -878,6 +891,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           videoPath: widget.videoPath,
           totalDuration: totalDuration,
           currentPosition: currentPosition,
+          exportEffects: exportEffects,
         ),
       ),
     );

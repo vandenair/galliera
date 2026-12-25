@@ -18,6 +18,7 @@ import '../../data/media_tools.dart';
 import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
 import '../../data/favorites_store.dart';
+import '../../data/video_export_effects.dart';
 import '../../data/video_thumbs.dart';
 import '../../data/watch_progress_store.dart';
 import '../../editor/photo_edit_state.dart';
@@ -749,12 +750,26 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   /// Buka Potong klip untuk video yang tampil; [start] = awal rentang
   /// ("Potong dari sini" di pemutar). Kembali = item yang sama.
-  Future<void> _openClipEditor([Duration? start]) async {
+  Future<void> _openClipEditor([
+    Duration? start,
+    VideoExportEffects? effects,
+  ]) async {
     if (!_isVideo) return;
     final asset = _current;
+    final initialEffects =
+        effects ??
+        VideoExportEffects(
+          cinematicSegments:
+              CinematicScope.maybeOf(context)?.segmentsOf(asset.id) ??
+              const <CinematicSegment>[],
+        );
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ClipEditorPage(asset: asset, initialStart: start),
+        builder: (_) => ClipEditorPage(
+          asset: asset,
+          initialStart: start,
+          initialEffects: initialEffects,
+        ),
       ),
     );
   }
@@ -1643,8 +1658,8 @@ class _VideoPage extends StatefulWidget {
 
   final AssetEntity asset;
 
-  /// Menu ⋮ pemutar "Potong dari sini".
-  final ValueChanged<Duration> onTrimFrom;
+  /// Menu ⋮ pemutar "Potong dari sini" (membawa snapshot efek aktif).
+  final void Function(Duration start, VideoExportEffects effects) onTrimFrom;
 
   /// Menu ⋮ pemutar "Atur momen sinematik".
   final ValueChanged<Duration>? onEditCinematic;
@@ -2193,6 +2208,22 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     return s.height > s.width;
   }
 
+  VideoExportEffects _currentExportEffects() {
+    final cState = widget.cinematic.value;
+    final segments =
+        CinematicScope.maybeOf(context)?.segmentsOf(widget.asset.id) ??
+        const <CinematicSegment>[];
+    return VideoExportEffects(
+      colorEdit: _colorEdit.value,
+      manualCinematic:
+          _manualCinematic ||
+          cState.active ||
+          cState.buttonState == CinematicButtonState.suspended,
+      manualBarPct: cState.barPct,
+      cinematicSegments: segments,
+    );
+  }
+
   /// Evaluasi segmen sinematik otomatis saat pemutaran berjalan.
   /// Segmen otomatis TIDAK PERNAH memutar layar, dan hanya dijalankan saat
   /// orientasi layar cocok dengan video (jika tidak cocok, dilewati tanpa efek).
@@ -2597,7 +2628,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
               adjust: widget.adjust,
               frameKey: _frameKey,
               videoRect: controller.rect,
-              onTrimFrom: widget.onTrimFrom,
+              onTrimFrom: (pos) => widget.onTrimFrom(pos, _currentExportEffects()),
               onEditCinematic: widget.onEditCinematic,
               autoPlayNext: widget.autoPlayNext,
               onToggleAutoPlayNext: widget.onToggleAutoPlayNext,

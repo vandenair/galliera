@@ -367,14 +367,20 @@ abstract final class GifRenderer {
 
   /// Render GIF dari frame yang sudah diambil ([frames], index
   /// `[firstIndex, firstIndex + count)`), tanpa decode ulang video.
+  /// [videoFilter] opsional disisipkan sebelum `palettegen`/`paletteuse`
+  /// secara streaming per frame (`F9c-tsf`).
   static GifRenderJob renderFromFrames({
     required GifFrameJob frames,
     required int firstIndex,
     required int count,
     required GifPlayMode mode,
+    String? videoFilter,
     ValueChanged<double>? onProgress,
   }) {
     final run = _FfmpegRun();
+    final source = videoFilter != null && videoFilter.isNotEmpty
+        ? '[0:v]trim=end_frame=$count,setpts=N/($fps*TB),$videoFilter'
+        : '[0:v]trim=end_frame=$count,setpts=N/($fps*TB)';
     return _render(
       run: run,
       label: 'frame',
@@ -391,7 +397,7 @@ abstract final class GifRenderer {
         '${frames._directory}/f_%04d.jpg',
         '-filter_complex',
         // Batasi frame input (bukan output: Keduanya ±2× frame).
-        filter('[0:v]trim=end_frame=$count,setpts=N/($fps*TB)'),
+        filter(source),
         '-map',
         '[out]',
         '-loop',
@@ -408,9 +414,13 @@ abstract final class GifRenderer {
     required Duration start,
     required Duration length,
     required GifPlayMode mode,
+    String? videoFilter,
     ValueChanged<double>? onProgress,
   }) {
     final run = _FfmpegRun();
+    final source = videoFilter != null && videoFilter.isNotEmpty
+        ? '[0:v]fps=$fps,$_scale,$videoFilter'
+        : '[0:v]fps=$fps,$_scale';
     return _render(
       run: run,
       label: 'video',
@@ -431,7 +441,7 @@ abstract final class GifRenderer {
           '-i',
           inputPath,
           '-filter_complex',
-          filter('[0:v]fps=$fps,$_scale'),
+          filter(source),
           '-map',
           '[out]',
           '-loop',

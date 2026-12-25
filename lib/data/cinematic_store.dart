@@ -171,10 +171,13 @@ class CinematicScope extends InheritedWidget {
 
   final CinematicStore store;
 
+  static CinematicStore? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<CinematicScope>()?.store;
+
   static CinematicStore of(BuildContext context) {
-    final scope = context.getInheritedWidgetOfExactType<CinematicScope>();
-    assert(scope != null, 'CinematicScope tidak ditemukan di tree');
-    return scope!.store;
+    final store = maybeOf(context);
+    assert(store != null, 'CinematicScope tidak ditemukan di tree');
+    return store!;
   }
 
   @override

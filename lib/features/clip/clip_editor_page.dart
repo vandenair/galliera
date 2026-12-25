@@ -17,6 +17,7 @@ import '../../data/media_kit_init.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
 import '../../data/media_tools.dart';
+import '../../data/video_export_effects.dart';
 import '../cinematic/cinematic_editor_page.dart';
 import '../gif/gif_trimmer.dart';
 import '../virtual_albums/virtual_album_scope.dart';
@@ -51,6 +52,7 @@ class ClipEditorPage extends StatefulWidget {
     this.initialStart,
     this.initialEnd,
     this.pickRangeOnly = false,
+    this.initialEffects,
   });
 
   final AssetEntity asset;
@@ -63,6 +65,9 @@ class ClipEditorPage extends StatefulWidget {
 
   /// Jika true, hanya memilih & mengembalikan `(start, end)` tanpa merender file.
   final bool pickRangeOnly;
+
+  /// Snapshot efek tampilan dari pemutar (`F9c-tsf`: filter warna + Mode Sinematik).
+  final VideoExportEffects? initialEffects;
 
   @override
   State<ClipEditorPage> createState() => _ClipEditorPageState();
@@ -94,15 +99,17 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
 
   List<Uint8List> _strip = const [];
   ClipMode _mode = ClipMode.precise;
+  bool _burnColor = false;
   bool _burnCinematic = false;
+  bool _autoSwitchedFromFast = false;
 
   ClipJob? _job;
   AudioExtractJob? _audioJob;
   double _audioProgress = 0;
   bool _audioBusy = false;
 
-  /// Rentang + mode yang terakhir disimpan (null = belum pernah simpan).
-  (Duration, Duration, ClipMode)? _saved;
+  /// Rentang + mode + opsi efek yang terakhir disimpan (null = belum pernah simpan).
+  (Duration, Duration, ClipMode, bool, bool)? _saved;
   AssetEntity? _lastSaved;
   Uint8List? _savedPreview;
   bool _savedAudioBadge = false;
@@ -137,8 +144,13 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
         : _start != saved.$1 || _end != saved.$2;
   }
 
-  /// Rentang & mode ini sudah disimpan (Simpan dinonaktifkan).
-  bool get _alreadySaved => _saved == (_start, _end, _mode);
+  /// Rentang, mode, dan opsi efek ini sudah disimpan (Simpan dinonaktifkan).
+  bool get _alreadySaved =>
+      _saved == (_start, _end, _mode, _burnColor, _burnCinematic);
+
+  bool get _hasColorFilter => widget.initialEffects?.hasColor ?? false;
+
+  bool get _burningEffects => _burnColor || _burnCinematic;
 
   @override
   void initState() {
@@ -533,13 +545,42 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
   }
 
   List<CinematicSegment> _overlappingCinematicSegments(BuildContext context) {
-    final segments = CinematicScope.of(context).segmentsOf(widget.asset.id);
+    final segments =
+        CinematicScope.maybeOf(context)?.segmentsOf(widget.asset.id) ??
+        widget.initialEffects?.cinematicSegments ??
+        const <CinematicSegment>[];
     final sMs = _start.inMilliseconds;
     final eMs = _end.inMilliseconds;
     return [
       for (final seg in segments)
         if (seg.endMs > sMs && seg.startMs < eMs) seg,
     ];
+  }
+
+  bool _hasCinematicOption(BuildContext context) =>
+      (widget.initialEffects?.manualCinematic ?? false) ||
+      _overlappingCinematicSegments(context).isNotEmpty;
+
+  void _setBurnOptions({bool? burnColor, bool? burnCinematic}) {
+    final nextColor = burnColor ?? _burnColor;
+    final nextCinematic = burnCinematic ?? _burnCinematic;
+    final resolved = VideoExportEffects.resolveClipMode(
+      currentMode: _mode,
+      burnColor: nextColor,
+      burnCinematic: nextCinematic,
+    );
+    HapticFeedback.selectionClick();
+    setState(() {
+      _burnColor = nextColor;
+      _burnCinematic = nextCinematic;
+      _mode = resolved.mode;
+      if (resolved.autoSwitched) {
+        _autoSwitchedFromFast = true;
+      } else if (!nextColor && !nextCinematic) {
+        _autoSwitchedFromFast = false;
+      }
+      _saved = null;
+    });
   }
 
   Future<void> _save({bool shareAfter = false}) async {
@@ -550,7 +591,9 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     final start = _start;
     final end = _end;
     final mode = _mode;
-    final burnSegments = _burnCinematic
+    final burnColor = _burnColor && _hasColorFilter;
+    final burnCinematic = _burnCinematic;
+    final burnSegments = burnCinematic
         ? _overlappingCinematicSegments(context)
         : const <CinematicSegment>[];
     final job = ClipCutter.cut(
@@ -560,6 +603,10 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
       end: end,
       mode: mode,
       cinematicSegments: burnSegments,
+      colorEdit: burnColor ? widget.initialEffects?.colorEdit : null,
+      burnCinematic: burnCinematic,
+      manualCinematic: widget.initialEffects?.manualCinematic ?? false,
+      manualBarPct: widget.initialEffects?.manualBarPct ?? kCinematicBarPct,
     );
     setState(() => _job = job);
 
@@ -578,7 +625,9 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     }
     setState(() {
       _job = null;
-      if (temp != null) _saved = (start, end, mode);
+      if (temp != null) {
+        _saved = (start, end, mode, _burnColor, _burnCinematic);
+      }
     });
     if (temp != null) unawaited(_store(temp, shareAfter: shareAfter));
   }
@@ -885,6 +934,42 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     final playing = _player.state.playing;
     final tech = _techBadge();
     final dragFrame = _dragPreviewFrame;
+    final applyColor = _burnColor && _hasColorFilter;
+    final colorEdit = widget.initialEffects?.colorEdit;
+    final overlapping = _burnCinematic
+        ? _overlappingCinematicSegments(context)
+        : const <CinematicSegment>[];
+    final manualCinematic =
+        _burnCinematic && (widget.initialEffects?.manualCinematic ?? false);
+    final manualBarPct =
+        widget.initialEffects?.manualBarPct ?? kCinematicBarPct;
+
+    Widget previewMedia = Stack(
+      fit: StackFit.expand,
+      children: [
+        Video(
+          controller: _controller,
+          controls: NoVideoControls,
+          fill: Colors.transparent,
+        ),
+        if (dragFrame != null)
+          IgnorePointer(
+            child: Image.memory(
+              dragFrame,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.low,
+            ),
+          ),
+      ],
+    );
+    if (applyColor && colorEdit != null) {
+      previewMedia = ColorFiltered(
+        colorFilter: ColorFilter.matrix(colorEdit.matrix),
+        child: previewMedia,
+      );
+    }
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -903,18 +988,47 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Video(
-                    controller: _controller,
-                    controls: NoVideoControls,
-                    fill: Colors.transparent,
-                  ),
-                  if (dragFrame != null)
-                    IgnorePointer(
-                      child: Image.memory(
-                        dragFrame,
-                        fit: BoxFit.contain,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.low,
+                  previewMedia,
+                  if (_burnCinematic &&
+                      (overlapping.isNotEmpty || manualCinematic))
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: ValueListenableBuilder<Duration?>(
+                          valueListenable: _playhead,
+                          builder: (context, pos, _) {
+                            double barPct = 0;
+                            if (overlapping.isNotEmpty) {
+                              final p = pos ?? _start;
+                              for (final seg in overlapping) {
+                                if (seg.contains(p)) {
+                                  barPct = seg.barPct;
+                                  break;
+                                }
+                              }
+                            } else if (manualCinematic) {
+                              barPct = manualBarPct;
+                            }
+                            if (barPct <= 0) return const SizedBox.shrink();
+                            return Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  flex: (barPct * 1000).round(),
+                                  child: const ColoredBox(color: Colors.black),
+                                ),
+                                Spacer(
+                                  flex: ((1 - barPct * 2) * 1000)
+                                      .round()
+                                      .clamp(1, 1000),
+                                ),
+                                Expanded(
+                                  flex: (barPct * 1000).round(),
+                                  child: const ColoredBox(color: Colors.black),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
                     ),
                 ],
@@ -1071,9 +1185,10 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     final scheme = theme.colorScheme;
     final enabled = _ready && !_busy;
     final playing = _player.state.playing;
-    final cinematicSegments = CinematicScope.of(context).segmentsOf(
-      widget.asset.id,
-    );
+    final cinematicSegments =
+        CinematicScope.maybeOf(context)?.segmentsOf(widget.asset.id) ??
+        widget.initialEffects?.cinematicSegments ??
+        const <CinematicSegment>[];
 
     return [
       // Ringkasan rentang & kontrol zoom timeline.
@@ -1235,9 +1350,10 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final job = _job;
+    final hasCinematic = _hasCinematicOption(context);
 
-    return SizedBox(
-      height: 122,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 164),
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 180),
         child: switch (_tab) {
@@ -1287,14 +1403,15 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
                       SizedBox(
                         width: double.infinity,
                         child: SegmentedButton<ClipMode>(
-                          segments: const [
-                            ButtonSegment(
+                          segments: [
+                            const ButtonSegment(
                               value: ClipMode.precise,
                               label: Text('Presisi'),
                             ),
                             ButtonSegment(
                               value: ClipMode.fast,
-                              label: Text('Cepat'),
+                              enabled: !_burningEffects,
+                              label: const Text('Cepat'),
                             ),
                           ],
                           selected: {_mode},
@@ -1303,17 +1420,65 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
                               ? null
                               : (value) {
                                   HapticFeedback.selectionClick();
-                                  setState(() => _mode = value.first);
+                                  setState(() {
+                                    _mode = value.first;
+                                    _autoSwitchedFromFast = false;
+                                  });
                                 },
                         ),
                       ),
                       const SizedBox(height: AppSpacing.xs),
                       Text(
-                        _mode == ClipMode.precise
+                        _autoSwitchedFromFast || _burningEffects
+                            ? 'Mode Cepat dimatikan karena efek dibakar ke video'
+                            : _mode == ClipMode.precise
                             ? 'Tepat di frame yang dipilih · kualitas tinggi'
                             : 'Tanpa render · bisa meleset ±1–2 detik',
+                        textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                          color: _autoSwitchedFromFast
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            Text(
+                              'Sertakan efek:',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            FilterChip(
+                              avatar: const Icon(
+                                Symbols.palette_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Filter warna'),
+                              selected: _burnColor,
+                              onSelected: _busy || !_hasColorFilter
+                                  ? null
+                                  : (value) =>
+                                        _setBurnOptions(burnColor: value),
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            FilterChip(
+                              avatar: const Icon(
+                                Symbols.theaters_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Bar sinematik'),
+                              selected: _burnCinematic,
+                              onSelected: _busy || !hasCinematic
+                                  ? null
+                                  : (value) =>
+                                        _setBurnOptions(burnCinematic: value),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -1335,9 +1500,12 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
                       children: [
                         Expanded(
                           child: Text(
-                            overlapping.isEmpty
-                                ? 'Belum ada momen sinematik di rentang ini'
-                                : '${overlapping.length} momen sinematik di rentang ini',
+                            overlapping.isNotEmpty
+                                ? '${overlapping.length} momen sinematik di rentang ini'
+                                : (widget.initialEffects?.manualCinematic ??
+                                      false)
+                                ? 'Mode Sinematik aktif dari pemutar'
+                                : 'Belum ada momen sinematik di rentang ini',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
@@ -1357,15 +1525,9 @@ class _ClipEditorPageState extends State<ClipEditorPage> {
                         avatar: const Icon(Symbols.theaters_rounded, size: 18),
                         label: const Text('Bakar bar sinematik saat ekspor'),
                         selected: _burnCinematic,
-                        onSelected: _busy || overlapping.isEmpty
+                        onSelected: _busy || !hasCinematic
                             ? null
-                            : (value) {
-                                HapticFeedback.selectionClick();
-                                setState(() {
-                                  _burnCinematic = value;
-                                  _saved = null;
-                                });
-                              },
+                            : (value) => _setBurnOptions(burnCinematic: value),
                       ),
                     ),
                   ],
