@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'media_edit.dart';
 import 'rust_bridge.dart';
 import 'video_export_effects.dart';
+import '../player/intro_skip_helper.dart';
 
 /// Titik masuk FFmpeg untuk fitur edit/export nanti (trim, compress, thumbnail).
 class MediaTools {
@@ -752,6 +753,9 @@ class VideoTechInfo {
     this.fps,
     this.bitrateBps,
     this.hasAudio = false,
+    this.chapterCount = 0,
+    this.chapterTitles = const [],
+    this.introChapterLabel,
   });
 
   final String? videoCodec;
@@ -759,6 +763,9 @@ class VideoTechInfo {
   final double? fps;
   final int? bitrateBps;
   final bool hasAudio;
+  final int chapterCount;
+  final List<String> chapterTitles;
+  final String? introChapterLabel;
 
   /// Parse string frame rate FFprobe (`"30000/1001"`, `"60/1"`, `"24"`).
   static double? parseFrameRate(String? raw) {
@@ -818,6 +825,20 @@ class VideoTechInfo {
     if (aCodec != null) parts.add(aCodec);
     return parts.isEmpty ? '—' : parts.join(' · ');
   }
+
+  /// Ringkasan chapter MKV/MP4 untuk panel Info video (debug `F11b-lib`).
+  String chaptersSummary() {
+    if (chapterCount <= 0) return 'Tidak ada';
+    if (introChapterLabel != null && introChapterLabel!.isNotEmpty) {
+      return '$chapterCount chapter ($introChapterLabel)';
+    }
+    if (chapterTitles.isNotEmpty) {
+      final preview = chapterTitles.take(2).join(', ');
+      final suffix = chapterTitles.length > 2 ? ', …' : '';
+      return '$chapterCount chapter ($preview$suffix)';
+    }
+    return '$chapterCount chapter';
+  }
 }
 
 /// Probe metadata teknis video via FFprobe (hasil di-cache per path).
@@ -859,12 +880,37 @@ abstract final class VideoTechProbe {
         bitrateBps = int.tryParse(info.getBitrate() ?? '');
       }
 
+      final rawChapters = info.getChapters();
+      final chapterTitles = <String>[];
+      String? introChapterLabel;
+      for (final ch in rawChapters) {
+        final tags = ch.getTags();
+        final rawTitle = (tags?['title'] ?? tags?['TITLE'])?.toString().trim();
+        if (rawTitle != null && rawTitle.isNotEmpty) {
+          chapterTitles.add(rawTitle);
+          if (introChapterLabel == null && isIntroChapterTitle(rawTitle)) {
+            final startSec = double.tryParse(ch.getStartTime() ?? '');
+            final endSec = double.tryParse(ch.getEndTime() ?? '');
+            if (startSec != null && endSec != null && endSec > startSec) {
+              introChapterLabel =
+                  '$rawTitle ${formatIntroDuration((startSec * 1000).round())}'
+                  '–${formatIntroDuration((endSec * 1000).round())}';
+            } else {
+              introChapterLabel = rawTitle;
+            }
+          }
+        }
+      }
+
       return VideoTechInfo(
         videoCodec: videoCodec,
         audioCodec: audioCodec,
         fps: fps,
         bitrateBps: (bitrateBps != null && bitrateBps > 0) ? bitrateBps : null,
         hasAudio: hasAudio,
+        chapterCount: rawChapters.length,
+        chapterTitles: chapterTitles,
+        introChapterLabel: introChapterLabel,
       );
     } catch (e) {
       debugPrint('[TechProbe] gagal membaca info video: $e');

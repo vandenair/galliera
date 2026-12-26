@@ -12,6 +12,7 @@ import 'cinematic_store.dart';
 import 'color_preset_store.dart';
 import 'favorites_store.dart';
 import 'local_db.dart';
+import 'marathon_prefs_store.dart';
 import 'tag_store.dart';
 import 'virtual_album_store.dart';
 import '../editor/color_filters.dart';
@@ -30,6 +31,7 @@ class BackupRestoreSummary {
     required this.cinematicSegmentsRestored,
     this.colorPresetsRestored = 0,
     this.albumCoversRestored = 0,
+    this.marathonPrefsRestored = 0,
   });
 
   final int matchedItems;
@@ -42,6 +44,7 @@ class BackupRestoreSummary {
   final int cinematicSegmentsRestored;
   final int colorPresetsRestored;
   final int albumCoversRestored;
+  final int marathonPrefsRestored;
 
   /// Ringkasan utama sesuai PRD: "182 dari 190 item ditemukan".
   String get summaryLine => '$matchedItems dari $totalItems item ditemukan';
@@ -66,6 +69,7 @@ class BackupService extends ChangeNotifier {
     required CinematicStore cinematic,
     ColorPresetStore? colorPresets,
     AlbumCoverStore? albumCovers,
+    MarathonPrefsStore? marathonPrefs,
     BackupSafBackend saf = const MethodChannelBackupSaf(),
     Duration debounceDuration = const Duration(seconds: 10),
   }) : _db = db,
@@ -76,6 +80,7 @@ class BackupService extends ChangeNotifier {
        _cinematic = cinematic,
        _colorPresets = colorPresets,
        _albumCovers = albumCovers,
+       _marathonPrefs = marathonPrefs,
        _saf = saf,
        _debounceDuration = debounceDuration;
 
@@ -93,6 +98,7 @@ class BackupService extends ChangeNotifier {
   final CinematicStore _cinematic;
   final ColorPresetStore? _colorPresets;
   final AlbumCoverStore? _albumCovers;
+  final MarathonPrefsStore? _marathonPrefs;
   final BackupSafBackend _saf;
   final Duration _debounceDuration;
 
@@ -131,7 +137,8 @@ class BackupService extends ChangeNotifier {
       _groups.orderCount == 0 &&
       !_cinematic.hasAny &&
       (_colorPresets?.isEmpty ?? true) &&
-      (_albumCovers?.isEmpty ?? true);
+      (_albumCovers?.isEmpty ?? true) &&
+      (_marathonPrefs?.isEmpty ?? true);
 
   /// Kartu "Punya cadangan Galliera? Pulihkan" tampil saat instal baru &
   /// DB lokal kosong, selama belum ditutup pengguna dan belum pernah backup.
@@ -185,6 +192,7 @@ class BackupService extends ChangeNotifier {
     _cinematic.addListener(_onStoreChanged);
     _colorPresets?.addListener(_onStoreChanged);
     _albumCovers?.addListener(_onStoreChanged);
+    _marathonPrefs?.addListener(_onStoreChanged);
   }
 
   void _onStoreChanged() {
@@ -326,6 +334,7 @@ class BackupService extends ChangeNotifier {
       var cinematicSegmentsRestored = 0;
       var colorPresetsRestored = 0;
       var albumCoversRestored = 0;
+      var marathonPrefsRestored = 0;
 
       final db = await _db.database;
       await db.transaction((txn) async {
@@ -543,6 +552,33 @@ class BackupService extends ChangeNotifier {
           }, conflictAlgorithm: ConflictAlgorithm.replace);
           albumCoversRestored++;
         }
+
+        // 9. Pengaturan maraton per album (`F11b-lib`, remapping valbum:<id>)
+        for (final pref in payload.albumMarathonPrefs) {
+          if (pref.albumKey.isEmpty) continue;
+          final mappedAlbumKey = _remapMemberKey(pref.albumKey, albumIdMap);
+          final clampedDur = pref.introDurationMs.clamp(
+            AlbumMarathonPrefs.minIntroDurationMs,
+            AlbumMarathonPrefs.maxIntroDurationMs,
+          );
+          await txn.insert('album_marathon_prefs', {
+            'album_key': mappedAlbumKey,
+            'intro_skip_enabled': pref.introSkipEnabled ? 1 : 0,
+            'intro_duration_ms': clampedDur,
+            'use_mkv_chapters': pref.useMkvChapters ? 1 : 0,
+            'preferred_audio_lang':
+                pref.preferredAudioLang?.trim().isEmpty == true
+                ? null
+                : pref.preferredAudioLang?.trim(),
+            'preferred_sub_lang': pref.preferredSubLang?.trim().isEmpty == true
+                ? null
+                : pref.preferredSubLang?.trim(),
+            'updated_at': pref.updatedAt > 0
+                ? pref.updatedAt
+                : DateTime.now().millisecondsSinceEpoch,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          marathonPrefsRestored++;
+        }
       });
 
       // Muat ulang seluruh store dari DB.
@@ -554,6 +590,7 @@ class BackupService extends ChangeNotifier {
         _cinematic.reload(),
         if (_colorPresets != null) _colorPresets.reload(),
         if (_albumCovers != null) _albumCovers.reload(),
+        if (_marathonPrefs != null) _marathonPrefs.reload(),
       ]);
 
       _promptDismissed = true;
@@ -574,6 +611,7 @@ class BackupService extends ChangeNotifier {
         cinematicSegmentsRestored: cinematicSegmentsRestored,
         colorPresetsRestored: colorPresetsRestored,
         albumCoversRestored: albumCoversRestored,
+        marathonPrefsRestored: marathonPrefsRestored,
       );
     } finally {
       _restoring = false;
@@ -725,6 +763,22 @@ class BackupService extends ChangeNotifier {
         ),
     ];
 
+    final sortedMarathonPrefs =
+        (_marathonPrefs?.entriesSnapshot.values.toList() ?? const [])
+          ..sort((a, b) => a.albumKey.compareTo(b.albumKey));
+    final albumMarathonPrefs = [
+      for (final m in sortedMarathonPrefs)
+        BackupAlbumMarathonPrefs(
+          albumKey: m.albumKey,
+          introSkipEnabled: m.introSkipEnabled,
+          introDurationMs: m.introDurationMs,
+          useMkvChapters: m.useMkvChapters,
+          preferredAudioLang: m.preferredAudioLang,
+          preferredSubLang: m.preferredSubLang,
+          updatedAt: m.updatedAt,
+        ),
+    ];
+
     return BackupPayload(
       exportedAt: DateTime.now().millisecondsSinceEpoch,
       assets: assets,
@@ -736,6 +790,7 @@ class BackupService extends ChangeNotifier {
       cinematicSegments: cinematicSegments,
       colorPresets: colorPresets,
       albumCovers: albumCovers,
+      albumMarathonPrefs: albumMarathonPrefs,
     );
   }
 
@@ -781,6 +836,7 @@ class BackupService extends ChangeNotifier {
       _cinematic.removeListener(_onStoreChanged);
       _colorPresets?.removeListener(_onStoreChanged);
       _albumCovers?.removeListener(_onStoreChanged);
+      _marathonPrefs?.removeListener(_onStoreChanged);
     }
     super.dispose();
   }

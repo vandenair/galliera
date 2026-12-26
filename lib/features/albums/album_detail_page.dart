@@ -14,6 +14,7 @@ import '../../data/album_sort_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/gallery_repository.dart';
+import '../../data/marathon_prefs_store.dart';
 import '../../data/virtual_album_store.dart';
 import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
@@ -28,6 +29,7 @@ import '../virtual_albums/album_name_dialog.dart';
 import '../virtual_albums/item_picker_page.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 import 'album_cover_picker_page.dart';
+import 'marathon_prefs_sheet.dart';
 
 /// Isi satu album dalam grid. Generik: album folder perangkat maupun album
 /// otomatis (Favorit) lewat [loadAssets].
@@ -258,6 +260,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   VirtualAlbumStore? _virtualStore;
   AlbumSortStore? _sortStore;
   AlbumCoverStore? _coverStore;
+  MarathonPrefsStore? _marathonStore;
 
   String get _albumKey =>
       widget.albumKey ??
@@ -273,6 +276,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     }
     _sortStore ??= AlbumSortScope.maybeOf(context);
     _coverStore ??= AlbumCoverScope.maybeOf(context);
+    _marathonStore ??= MarathonPrefsScope.maybeOf(context);
   }
 
   // Memo hasil pengelompokan tanggal agar tidak dihitung ulang tiap rebuild
@@ -383,6 +387,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     final groupKey = AlbumGroupStore.virtualAlbumKey(album.id);
     final membership = groups.takeMember(groupKey);
     final customCover = _coverStore?.takeCover(_albumKey);
+    final marathonPrefs = _marathonStore?.takePrefs(_albumKey);
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -399,6 +404,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
               }
               if (customCover != null) {
                 _coverStore?.restoreCover(customCover);
+              }
+              if (marathonPrefs != null) {
+                _marathonStore?.restorePrefs(marathonPrefs);
               }
             },
           ),
@@ -454,12 +462,29 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     ),
   ];
 
+  void _openMarathonPrefs() {
+    final store = _marathonStore;
+    if (store == null || !mounted) return;
+    unawaited(
+      showMarathonPrefsSheet(
+        context,
+        albumKey: _albumKey,
+        albumName: _virtualAlbum?.name ?? widget.title,
+        store: store,
+      ),
+    );
+  }
+
   Widget _moreMenu() {
-    final hasItems = _assets != null && _assets!.isNotEmpty;
+    final assets = _assets;
+    final hasItems = assets != null && assets.isNotEmpty;
+    final hasVideo = hasItems && assets.any((a) => a.type == AssetType.video);
     final canPickCover = _coverStore != null && hasItems;
     final hasCustomCover =
         canPickCover && _coverStore!.customAssetIdOf(_albumKey) != null;
     final isVirtual = widget.virtualAlbumId != null;
+    final canConfigureMarathon =
+        _marathonStore != null && (isVirtual || hasVideo);
 
     return PopupMenuButton<String>(
       tooltip: 'Lainnya',
@@ -467,6 +492,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
       onSelected: (value) => switch (value) {
         'pick_cover' => _pickAlbumCover(),
         'reset_cover' => _coverStore?.clearCover(_albumKey),
+        'marathon_prefs' => _openMarathonPrefs(),
         'rename' => _rename(),
         'delete' => _delete(),
         _ => null,
@@ -482,7 +508,17 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             value: 'reset_cover',
             child: Text('Kembalikan sampul bawaan'),
           ),
-        if (canPickCover && isVirtual) const PopupMenuDivider(),
+        if (canConfigureMarathon)
+          PopupMenuItem(
+            value: 'marathon_prefs',
+            child: Text(
+              _marathonStore!.hasCustomPrefs(_albumKey)
+                  ? 'Pengaturan Maraton (aktif)'
+                  : 'Pengaturan Maraton',
+            ),
+          ),
+        if ((canPickCover || canConfigureMarathon) && isVirtual)
+          const PopupMenuDivider(),
         if (isVirtual) ...const [
           PopupMenuItem(value: 'rename', child: Text('Ganti nama')),
           PopupMenuItem(value: 'delete', child: Text('Hapus album')),
@@ -577,6 +613,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           initialIndex: index,
           favorites: widget.favorites,
           fromAlbum: true,
+          albumKey: _albumKey,
           // Swipe mencakup seluruh isi album, urut seperti di grid.
           onLoadMore: widget.loadPage == null
               ? null
@@ -611,6 +648,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
               ?_virtualStore,
               ?_sortStore,
               ?_coverStore,
+              ?_marathonStore,
             ]),
             builder: (context, _) {
               final sortMode =

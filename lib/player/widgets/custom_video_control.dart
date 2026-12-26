@@ -19,6 +19,7 @@ import '../../editor/photo_edit_state.dart';
 import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
 import '../../features/gif/gif_trimmer.dart';
+import '../intro_skip_helper.dart';
 import '../playback_rate.dart';
 import '../video_tracks_helper.dart';
 import 'ambient_backdrop.dart';
@@ -89,6 +90,11 @@ class CustomVideoControls extends StatefulWidget {
   /// Menu ⋮ "Audio & Subtitle": buka pemilih track subtitle/audio & sinkronisasi (`F11a-gvf`).
   final VoidCallback? onOpenAudioSubtitle;
 
+  /// Aksi tombol **Lewati Intro** (`F11b-lib`); tampil di kiri tombol `Tandai`
+  /// hanya saat kontrol video terlihat.
+  final ValueListenable<IntroSkipAction?>? skipIntroAction;
+  final VoidCallback? onSkipIntro;
+
   /// Putar otomatis video berikutnya di album (Fase 8); null = bukan dari album.
   final bool? autoPlayNext;
   final VoidCallback? onToggleAutoPlayNext;
@@ -130,6 +136,8 @@ class CustomVideoControls extends StatefulWidget {
     this.onEditCinematic,
     this.onPickCover,
     this.onOpenAudioSubtitle,
+    this.skipIntroAction,
+    this.onSkipIntro,
     this.autoPlayNext,
     this.onToggleAutoPlayNext,
     this.locked,
@@ -1777,70 +1785,104 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           Row(
             children: [
               Expanded(
-                child: basket == null
+                child: (basket == null && widget.skipIntroAction == null)
                     ? const SizedBox.shrink()
                     : SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: markIn == null
-                            ? _QuickMarkPill(
-                                icon: Symbols.content_cut_rounded,
-                                label: 'Tandai',
-                                background: Colors.black.withValues(
-                                  alpha: 0.55,
-                                ),
-                                foreground: Colors.white,
-                                onTap: _onQuickMarkTap,
-                              )
-                            : StreamBuilder<Duration>(
-                                stream: widget.player.stream.position,
-                                initialData: widget.player.state.position,
-                                builder: (context, snap) {
-                                  final cur = _scrubbing
-                                      ? _scrubTarget
-                                      : (!_isDragging &&
-                                            _lastScrubbedPosition != null &&
-                                            !widget.player.state.playing)
-                                      ? _lastScrubbedPosition!
-                                      : (snap.data ??
-                                            widget.player.state.position);
-                                  final span = (cur - markIn).abs();
-                                  return Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _QuickMarkPill(
-                                        icon: Symbols.flag_rounded,
-                                        label:
-                                            'Set Out · ${formatGifLength(span)}',
-                                        background: primary,
-                                        foreground: onPrimary,
-                                        onTap: _onQuickMarkTap,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (widget.skipIntroAction != null &&
+                                widget.onSkipIntro != null)
+                              ValueListenableBuilder<IntroSkipAction?>(
+                                valueListenable: widget.skipIntroAction!,
+                                builder: (context, skipAction, _) {
+                                  if (skipAction == null) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Padding(
+                                    padding: EdgeInsets.only(
+                                      right: basket != null ? 8 : 0,
+                                    ),
+                                    child: _QuickMarkPill(
+                                      icon: Symbols.skip_next_rounded,
+                                      label: skipAction.label,
+                                      background: Colors.black.withValues(
+                                        alpha: 0.55,
                                       ),
-                                      const SizedBox(width: 6),
-                                      Material(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.6,
-                                        ),
-                                        shape: const CircleBorder(),
-                                        clipBehavior: Clip.antiAlias,
-                                        child: IconButton(
-                                          tooltip: 'Batalkan titik In',
-                                          constraints:
-                                              const BoxConstraints.tightFor(
-                                                width: 40,
-                                                height: 40,
-                                              ),
-                                          iconSize: 18,
-                                          color: Colors.white,
-                                          icon: const Icon(
-                                            Symbols.close_rounded,
-                                          ),
-                                          onPressed: _cancelMarkIn,
-                                        ),
-                                      ),
-                                    ],
+                                      foreground: Colors.white,
+                                      onTap: () {
+                                        widget.onSkipIntro!.call();
+                                        _scheduleAutoHide();
+                                      },
+                                    ),
                                   );
                                 },
                               ),
+                            if (basket != null)
+                              markIn == null
+                                  ? _QuickMarkPill(
+                                      icon: Symbols.content_cut_rounded,
+                                      label: 'Tandai',
+                                      background: Colors.black.withValues(
+                                        alpha: 0.55,
+                                      ),
+                                      foreground: Colors.white,
+                                      onTap: _onQuickMarkTap,
+                                    )
+                                  : StreamBuilder<Duration>(
+                                      stream: widget.player.stream.position,
+                                      initialData: widget.player.state.position,
+                                      builder: (context, snap) {
+                                        final cur = _scrubbing
+                                            ? _scrubTarget
+                                            : (!_isDragging &&
+                                                  _lastScrubbedPosition !=
+                                                      null &&
+                                                  !widget.player.state.playing)
+                                            ? _lastScrubbedPosition!
+                                            : (snap.data ??
+                                                  widget.player.state.position);
+                                        final span = (cur - markIn).abs();
+                                        return Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            _QuickMarkPill(
+                                              icon: Symbols.flag_rounded,
+                                              label:
+                                                  'Set Out · ${formatGifLength(span)}',
+                                              background: primary,
+                                              foreground: onPrimary,
+                                              onTap: _onQuickMarkTap,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Material(
+                                              color: Colors.black.withValues(
+                                                alpha: 0.6,
+                                              ),
+                                              shape: const CircleBorder(),
+                                              clipBehavior: Clip.antiAlias,
+                                              child: IconButton(
+                                                tooltip: 'Batalkan titik In',
+                                                constraints:
+                                                    const BoxConstraints.tightFor(
+                                                      width: 40,
+                                                      height: 40,
+                                                    ),
+                                                iconSize: 18,
+                                                color: Colors.white,
+                                                icon: const Icon(
+                                                  Symbols.close_rounded,
+                                                ),
+                                                onPressed: _cancelMarkIn,
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                          ],
+                        ),
                       ),
               ),
               const SizedBox(width: 8),

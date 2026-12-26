@@ -289,6 +289,11 @@ class _InfoSheetState extends State<_InfoSheet> {
           label: 'Format video',
           value: _techLoaded ? (_techInfo?.formatSummary() ?? '—') : '…',
         ),
+        _InfoRow(
+          icon: Symbols.bookmarks_rounded,
+          label: 'Chapter',
+          value: _techLoaded ? (_techInfo?.chaptersSummary() ?? '—') : '…',
+        ),
       ],
       if (_clipOrigin != null)
         _InfoRow(

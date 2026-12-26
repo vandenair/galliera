@@ -18,7 +18,7 @@ class LocalDb {
   LocalDb({BackupSafBackend saf = const MethodChannelBackupSaf()}) : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 14;
+  static const version = 15;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -277,6 +277,19 @@ class LocalDb {
       CREATE TABLE IF NOT EXISTS album_covers(
         album_key TEXT PRIMARY KEY,
         asset_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    '''),
+    // Pengaturan maraton per album (`F11b-lib`): Lewati Intro hybrid &
+    // preferensi bahasa audio/subtitle. Ikut cadangan JSON I1.
+    15: (db) => db.execute('''
+      CREATE TABLE IF NOT EXISTS album_marathon_prefs(
+        album_key TEXT PRIMARY KEY,
+        intro_skip_enabled INTEGER NOT NULL DEFAULT 0,
+        intro_duration_ms INTEGER NOT NULL DEFAULT 90000,
+        use_mkv_chapters INTEGER NOT NULL DEFAULT 1,
+        preferred_audio_lang TEXT,
+        preferred_sub_lang TEXT,
         updated_at INTEGER NOT NULL
       )
     '''),
@@ -661,6 +674,32 @@ class LocalDb {
       }
     }
 
+    final albumMarathonPrefs = <BackupAlbumMarathonPrefs>[];
+    if (tables.contains('album_marathon_prefs')) {
+      final rows = await db.query(
+        'album_marathon_prefs',
+        orderBy: 'album_key ASC',
+      );
+      for (final row in rows) {
+        final albumKey = row['album_key'] as String?;
+        if (albumKey == null || albumKey.isEmpty) continue;
+        albumMarathonPrefs.add(
+          BackupAlbumMarathonPrefs(
+            albumKey: albumKey,
+            introSkipEnabled:
+                ((row['intro_skip_enabled'] as num?)?.toInt() ?? 0) != 0,
+            introDurationMs:
+                (row['intro_duration_ms'] as num?)?.toInt() ?? 90000,
+            useMkvChapters:
+                ((row['use_mkv_chapters'] as num?)?.toInt() ?? 1) != 0,
+            preferredAudioLang: row['preferred_audio_lang'] as String?,
+            preferredSubLang: row['preferred_sub_lang'] as String?,
+            updatedAt: (row['updated_at'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+    }
+
     var fingerprints = const <String, MediaFingerprint>{};
     if (saf != null && assetIds.isNotEmpty) {
       try {
@@ -691,6 +730,7 @@ class LocalDb {
       cinematicSegments: cinematicSegments,
       colorPresets: colorPresets,
       albumCovers: albumCovers,
+      albumMarathonPrefs: albumMarathonPrefs,
     );
   }
 
@@ -706,7 +746,8 @@ class LocalDb {
           payload.albumGroups.isEmpty &&
           payload.albumOrder.isEmpty &&
           payload.colorPresets.isEmpty &&
-          payload.albumCovers.isEmpty) {
+          payload.albumCovers.isEmpty &&
+          payload.albumMarathonPrefs.isEmpty) {
         return;
       }
       final ts = DateTime.now().millisecondsSinceEpoch;

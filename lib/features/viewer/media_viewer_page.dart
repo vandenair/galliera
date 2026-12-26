@@ -18,11 +18,13 @@ import '../../data/media_tools.dart';
 import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
 import '../../data/favorites_store.dart';
+import '../../data/marathon_prefs_store.dart';
 import '../../data/subtitle_picker.dart';
 import '../../data/video_export_effects.dart';
 import '../../data/video_thumbs.dart';
 import '../../data/watch_progress_store.dart';
 import '../../editor/photo_edit_state.dart';
+import '../../player/intro_skip_helper.dart';
 import '../../player/player_prefs.dart';
 import '../../player/video_tracks_helper.dart';
 import '../../player/widgets/ambient_backdrop.dart';
@@ -52,6 +54,7 @@ class MediaViewerPage extends StatefulWidget {
     required this.favorites,
     this.onLoadMore,
     this.fromAlbum = false,
+    this.albumKey,
     this.autoPlay = false,
   });
 
@@ -61,6 +64,10 @@ class MediaViewerPage extends StatefulWidget {
 
   /// True bila dibuka dari album/grup → aktifkan "Putar otomatis berikutnya" (Fase 8).
   final bool fromAlbum;
+
+  /// Kunci album asal (`valbum:<id>`, `folder:<id>`, dll.) untuk pengaturan
+  /// Maraton (`F11b-lib`: Lewati Intro & bahasa audio/subtitle bawaan).
+  final String? albumKey;
 
   /// True bila dibuka langsung untuk memutar (mis. dari kartu Lanjut Tonton).
   final bool autoPlay;
@@ -1018,6 +1025,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                       onToggleAutoPlayNext: widget.fromAlbum
                           ? _toggleAutoPlayNext
                           : null,
+                      albumKey: widget.albumKey,
+                      autoPlayCountdownActive: _nextCountdown != null,
                     );
                   }
                   return _ImageView(
@@ -1667,6 +1676,8 @@ class _VideoPage extends StatefulWidget {
     this.onCompleted,
     this.autoPlayNext,
     this.onToggleAutoPlayNext,
+    this.albumKey,
+    this.autoPlayCountdownActive = false,
   });
 
   final AssetEntity asset;
@@ -1683,6 +1694,12 @@ class _VideoPage extends StatefulWidget {
   /// Toggle menu ⋮ "Putar otomatis berikutnya" saat dibuka dari album (Fase 8).
   final bool? autoPlayNext;
   final VoidCallback? onToggleAutoPlayNext;
+
+  /// Kunci album asal untuk pengaturan Maraton `F11b-lib`.
+  final String? albumKey;
+
+  /// True bila hitungan mundur Putar Otomatis (F8) sedang tampil.
+  final bool autoPlayCountdownActive;
 
   /// Halaman ini aktif dan sedang di mode pemutar.
   final bool playing;
@@ -1773,6 +1790,14 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   final ValueNotifier<Track?> _nativeActiveTrack = ValueNotifier<Track?>(null);
   final Set<String> _pickedTempSubPaths = {};
   Timer? _trackRefreshTimer;
+  StreamSubscription<Tracks>? _tracksSub;
+
+  // --- Lewati Intro & auto-apply bahasa (`F11b-lib`) ---
+  MpvChapter? _introChapter;
+  bool _relativeSkipDismissed = false;
+  bool _autoAudioApplied = false;
+  bool _autoSubApplied = false;
+  final ValueNotifier<IntroSkipAction?> _skipIntroAction = ValueNotifier(null);
 
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
   Future<Uint8List?>? _poster;
@@ -1909,18 +1934,124 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     }
   }
 
+  AlbumMarathonPrefs? _marathonPrefs() {
+    final key = widget.albumKey;
+    if (key == null || !mounted) return null;
+    return MarathonPrefsScope.maybeOf(context)?.prefsOf(key);
+  }
+
+  void _updateSkipIntroAction() {
+    final player = _player;
+    if (player == null || !_ready || !widget.playing || !mounted) {
+      if (_skipIntroAction.value != null) _skipIntroAction.value = null;
+      return;
+    }
+    final prefs = _marathonPrefs();
+    final durationMs = player.state.duration.inMilliseconds > 0
+        ? player.state.duration.inMilliseconds
+        : widget.asset.duration * 1000;
+    final next = evaluateIntroSkip(
+      positionMs: player.state.position.inMilliseconds,
+      durationMs: durationMs,
+      introSkipEnabled: prefs?.introSkipEnabled ?? false,
+      introDurationMs:
+          prefs?.introDurationMs ?? AlbumMarathonPrefs.defaultIntroDurationMs,
+      useMkvChapters: prefs?.useMkvChapters ?? true,
+      introChapter: _introChapter,
+      relativeDismissed: _relativeSkipDismissed,
+    );
+    final prev = _skipIntroAction.value;
+    if (prev?.kind != next?.kind ||
+        prev?.label != next?.label ||
+        prev?.targetMs != next?.targetMs) {
+      _skipIntroAction.value = next;
+    }
+  }
+
+  void _onSkipIntroTapped() {
+    final player = _player;
+    final action = _skipIntroAction.value;
+    if (player == null || action == null) return;
+    if (action.kind == IntroSkipKind.relative) {
+      _relativeSkipDismissed = true;
+    }
+    _skipIntroAction.value = null;
+    unawaited(player.seek(Duration(milliseconds: action.targetMs)));
+  }
+
+  void _maybeAutoApplyPreferredTracks(Player player) {
+    if (!mounted || _player != player) return;
+    final prefs = _marathonPrefs();
+    if (prefs == null) return;
+    final tracks = resolveEffectiveTracks(
+      player.state.tracks,
+      _nativeTracks.value,
+    );
+
+    if (!_autoAudioApplied &&
+        prefs.preferredAudioLang != null &&
+        prefs.preferredAudioLang!.isNotEmpty &&
+        filterAudioTracks(tracks.audio).isNotEmpty) {
+      final matched = matchPreferredAudioTrack(
+        tracks.audio,
+        prefs.preferredAudioLang,
+      );
+      _autoAudioApplied = true;
+      if (matched != null && player.state.track.audio.id != matched.id) {
+        unawaited(player.setAudioTrack(matched));
+        final cur = _nativeActiveTrack.value ?? player.state.track;
+        _nativeActiveTrack.value = cur.copyWith(audio: matched);
+      }
+    }
+
+    if (!_autoSubApplied &&
+        prefs.preferredSubLang != null &&
+        prefs.preferredSubLang!.isNotEmpty) {
+      final isOff =
+          prefs.preferredSubLang!.trim().toLowerCase() ==
+          AlbumMarathonPrefs.subOffValue;
+      if (isOff || filterSubtitleTracks(tracks.subtitle).isNotEmpty) {
+        final matched = matchPreferredSubtitleTrack(
+          tracks.subtitle,
+          prefs.preferredSubLang,
+        );
+        _autoSubApplied = true;
+        if (matched != null && player.state.track.subtitle.id != matched.id) {
+          unawaited(player.setSubtitleTrack(matched));
+          final cur = _nativeActiveTrack.value ?? player.state.track;
+          _nativeActiveTrack.value = cur.copyWith(subtitle: matched);
+        }
+      }
+    }
+  }
+
   Future<void> _refreshTracksFromMpv(Player player) async {
     if (!mounted || _player != player) return;
     final platform = player.platform;
     if (platform is! NativePlayer) return;
     try {
-      final raw = await platform.getProperty('track-list');
-      final parsed = parseMpvTracksJson(raw);
-      if (!mounted || _player != player || parsed == null) return;
-      _nativeTracks.value = parsed.tracks;
-      _nativeActiveTrack.value = parsed.active;
+      final results = await Future.wait<String>([
+        platform.getProperty('track-list'),
+        platform.getProperty('chapter-list').catchError((_) => ''),
+      ]);
+      final parsed = parseMpvTracksJson(results[0]);
+      final durMs = player.state.duration.inMilliseconds > 0
+          ? player.state.duration.inMilliseconds
+          : widget.asset.duration * 1000;
+      final chapters = parseMpvChaptersJson(
+        results[1],
+        videoDurationMs: durMs > 0 ? durMs : null,
+      );
+      if (!mounted || _player != player) return;
+      if (parsed != null) {
+        _nativeTracks.value = parsed.tracks;
+        _nativeActiveTrack.value = parsed.active;
+      }
+      _introChapter = findIntroChapter(chapters);
+      _maybeAutoApplyPreferredTracks(player);
+      _updateSkipIntroAction();
     } catch (e) {
-      debugPrint('[Viewer] baca track-list gagal: $e');
+      debugPrint('[Viewer] baca track-list/chapter-list gagal: $e');
     }
   }
 
@@ -1954,6 +2085,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
         fallbackTracks: _nativeTracks,
         fallbackActiveTrack: _nativeActiveTrack,
         onSelectAudioTrack: (track) async {
+          _autoAudioApplied = true;
           await player.setAudioTrack(track);
           if (mounted) {
             final current = _nativeActiveTrack.value;
@@ -1963,6 +2095,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
           }
         },
         onSelectSubtitleTrack: (track) async {
+          _autoSubApplied = true;
           _activeExternalSubPath.value = null;
           await player.setSubtitleTrack(track);
           if (mounted) {
@@ -2121,6 +2254,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
         unawaited(_player!.setRate(1.0));
       }
       _resetTrackDelays();
+      _skipIntroAction.value = null;
       _orientationLockedByVideoLock = false;
       _stopPhysicalOrientationWatch();
       _resumeAfterRotateTimer?.cancel();
@@ -2143,6 +2277,10 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
       _positionSub = player.stream.position.listen((_) {
         _syncAutoCinematic();
         _saveWatchProgress();
+        _updateSkipIntroAction();
+      });
+      _tracksSub = player.stream.tracks.listen((_) {
+        _maybeAutoApplyPreferredTracks(player);
       });
       _playingSub = player.stream.playing.listen((playing) {
         if (_wasPlaying && !playing) {
@@ -2188,6 +2326,11 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     _externalSubtitles.value = const [];
     _nativeTracks.value = null;
     _nativeActiveTrack.value = null;
+    _introChapter = null;
+    _relativeSkipDismissed = false;
+    _autoAudioApplied = false;
+    _autoSubApplied = false;
+    _skipIntroAction.value = null;
     unawaited(SubtitlePickerService.cleanupStaleCache());
     unawaited(_detectSidecarSubtitles(file.path));
     // Tidak ada video yang terbaca dalam 8 detik → anggap gagal.
@@ -2337,6 +2480,8 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     _activeExternalSubPath.dispose();
     _nativeTracks.dispose();
     _nativeActiveTrack.dispose();
+    _skipIntroAction.dispose();
+    _tracksSub?.cancel();
     if (_pickedTempSubPaths.isNotEmpty) {
       unawaited(
         SubtitlePickerService.deleteTempFiles(List.of(_pickedTempSubPaths)),
@@ -2929,6 +3074,8 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
               onEditCinematic: widget.onEditCinematic,
               onPickCover: _openCoverPicker,
               onOpenAudioSubtitle: _openAudioSubtitleSheet,
+              skipIntroAction: _skipIntroAction,
+              onSkipIntro: _onSkipIntroTapped,
               autoPlayNext: widget.autoPlayNext,
               onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
               locked: widget.videoLocked,

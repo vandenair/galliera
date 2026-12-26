@@ -288,6 +288,48 @@ class BackupAlbumCover {
   );
 }
 
+@immutable
+class BackupAlbumMarathonPrefs {
+  const BackupAlbumMarathonPrefs({
+    required this.albumKey,
+    this.introSkipEnabled = false,
+    this.introDurationMs = 90000,
+    this.useMkvChapters = true,
+    this.preferredAudioLang,
+    this.preferredSubLang,
+    this.updatedAt = 0,
+  });
+
+  final String albumKey;
+  final bool introSkipEnabled;
+  final int introDurationMs;
+  final bool useMkvChapters;
+  final String? preferredAudioLang;
+  final String? preferredSubLang;
+  final int updatedAt;
+
+  Map<String, Object?> toJson() => {
+    'albumKey': albumKey,
+    'introSkipEnabled': introSkipEnabled,
+    'introDurationMs': introDurationMs,
+    'useMkvChapters': useMkvChapters,
+    'preferredAudioLang': preferredAudioLang,
+    'preferredSubLang': preferredSubLang,
+    'updatedAt': updatedAt,
+  };
+
+  factory BackupAlbumMarathonPrefs.fromJson(Map<String, Object?> m) =>
+      BackupAlbumMarathonPrefs(
+        albumKey: (m['albumKey'] as String?) ?? '',
+        introSkipEnabled: (m['introSkipEnabled'] as bool?) ?? false,
+        introDurationMs: (m['introDurationMs'] as num?)?.toInt() ?? 90000,
+        useMkvChapters: (m['useMkvChapters'] as bool?) ?? true,
+        preferredAudioLang: m['preferredAudioLang'] as String?,
+        preferredSubLang: m['preferredSubLang'] as String?,
+        updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
 /// Seluruh isi cadangan kurasi lokal Galliera (JSON v1).
 @immutable
 class BackupPayload {
@@ -303,6 +345,7 @@ class BackupPayload {
     required this.cinematicSegments,
     this.colorPresets = const [],
     this.albumCovers = const [],
+    this.albumMarathonPrefs = const [],
   });
 
   final int version;
@@ -316,6 +359,7 @@ class BackupPayload {
   final List<BackupCinematicSegment> cinematicSegments;
   final List<BackupColorPreset> colorPresets;
   final List<BackupAlbumCover> albumCovers;
+  final List<BackupAlbumMarathonPrefs> albumMarathonPrefs;
 
   Map<String, Object?> _contentMap() {
     final sortedAssetKeys = assets.keys.toList()..sort();
@@ -332,6 +376,7 @@ class BackupPayload {
       'cinematicSegments': [for (final s in cinematicSegments) s.toJson()],
       'colorPresets': [for (final p in colorPresets) p.toJson()],
       'albumCovers': [for (final c in albumCovers) c.toJson()],
+      'albumMarathonPrefs': [for (final m in albumMarathonPrefs) m.toJson()],
     };
   }
 
@@ -414,6 +459,11 @@ class BackupPayload {
       albumCovers: [
         for (final c in (decoded['albumCovers'] as List<Object?>? ?? const []))
           if (c is Map<String, Object?>) BackupAlbumCover.fromJson(c),
+      ],
+      albumMarathonPrefs: [
+        for (final m
+            in (decoded['albumMarathonPrefs'] as List<Object?>? ?? const []))
+          if (m is Map<String, Object?>) BackupAlbumMarathonPrefs.fromJson(m),
       ],
     );
   }

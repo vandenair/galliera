@@ -11,6 +11,7 @@ import 'package:galliera/data/clip_origin_store.dart';
 import 'package:galliera/data/color_preset_store.dart';
 import 'package:galliera/data/favorites_store.dart';
 import 'package:galliera/data/local_db.dart';
+import 'package:galliera/data/marathon_prefs_store.dart';
 import 'package:galliera/data/tag_store.dart';
 import 'package:galliera/data/virtual_album_store.dart';
 import 'package:galliera/editor/photo_edit_state.dart';
@@ -143,6 +144,17 @@ void main() {
             updatedAt: 1732600700000,
           ),
         ],
+        albumMarathonPrefs: [
+          BackupAlbumMarathonPrefs(
+            albumKey: 'valbum:5001',
+            introSkipEnabled: true,
+            introDurationMs: 90000,
+            useMkvChapters: true,
+            preferredAudioLang: 'ja',
+            preferredSubLang: 'id',
+            updatedAt: 1732600800000,
+          ),
+        ],
       );
 
       final raw = payload.encode();
@@ -171,6 +183,12 @@ void main() {
       expect(decoded.albumCovers.single.albumKey, 'valbum:5001');
       expect(decoded.albumCovers.single.assetKey, '202');
       expect(decoded.albumCovers.single.updatedAt, 1732600700000);
+      expect(decoded.albumMarathonPrefs.single.albumKey, 'valbum:5001');
+      expect(decoded.albumMarathonPrefs.single.introSkipEnabled, isTrue);
+      expect(decoded.albumMarathonPrefs.single.introDurationMs, 90000);
+      expect(decoded.albumMarathonPrefs.single.useMkvChapters, isTrue);
+      expect(decoded.albumMarathonPrefs.single.preferredAudioLang, 'ja');
+      expect(decoded.albumMarathonPrefs.single.preferredSubLang, 'id');
     });
 
     test('decode tetap kompatibel dengan JSON lama tanpa colorPresets', () {
@@ -192,6 +210,7 @@ void main() {
       expect(decoded.version, kBackupSchemaVersion);
       expect(decoded.colorPresets, isEmpty);
       expect(decoded.albumCovers, isEmpty);
+      expect(decoded.albumMarathonPrefs, isEmpty);
     });
 
     test('encodeCanonical mengabaikan perbedaan exportedAt', () {
@@ -406,6 +425,7 @@ void main() {
         final cinematic = CinematicStore(db);
         final colorPresets = ColorPresetStore(db);
         final albumCovers = AlbumCoverStore(db);
+        final marathonPrefs = MarathonPrefsStore(db);
         final saf = _FakeBackupSaf()
           ..folderToPick = const BackupFolderInfo(
             uri: 'content://tree/backup',
@@ -430,6 +450,7 @@ void main() {
           cinematic: cinematic,
           colorPresets: colorPresets,
           albumCovers: albumCovers,
+          marathonPrefs: marathonPrefs,
           saf: saf,
           debounceDuration: const Duration(milliseconds: 50),
         );
@@ -442,7 +463,7 @@ void main() {
         expect(service.hasFolder, isTrue);
         expect(service.folderName, 'Download/Galliera');
 
-        // Empat perubahan beruntun → harus di-debounce jadi 1 kali tulis.
+        // Perubahan beruntun → harus di-debounce jadi 1 kali tulis.
         favorites.setFavorite('101', true);
         tags.add('101', 'favoritku');
         colorPresets.create(
@@ -456,6 +477,15 @@ void main() {
         albumCovers.setCover(
           '__favorites__',
           AssetEntity(id: '101', typeInt: 1, width: 100, height: 100),
+        );
+        marathonPrefs.save(
+          const AlbumMarathonPrefs(
+            albumKey: 'valbum:5001',
+            introSkipEnabled: true,
+            introDurationMs: 90000,
+            preferredAudioLang: 'ja',
+            preferredSubLang: 'id',
+          ),
         );
         expect(service.shouldShowRestorePrompt, isFalse);
 
@@ -473,6 +503,9 @@ void main() {
         expect(exported.colorPresets.single.warmth, 15);
         expect(exported.albumCovers.single.albumKey, '__favorites__');
         expect(exported.albumCovers.single.assetKey, '101');
+        expect(exported.albumMarathonPrefs.single.albumKey, 'valbum:5001');
+        expect(exported.albumMarathonPrefs.single.preferredAudioLang, 'ja');
+        expect(exported.albumMarathonPrefs.single.preferredSubLang, 'id');
 
         service.dispose();
         favorites.dispose();
@@ -482,6 +515,7 @@ void main() {
         cinematic.dispose();
         colorPresets.dispose();
         albumCovers.dispose();
+        marathonPrefs.dispose();
       },
     );
 
@@ -497,10 +531,12 @@ void main() {
         cinematicSegmentsRestored: 2,
         colorPresetsRestored: 3,
         albumCoversRestored: 2,
+        marathonPrefsRestored: 1,
       );
       expect(summary.summaryLine, '182 dari 190 item ditemukan');
       expect(summary.colorPresetsRestored, 3);
       expect(summary.albumCoversRestored, 2);
+      expect(summary.marathonPrefsRestored, 1);
     });
   });
 }

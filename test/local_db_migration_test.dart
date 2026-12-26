@@ -111,11 +111,11 @@ Uint8List _makeSqliteHeaderBytes(int userVersion, {int totalLength = 128}) {
 }
 
 void main() {
-  group('Audit skema & migrasi LocalDb (v1 -> v14)', () {
+  group('Audit skema & migrasi LocalDb (v1 -> v15)', () {
     test(
       'seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah',
       () {
-        expect(LocalDb.version, 14);
+        expect(LocalDb.version, 15);
         expect(LocalDb.migrationVersions, [
           1,
           2,
@@ -131,6 +131,7 @@ void main() {
           12,
           13,
           14,
+          15,
         ]);
       },
     );
@@ -156,7 +157,7 @@ void main() {
             if (sql.toUpperCase().contains('CREATE INDEX')) sql,
         ];
 
-        expect(createTables.length, 19);
+        expect(createTables.length, 20);
         for (final stmt in createTables) {
           expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
         }
@@ -375,36 +376,33 @@ void main() {
       expect(decoded.colorPresets, isEmpty);
     });
 
-    test(
-      'membaca tabel color_presets pada skema v12',
-      () async {
-        final db = _RecordingDb(
-          existingTables: const {'color_presets'},
-          tableRows: const {
-            'color_presets': [
-              {
-                'id': 123,
-                'name': 'Senja',
-                'filter_id': 'hangat',
-                'filter_intensity': 0.8,
-                'brightness': 10.0,
-                'contrast': 15.0,
-                'saturation': -5.0,
-                'warmth': 20.0,
-                'created_at': 1700000000000,
-                'updated_at': 1700000001000,
-              },
-            ],
-          },
-        );
+    test('membaca tabel color_presets pada skema v12', () async {
+      final db = _RecordingDb(
+        existingTables: const {'color_presets'},
+        tableRows: const {
+          'color_presets': [
+            {
+              'id': 123,
+              'name': 'Senja',
+              'filter_id': 'hangat',
+              'filter_intensity': 0.8,
+              'brightness': 10.0,
+              'contrast': 15.0,
+              'saturation': -5.0,
+              'warmth': 20.0,
+              'created_at': 1700000000000,
+              'updated_at': 1700000001000,
+            },
+          ],
+        },
+      );
 
-        final payload = await LocalDb.buildPreMigrationPayload(db);
-        expect(payload.colorPresets.length, 1);
-        expect(payload.colorPresets.single.name, 'Senja');
-        expect(payload.colorPresets.single.filterId, 'hangat');
-        expect(payload.colorPresets.single.warmth, 20.0);
-      },
-    );
+      final payload = await LocalDb.buildPreMigrationPayload(db);
+      expect(payload.colorPresets.length, 1);
+      expect(payload.colorPresets.single.name, 'Senja');
+      expect(payload.colorPresets.single.filterId, 'hangat');
+      expect(payload.colorPresets.single.warmth, 20.0);
+    });
 
     test('membaca tabel album_covers pada skema v14', () async {
       final db = _RecordingDb(
@@ -427,6 +425,35 @@ void main() {
       expect(payload.assets.containsKey('777'), isTrue);
     });
 
+    test('membaca tabel album_marathon_prefs pada skema v15', () async {
+      final db = _RecordingDb(
+        existingTables: const {'album_marathon_prefs'},
+        tableRows: const {
+          'album_marathon_prefs': [
+            {
+              'album_key': 'valbum:500',
+              'intro_skip_enabled': 1,
+              'intro_duration_ms': 85000,
+              'use_mkv_chapters': 1,
+              'preferred_audio_lang': 'ja',
+              'preferred_sub_lang': 'id',
+              'updated_at': 1700000003000,
+            },
+          ],
+        },
+      );
+
+      final payload = await LocalDb.buildPreMigrationPayload(db);
+      expect(payload.albumMarathonPrefs.length, 1);
+      final pref = payload.albumMarathonPrefs.single;
+      expect(pref.albumKey, 'valbum:500');
+      expect(pref.introSkipEnabled, isTrue);
+      expect(pref.introDurationMs, 85000);
+      expect(pref.useMkvChapters, isTrue);
+      expect(pref.preferredAudioLang, 'ja');
+      expect(pref.preferredSubLang, 'id');
+    });
+
     test('membaca tabel album_covers pada skema v14', () async {
       final db = _RecordingDb(
         existingTables: const {'album_covers'},
@@ -446,6 +473,35 @@ void main() {
       expect(payload.albumCovers.single.albumKey, 'valbum:500');
       expect(payload.albumCovers.single.assetKey, '777');
       expect(payload.assets.containsKey('777'), isTrue);
+    });
+
+    test('membaca tabel album_marathon_prefs pada skema v15', () async {
+      final db = _RecordingDb(
+        existingTables: const {'album_marathon_prefs'},
+        tableRows: const {
+          'album_marathon_prefs': [
+            {
+              'album_key': 'valbum:500',
+              'intro_skip_enabled': 1,
+              'intro_duration_ms': 85000,
+              'use_mkv_chapters': 1,
+              'preferred_audio_lang': 'ja',
+              'preferred_sub_lang': 'id',
+              'updated_at': 1700000003000,
+            },
+          ],
+        },
+      );
+
+      final payload = await LocalDb.buildPreMigrationPayload(db);
+      expect(payload.albumMarathonPrefs.length, 1);
+      final pref = payload.albumMarathonPrefs.single;
+      expect(pref.albumKey, 'valbum:500');
+      expect(pref.introSkipEnabled, isTrue);
+      expect(pref.introDurationMs, 85000);
+      expect(pref.useMkvChapters, isTrue);
+      expect(pref.preferredAudioLang, 'ja');
+      expect(pref.preferredSubLang, 'id');
     });
 
     test('membaca seluruh tabel kurasi lokal pada skema v8', () async {

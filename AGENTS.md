@@ -11,10 +11,10 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu.
 
 ## Status Ringkas
 
-- **Branch & commit terakhir:** `master` (sampai `9443670` Pilih Sampul Album DB `v14` + **`F11a-gvf`**; sebelumnya `7dd95cc` `F10c-gvf`, `27cb04b` `F10a-lib`, `5df9060` perampingan `AGENTS.md`, `459a45e` `I3c-core`, `7ebe33f` `F10b-lib`).
-- **Database & Backup:** `galliera.db` **`v14`** (19 tabel, 9 indeks; migrasi idempoten + pra-backup `I2`; `vault_items` dikecualikan dari Backup SAF JSON `I1`, `album_covers` ikut Backup JSON `I1`).
+- **Branch & commit terakhir:** `master` (sampai `899078a` `F11a-gvf` + **`F11b-lib`** DB `v15`; sebelumnya `9443670` Pilih Sampul Album DB `v14`, `7dd95cc` `F10c-gvf`, `27cb04b` `F10a-lib`, `5df9060` perampingan `AGENTS.md`).
+- **Database & Backup:** `galliera.db` **`v15`** (20 tabel, 9 indeks; migrasi idempoten + pra-backup `I2`; `album_covers` & `album_marathon_prefs` ikut Backup JSON `I1`, `vault_items` dikecualikan).
 - **Mesin Rust:** `rust/galliera_core` **ABI `v4`** (`libgalliera_core.so` ~3,85 MB: thumbnail paralel, luma/letterbox, GIF streaming `I3a`, `dHash`/`pHash`/blur `I3b`, enkripsi streaming `GLV1` `I3c`).
-- **Antrean berikutnya:** **`F11b-lib`** (Lewati Intro) / **`F11c-core/-gvf`** (Background Play + PiP + CTD) / **`F12`–`F14`** / **`I3d-core`** (lihat `docs/PRD.md` & `docs/ISU.md`).
+- **Antrean berikutnya:** Deteksi Intro Otomatis (FFmpeg 8 kHz + Rust `rayon` ABI `v5`, DB `v16`) → **`F11c-core/-gvf`** (Background Play + PiP + CTD) / **`F12`–`F14`** / **`I3d-core`** (lihat `docs/PRD.md` & `docs/ISU.md`).
 
 ## Konvensi 3 Jalur (`F/I/R`) & Tag Cakupan
 

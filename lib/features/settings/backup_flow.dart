@@ -48,6 +48,8 @@ class _RestoreSummaryDialog extends StatelessWidget {
         '${summary.colorPresetsRestored} preset warna',
       if (summary.albumCoversRestored > 0)
         '${summary.albumCoversRestored} sampul album',
+      if (summary.marathonPrefsRestored > 0)
+        '${summary.marathonPrefsRestored} pengaturan maraton',
     ];
 
     return AlertDialog(
