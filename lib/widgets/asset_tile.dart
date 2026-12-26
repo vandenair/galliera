@@ -82,6 +82,8 @@ abstract final class ThumbnailCache {
     }
   }
 
+  static void remove(String key) => _entries.remove(key);
+
   static void clear() => _entries.clear();
 }
 
@@ -227,15 +229,64 @@ class _AssetTileState extends State<AssetTile> {
   /// Thumbnail tidak bisa dibuat (file rusak / format tidak dikenal).
   bool _failed = false;
 
+  bool _listeningCustomCover = false;
+
   @override
   void initState() {
     super.initState();
+    _syncCustomCoverListener();
     _initOrLoad();
+  }
+
+  @override
+  void dispose() {
+    if (_listeningCustomCover) {
+      VideoThumbs.instance.customCoverChanges.removeListener(
+        _onCustomCoverChanged,
+      );
+      _listeningCustomCover = false;
+    }
+    super.dispose();
+  }
+
+  void _syncCustomCoverListener() {
+    final isVideo = widget.asset.type == AssetType.video;
+    if (isVideo && !_listeningCustomCover) {
+      VideoThumbs.instance.customCoverChanges.addListener(
+        _onCustomCoverChanged,
+      );
+      _listeningCustomCover = true;
+    } else if (!isVideo && _listeningCustomCover) {
+      VideoThumbs.instance.customCoverChanges.removeListener(
+        _onCustomCoverChanged,
+      );
+      _listeningCustomCover = false;
+    }
+  }
+
+  void _onCustomCoverChanged() {
+    if (!mounted || widget.asset.type != AssetType.video) return;
+    final change = VideoThumbs.instance.customCoverChanges.value;
+    if (change.assetId != null && change.assetId != widget.asset.id) return;
+    final key = ThumbnailCache.keyOf(widget.asset);
+    final oldFile = _file;
+    if (oldFile != null) {
+      PaintingBinding.instance.imageCache.evict(FileImage(oldFile));
+    }
+    ThumbnailCache.remove(key);
+    setState(() {
+      _bytes = null;
+      _file = null;
+      _fadeIn = false;
+      _failed = false;
+      _initOrLoad();
+    });
   }
 
   @override
   void didUpdateWidget(covariant AssetTile oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncCustomCoverListener();
     if (ThumbnailCache.keyOf(oldWidget.asset) !=
         ThumbnailCache.keyOf(widget.asset)) {
       _bytes = null;
@@ -250,6 +301,17 @@ class _AssetTileState extends State<AssetTile> {
     final asset = widget.asset;
     final key = ThumbnailCache.keyOf(asset);
     final isVideo = asset.type == AssetType.video;
+
+    // 0. Sampul video manual (`F10c-gvf`) selalu menang atas semua cache.
+    if (isVideo) {
+      final customFile = VideoThumbs.instance.cachedCustomSmallFileSync(
+        asset.id,
+      );
+      if (customFile != null) {
+        _file = customFile;
+        return;
+      }
+    }
 
     // 1. RAM hit (sinkron, instan pada frame 1).
     final cached = ThumbnailCache.get(key);

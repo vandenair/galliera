@@ -26,6 +26,7 @@ import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/cinematic_bars.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
+import '../../player/widgets/video_cover_picker_sheet.dart';
 import '../albums/add_to_album_flow.dart';
 import '../cinematic/cinematic_editor_page.dart';
 import '../clip/clip_editor_page.dart';
@@ -1766,7 +1767,31 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.videoLocked.addListener(_onVideoLockedChanged);
+    VideoThumbs.instance.customCoverChanges.addListener(_onCustomCoverChanged);
     if (widget.playing) _startPlayback();
+  }
+
+  void _onCustomCoverChanged() {
+    if (!mounted) return;
+    final change = VideoThumbs.instance.customCoverChanges.value;
+    if (change.assetId != null && change.assetId != widget.asset.id) return;
+    setState(() {
+      _poster = _loadPoster();
+    });
+  }
+
+  Future<void> _openCoverPicker(Duration position) async {
+    final path = _videoPath;
+    if (path == null || path.isEmpty || !mounted) return;
+    final total =
+        _player?.state.duration ?? Duration(seconds: widget.asset.duration);
+    await showVideoCoverPickerSheet(
+      context,
+      asset: widget.asset,
+      videoPath: path,
+      currentPosition: position,
+      totalDuration: total,
+    );
   }
 
   void _onVideoLockedChanged() {
@@ -2071,6 +2096,9 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.videoLocked.removeListener(_onVideoLockedChanged);
+    VideoThumbs.instance.customCoverChanges.removeListener(
+      _onCustomCoverChanged,
+    );
     _saveWatchProgress(force: true);
     _resumeBannerTimer?.cancel();
     _openTimeout?.cancel();
@@ -2646,6 +2674,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
               onTrimFrom: (pos) =>
                   widget.onTrimFrom(pos, _currentExportEffects()),
               onEditCinematic: widget.onEditCinematic,
+              onPickCover: _openCoverPicker,
               autoPlayNext: widget.autoPlayNext,
               onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
               locked: widget.videoLocked,

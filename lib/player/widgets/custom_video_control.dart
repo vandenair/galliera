@@ -14,6 +14,7 @@ import '../../data/clip_basket_store.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
 import '../../data/video_export_effects.dart';
+import '../../data/video_thumbs.dart';
 import '../../editor/photo_edit_state.dart';
 import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
@@ -81,6 +82,9 @@ class CustomVideoControls extends StatefulWidget {
   /// Menu ⋮ "Atur momen sinematik": buka editor segmen sinematik (Fase 6A-2).
   final ValueChanged<Duration>? onEditCinematic;
 
+  /// Menu ⋮ "Pilih sampul video": buka pemilih frame sampul manual (`F10c-gvf`).
+  final Future<void> Function(Duration position)? onPickCover;
+
   /// Putar otomatis video berikutnya di album (Fase 8); null = bukan dari album.
   final bool? autoPlayNext;
   final VoidCallback? onToggleAutoPlayNext;
@@ -120,6 +124,7 @@ class CustomVideoControls extends StatefulWidget {
     required this.videoRect,
     this.onTrimFrom,
     this.onEditCinematic,
+    this.onPickCover,
     this.autoPlayNext,
     this.onToggleAutoPlayNext,
     this.locked,
@@ -1503,6 +1508,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           await widget.player.pause();
           widget.onEditCinematic?.call(widget.player.state.position);
           return;
+        } else if (value == 'pick_cover') {
+          await widget.player.pause();
+          await widget.onPickCover?.call(widget.player.state.position);
+          if (mounted) _scheduleAutoHide();
+          return;
         }
         _scheduleAutoHide();
       },
@@ -1539,8 +1549,19 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           checked: widget.orientationLocked,
           child: const Text('Kunci orientasi'),
         ),
-        if (widget.onTrimFrom != null || widget.onEditCinematic != null) ...[
+        if (widget.onTrimFrom != null ||
+            widget.onEditCinematic != null ||
+            widget.onPickCover != null) ...[
           const PopupMenuDivider(),
+          if (widget.onPickCover != null)
+            PopupMenuItem(
+              value: 'pick_cover',
+              child: Text(
+                VideoThumbs.instance.hasCustomCover(widget.assetId)
+                    ? 'Pilih sampul video (kustom)'
+                    : 'Pilih sampul video',
+              ),
+            ),
           if (widget.onEditCinematic != null)
             const PopupMenuItem(
               value: 'edit_cinematic',

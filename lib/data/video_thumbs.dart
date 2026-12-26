@@ -54,15 +54,31 @@ class VideoThumbs {
   static const _cacheVersion = 2;
   static const String cacheFolderName = 'video_thumbs_v$_cacheVersion';
 
+  /// Folder persisten untuk sampul video manual (`F10c-gvf`). Disimpan di
+  /// `applicationSupportDirectory` agar kebal terhadap `clearCache()` dan
+  /// auto-evict cache sistem.
+  static const String customFolderName = 'video_custom_thumbs';
+
   /// Pekerjaan tertunda maksimum; yang lebih lama (tile sudah lewat saat
   /// scroll) dibuang dan diperiksa lagi saat terlihat kembali.
   static const _maxQueue = 12;
 
   Directory? _dir;
+  Directory? _customDir;
+  Directory? _testCacheDir;
+  Directory? _testCustomDir;
   Future<void>? _init;
 
   /// Nama file di cache (dibaca sekali saat mulai, lalu dijaga di memori).
   final Set<String> _files = {};
+
+  /// ID asset yang memiliki sampul manual (`<assetId>_s.jpg`) di [_customDir].
+  final Set<String> _customIds = {};
+
+  /// Notifier perubahan sampul manual agar grid, album, dan poster viewer
+  /// memperbarui thumbnail secara instan tanpa restart aplikasi.
+  final ValueNotifier<({int version, String? assetId})> customCoverChanges =
+      ValueNotifier((version: 0, assetId: null));
 
   final Map<String, Future<Uint8List?>> _pending = {};
   final Queue<_Job> _queue = Queue();
@@ -71,39 +87,230 @@ class VideoThumbs {
   static String keyOf(AssetEntity asset) =>
       '${asset.id}_${asset.modifiedDateSecond ?? 0}';
 
+  /// Konfigurasi direktori palsu khusus unit test (tanpa `path_provider`).
+  @visibleForTesting
+  void configureForTest({
+    required Directory cacheDir,
+    required Directory customDir,
+  }) {
+    _testCacheDir = cacheDir;
+    _testCustomDir = customDir;
+    _dir = null;
+    _customDir = null;
+    _init = null;
+    _files.clear();
+    _customIds.clear();
+    customCoverChanges.value = (version: 0, assetId: null);
+  }
+
+  /// Kembalikan state singleton setelah unit test.
+  @visibleForTesting
+  void resetForTest() {
+    _testCacheDir = null;
+    _testCustomDir = null;
+    _dir = null;
+    _customDir = null;
+    _init = null;
+    _files.clear();
+    _customIds.clear();
+    customCoverChanges.value = (version: 0, assetId: null);
+  }
+
+  void _bumpCustomCover(String? assetId) {
+    customCoverChanges.value = (
+      version: customCoverChanges.value.version + 1,
+      assetId: assetId,
+    );
+  }
+
   Future<void> _ensureInit() => _init ??= () async {
     try {
-      final base = await getApplicationCacheDirectory();
+      final cacheBase = _testCacheDir ?? await getApplicationCacheDirectory();
       // Cache versi lama (aturan pemilihan frame sebelumnya) dihapus.
-      for (var v = 1; v < _cacheVersion; v++) {
-        final old = Directory(
-          '${base.path}/video_thumbs${v == 1 ? '' : '_v$v'}',
-        );
-        if (await old.exists()) await old.delete(recursive: true);
+      if (_testCacheDir == null) {
+        for (var v = 1; v < _cacheVersion; v++) {
+          final old = Directory(
+            '${cacheBase.path}/video_thumbs${v == 1 ? '' : '_v$v'}',
+          );
+          if (await old.exists()) await old.delete(recursive: true);
+        }
       }
-      final dir = Directory('${base.path}/video_thumbs_v$_cacheVersion');
+      final dir =
+          _testCacheDir ??
+          Directory('${cacheBase.path}/video_thumbs_v$_cacheVersion');
       await dir.create(recursive: true);
       _dir = dir;
       await for (final entity in dir.list()) {
         _files.add(entity.uri.pathSegments.last);
+      }
+
+      final customDir =
+          _testCustomDir ??
+          Directory(
+            '${(await getApplicationSupportDirectory()).path}/$customFolderName',
+          );
+      await customDir.create(recursive: true);
+      _customDir = customDir;
+      await for (final entity in customDir.list()) {
+        final name = entity.uri.pathSegments.last;
+        if (name.endsWith('_s.jpg')) {
+          _customIds.add(name.substring(0, name.length - '_s.jpg'.length));
+        }
+      }
+      if (_customIds.isNotEmpty) {
+        _bumpCustomCover(null);
       }
     } catch (e) {
       debugPrint('Init cache thumbnail video gagal: $e');
     }
   }();
 
-  /// Thumbnail kecil (grid) dari cache, bila video ini sudah diputuskan
-  /// memakai thumbnail pintar. null = pakai thumbnail sistem / belum
-  /// diperiksa.
-  Future<Uint8List?> cachedSmall(AssetEntity asset) =>
-      _readCached('${keyOf(asset)}_s.jpg');
+  /// Apakah video dengan [assetId] memakai sampul manual (sinkron).
+  bool hasCustomCover(String assetId) => _customIds.contains(assetId);
 
-  /// Gambar diam besar (preview) dari cache, bila ada.
-  Future<Uint8List?> cachedLarge(AssetEntity asset) =>
-      _readCached('${keyOf(asset)}_l.jpg');
+  /// File sampul manual kecil (`_s.jpg`) secara sinkron bila tersedia.
+  /// Pada cold start (sebelum [_ensureInit] selesai), memicu inisialisasi
+  /// latar belakang agar tile yang sudah terlanjur dirender dari
+  /// `ThumbDiskCache` segera diperbarui lewat [customCoverChanges].
+  File? cachedCustomSmallFileSync(String assetId) {
+    if (_init == null) {
+      unawaited(_ensureInit());
+      return null;
+    }
+    final dir = _customDir;
+    if (dir == null || !_customIds.contains(assetId)) return null;
+    return File('${dir.path}/${assetId}_s.jpg');
+  }
+
+  /// Baca bytes sampul manual kecil (grid) bila ada.
+  Future<Uint8List?> cachedCustomSmall(String assetId) =>
+      _readCustom('${assetId}_s.jpg');
+
+  /// Baca bytes sampul manual besar (preview) bila ada.
+  Future<Uint8List?> cachedCustomLarge(String assetId) =>
+      _readCustom('${assetId}_l.jpg');
+
+  Future<Uint8List?> _readCustom(String name) async {
+    await _ensureInit();
+    final dir = _customDir;
+    if (dir == null) return null;
+    final file = File('${dir.path}/$name');
+    if (!await file.exists()) {
+      if (name.endsWith('_s.jpg')) {
+        _customIds.remove(name.substring(0, name.length - '_s.jpg'.length));
+      }
+      return null;
+    }
+    try {
+      return await file.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Ekstrak satu frame pratinjau ringan untuk pemilih sampul video.
+  Future<Uint8List?> extractFramePreview(
+    String videoPath,
+    Duration position,
+  ) async {
+    await _ensureInit();
+    final dir = _dir;
+    if (dir == null) return null;
+    final tmpPath =
+        '${dir.path}/cover_preview_${DateTime.now().microsecondsSinceEpoch}.jpg';
+    final seconds = math.max(0.0, position.inMilliseconds / 1000.0);
+    try {
+      final ok = await _run([
+        '-y',
+        '-ss',
+        seconds.toStringAsFixed(2),
+        '-i',
+        videoPath,
+        '-frames:v',
+        '1',
+        '-vf',
+        'scale=w=720:h=720:force_original_aspect_ratio=decrease',
+        '-q:v',
+        '5',
+        tmpPath,
+      ], tmpPath);
+      if (!ok) return null;
+      return await File(tmpPath).readAsBytes();
+    } finally {
+      unawaited(_delete(tmpPath));
+    }
+  }
+
+  /// Simpan sampul manual dari frame video pada [position] (`F10c-gvf`).
+  /// Mengembalikan bytes `_s.jpg` bila berhasil, atau null bila gagal.
+  Future<Uint8List?> setCustomCover({
+    required AssetEntity asset,
+    required String videoPath,
+    required Duration position,
+  }) async {
+    await _ensureInit();
+    final customDir = _customDir;
+    if (customDir == null) return null;
+    final small = '${customDir.path}/${asset.id}_s.jpg';
+    final large = '${customDir.path}/${asset.id}_l.jpg';
+    final seconds = math.max(0.0, position.inMilliseconds / 1000.0);
+    final ok = await _extract(videoPath, small, large, at: seconds);
+    if (!ok) return null;
+    final smallBytes = await File(small).readAsBytes();
+    _customIds.add(asset.id);
+    _bumpCustomCover(asset.id);
+    return smallBytes;
+  }
+
+  /// Tulis langsung bytes sampul manual (khusus unit test).
+  @visibleForTesting
+  Future<void> saveCustomCoverBytes({
+    required String assetId,
+    required Uint8List smallBytes,
+    required Uint8List largeBytes,
+  }) async {
+    await _ensureInit();
+    final customDir = _customDir;
+    if (customDir == null) {
+      throw StateError('Direktori sampul kustom belum tersedia');
+    }
+    await File('${customDir.path}/${assetId}_s.jpg').writeAsBytes(smallBytes);
+    await File('${customDir.path}/${assetId}_l.jpg').writeAsBytes(largeBytes);
+    _customIds.add(assetId);
+    _bumpCustomCover(assetId);
+  }
+
+  /// Hapus sampul manual dan kembalikan video ke thumbnail otomatis/sistem.
+  Future<void> resetCustomCover(String assetId) async {
+    await _ensureInit();
+    final customDir = _customDir;
+    if (customDir != null) {
+      await _delete('${customDir.path}/${assetId}_s.jpg');
+      await _delete('${customDir.path}/${assetId}_l.jpg');
+    }
+    _customIds.remove(assetId);
+    _bumpCustomCover(assetId);
+  }
+
+  /// Thumbnail kecil (grid) dari sampul manual (prioritas utama) atau cache
+  /// pintar. null = pakai thumbnail sistem / belum diperiksa.
+  Future<Uint8List?> cachedSmall(AssetEntity asset) async {
+    final custom = await cachedCustomSmall(asset.id);
+    if (custom != null) return custom;
+    return _readCached('${keyOf(asset)}_s.jpg');
+  }
+
+  /// Gambar diam besar (preview) dari sampul manual (prioritas utama) atau
+  /// cache pintar.
+  Future<Uint8List?> cachedLarge(AssetEntity asset) async {
+    final custom = await cachedCustomLarge(asset.id);
+    if (custom != null) return custom;
+    return _readCached('${keyOf(asset)}_l.jpg');
+  }
 
   /// Hapus seluruh isi cache thumbnail video (`video_thumbs_v2`) dan
-  /// kosongkan antrean tunggu tanpa menyentuh folder lain.
+  /// kosongkan antrean tunggu tanpa menyentuh folder lain (sampul manual di
+  /// `video_custom_thumbs` tetap aman).
   Future<void> clearCache() async {
     await _ensureInit();
     while (_queue.isNotEmpty) {
@@ -139,9 +346,10 @@ class VideoThumbs {
     }
   }
 
-  /// Belum pernah diperiksa (sinkron; false selama cache belum siap).
+  /// Belum pernah diperiksa (sinkron; false selama cache belum siap atau bila
+  /// video sudah memakai sampul manual).
   bool needsCheck(AssetEntity asset) {
-    if (_dir == null) return false;
+    if (_dir == null || hasCustomCover(asset.id)) return false;
     final key = keyOf(asset);
     return !_files.contains('${key}_s.jpg') && !_files.contains('$key.none');
   }
@@ -155,11 +363,13 @@ class VideoThumbs {
   /// Periksa video yang belum pernah diperiksa. [systemThumb] = thumbnail
   /// sistem yang sudah dimuat tile (untuk mengukur gelap tidaknya).
   /// Selesai dengan thumbnail kecil pengganti, atau null bila thumbnail
-  /// sistem tetap dipakai.
+  /// sistem tetap dipakai. Sampul manual selalu diutamakan.
   Future<Uint8List?> resolve(AssetEntity asset, Uint8List? systemThumb) {
     final key = keyOf(asset);
     return _pending[key] ??= () async {
       try {
+        await _ensureInit();
+        if (hasCustomCover(asset.id)) return cachedCustomSmall(asset.id);
         if (await _decided(key)) return cachedSmall(asset);
         final completer = Completer<Uint8List?>();
         _queue.add(_Job(asset, key, systemThumb, completer));
