@@ -33,6 +33,8 @@ import 'features/tags/tag_sheet.dart';
 import 'features/trash/trash_flow.dart';
 import 'features/vault/vault_scope.dart';
 import 'features/virtual_albums/virtual_album_scope.dart';
+import 'player/mini_player_controller.dart';
+import 'player/widgets/mini_player_overlay.dart';
 import 'widgets/asset_tile.dart' show ThumbnailCache;
 
 class GallieraApp extends StatefulWidget {
@@ -63,6 +65,10 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final WatchProgressStore _watchProgress = WatchProgressStore(_db);
   late final VaultStore _vault = VaultStore(_db);
   late final TrashStore _trash = TrashStore(_controller);
+  late final MiniPlayerController _miniPlayer = MiniPlayerController(
+    watchProgress: _watchProgress,
+  );
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final ThumbPrewarmer _prewarmer = ThumbPrewarmer();
   late final BackupService _backup = BackupService(
     db: _db,
@@ -172,6 +178,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _miniPlayer.handleAppLifecycleState(state);
     if (state == AppLifecycleState.hidden) {
       _prewarmer.pause();
       _vault.lock();
@@ -217,6 +224,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _episodeIntros.dispose();
     _albumSort.dispose();
     _watchProgress.dispose();
+    _miniPlayer.dispose();
     _vault.dispose();
     _trash.dispose();
     _backup.dispose();
@@ -260,21 +268,34 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
                                     store: _vault,
                                     child: TrashScope(
                                       store: _trash,
-                                      child: MaterialApp(
-                                        title: 'Galliera',
-                                        debugShowCheckedModeBanner: false,
-                                        theme: AppTheme.light(),
-                                        darkTheme: AppTheme.dark(),
-                                        themeMode: ThemeMode.system,
-                                        // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                                        locale: const Locale('id'),
-                                        supportedLocales: const [Locale('id')],
-                                        localizationsDelegates:
-                                            GlobalMaterialLocalizations
-                                                .delegates,
-                                        home: GalleryShell(
-                                          controller: _controller,
-                                          favorites: _favorites,
+                                      child: MiniPlayerScope(
+                                        controller: _miniPlayer,
+                                        child: MaterialApp(
+                                          navigatorKey: _navigatorKey,
+                                          title: 'Galliera',
+                                          debugShowCheckedModeBanner: false,
+                                          theme: AppTheme.light(),
+                                          darkTheme: AppTheme.dark(),
+                                          themeMode: ThemeMode.system,
+                                          // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                                          locale: const Locale('id'),
+                                          supportedLocales: const [
+                                            Locale('id'),
+                                          ],
+                                          localizationsDelegates:
+                                              GlobalMaterialLocalizations
+                                                  .delegates,
+                                          builder: (context, child) =>
+                                              MiniPlayerOverlay(
+                                                navigatorKey: _navigatorKey,
+                                                child:
+                                                    child ??
+                                                    const SizedBox.shrink(),
+                                              ),
+                                          home: GalleryShell(
+                                            controller: _controller,
+                                            favorites: _favorites,
+                                          ),
                                         ),
                                       ),
                                     ),

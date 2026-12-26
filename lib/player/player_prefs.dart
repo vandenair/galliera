@@ -9,6 +9,7 @@ import 'widgets/video_coach_mark.dart';
 abstract final class PlayerPrefs {
   static const String autoPlayNextKey = 'auto_play_next_v1';
   static const String loopDefaultKey = 'video_loop_default_v1';
+  static const String backgroundPlayKey = 'video_background_play_v1';
 
   static Future<bool> loadAutoPlayNext() async {
     try {
@@ -45,6 +46,27 @@ abstract final class PlayerPrefs {
       await prefs.setBool(loopDefaultKey, value);
     } catch (e) {
       debugPrint('Simpan preferensi putar ulang gagal: $e');
+    }
+  }
+
+  /// Preferensi **Putar di latar belakang** (`F11c-gvf`). Default `false`
+  /// agar perilaku auto-pause `R6a-core` tetap berlaku hingga diaktifkan.
+  static Future<bool> loadBackgroundPlay() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(backgroundPlayKey) ?? false;
+    } catch (e) {
+      debugPrint('Baca preferensi putar latar belakang gagal: $e');
+      return false;
+    }
+  }
+
+  static Future<void> saveBackgroundPlay(bool value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(backgroundPlayKey, value);
+    } catch (e) {
+      debugPrint('Simpan preferensi putar latar belakang gagal: $e');
     }
   }
 

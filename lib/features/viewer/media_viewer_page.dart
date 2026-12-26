@@ -12,6 +12,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/media_edit.dart';
 import '../../data/media_kit_init.dart';
+import '../../data/media_playback_bridge.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
 import '../../data/media_tools.dart';
@@ -26,11 +27,14 @@ import '../../data/video_thumbs.dart';
 import '../../data/watch_progress_store.dart';
 import '../../editor/photo_edit_state.dart';
 import '../../player/intro_skip_helper.dart';
+import '../../player/mini_player_controller.dart';
+import '../../player/player_playback_controls_helper.dart';
 import '../../player/player_prefs.dart';
 import '../../player/video_tracks_helper.dart';
 import '../../player/widgets/ambient_backdrop.dart';
 import '../../player/widgets/audio_subtitle_sheet.dart';
 import '../../player/widgets/cinematic_bars.dart';
+import '../../player/widgets/ctd_sheet.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../../player/widgets/video_cover_picker_sheet.dart';
@@ -57,6 +61,8 @@ class MediaViewerPage extends StatefulWidget {
     this.fromAlbum = false,
     this.albumKey,
     this.autoPlay = false,
+    this.isPrivateVault = false,
+    this.initialHandoff,
   });
 
   final List<AssetEntity> assets;
@@ -72,6 +78,14 @@ class MediaViewerPage extends StatefulWidget {
 
   /// True bila dibuka langsung untuk memutar (mis. dari kartu Lanjut Tonton).
   final bool autoPlay;
+
+  /// Guard keamanan **Private Vault (`F10a-lib`)**: menonaktifkan Background
+  /// Play, notifikasi media, serta Picture-in-Picture.
+  final bool isPrivateVault;
+
+  /// Sesi `Player` aktif yang diperbesar dari **In-App Floating Mini-Player**
+  /// (`F11c-gvf`) tanpa memuat ulang file video.
+  final MiniPlayerHandoff? initialHandoff;
 
   /// Muat halaman berikutnya dari daftar asal (mis. grid Gambar yang
   /// dipaging) lalu kembalikan daftar lengkap terbaru; null = tidak ada.
@@ -118,6 +132,12 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Mode Kunci Video (Tahap 6B): blokir gestur, swipe, dan tombol kembali.
   final ValueNotifier<bool> _videoLocked = ValueNotifier(false);
   final ValueNotifier<int> _unlockPromptTrigger = ValueNotifier(0);
+
+  /// Status jendela Picture-in-Picture aktif (`F11c-gvf`).
+  final ValueNotifier<bool> _inPipMode = ValueNotifier(false);
+  bool _pipSupported = false;
+  bool _backgroundPlayEnabled = false;
+  bool _handoffConsumed = false;
 
   bool? _immersive;
 
@@ -193,6 +213,9 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     if (widget.fromAlbum) {
       unawaited(_loadAutoPlayPref());
     }
+    if (!widget.isPrivateVault) {
+      unawaited(_loadPlaybackExtras());
+    }
     _syncSystemUi();
     _adjust.init();
     AmbientPrefs.load().then((value) {
@@ -208,6 +231,42 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     }
   }
 
+  Future<void> _loadPlaybackExtras() async {
+    final results = await Future.wait<bool>([
+      PlayerPrefs.loadBackgroundPlay(),
+      MediaPlaybackBridge.instance.isPipSupported(),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _backgroundPlayEnabled = results[0];
+      _pipSupported = results[1];
+    });
+  }
+
+  void _toggleBackgroundPlay() {
+    if (!BackgroundPlaybackPolicy.canEnableBackgroundPlay(
+      isPrivateVault: widget.isPrivateVault,
+    )) {
+      return;
+    }
+    final next = !_backgroundPlayEnabled;
+    setState(() => _backgroundPlayEnabled = next);
+    unawaited(PlayerPrefs.saveBackgroundPlay(next));
+    if (next) {
+      unawaited(
+        MediaPlaybackBridge.instance.hasNotificationPermission().then<void>((
+          granted,
+        ) async {
+          if (!granted && mounted) {
+            await MediaPlaybackBridge.instance.requestNotificationPermission();
+          }
+        }),
+      );
+    } else {
+      unawaited(MediaPlaybackBridge.instance.stopBackgroundNotification());
+    }
+  }
+
   void _toggleAutoPlayNext() {
     final next = !_autoPlayNext;
     setState(() => _autoPlayNext = next);
@@ -215,11 +274,66 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     unawaited(PlayerPrefs.saveAutoPlayNext(next));
   }
 
+  int? _prevVideoIndex() {
+    for (var i = _index - 1; i >= 0; i--) {
+      if (_assets[i].type == AssetType.video) return i;
+    }
+    return null;
+  }
+
   int? _nextVideoIndex() {
     for (var i = _index + 1; i < _assets.length; i++) {
       if (_assets[i].type == AssetType.video) return i;
     }
     return null;
+  }
+
+  void _skipAdjacentVideo(int delta) {
+    if (!mounted || !widget.fromAlbum) return;
+    final target = delta < 0 ? _prevVideoIndex() : _nextVideoIndex();
+    if (target == null) return;
+    _cancelAutoPlayCountdown();
+    _enteringNextVideo = true;
+    _pages.jumpToPage(target);
+  }
+
+  MiniPlayerHandoff? _takeInitialHandoffFor(String assetId) {
+    if (_handoffConsumed) return null;
+    final h = widget.initialHandoff;
+    if (h == null || h.assetId != assetId) return null;
+    return h;
+  }
+
+  void _minimizeToMiniPlayer({
+    required Player player,
+    required VideoController controller,
+    required AssetEntity asset,
+    required String videoPath,
+    required Size videoSize,
+  }) {
+    final miniPlayer = MiniPlayerScope.maybeOf(context);
+    if (miniPlayer == null || widget.isPrivateVault || !mounted) return;
+    _cancelAutoPlayCountdown();
+    _inPipMode.value = false;
+    unawaited(MediaPlaybackBridge.instance.stopBackgroundNotification());
+    miniPlayer.start(
+      MiniPlayerSession(
+        player: player,
+        controller: controller,
+        asset: asset,
+        assets: _assets,
+        index: _index,
+        favorites: widget.favorites,
+        fromAlbum: widget.fromAlbum,
+        albumKey: widget.albumKey,
+        onLoadMore: widget.onLoadMore,
+        videoPath: videoPath,
+        videoSize: videoSize,
+        backgroundPlayEnabled: _backgroundPlayEnabled,
+      ),
+      isPrivateVault: widget.isPrivateVault,
+    );
+    Navigator.of(context).pop();
   }
 
   void _onVideoLockedChanged() {
@@ -305,6 +419,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _cinematic.dispose();
     _videoLocked.dispose();
     _unlockPromptTrigger.dispose();
+    _inPipMode.dispose();
+    unawaited(MediaPlaybackBridge.instance.stopBackgroundNotification());
     _adjust.dispose();
     _pages.dispose();
     for (final image in _decodedImages) {
@@ -402,6 +518,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   void _exitPlayer() {
     if (!_playerMode) return;
     _cancelAutoPlayCountdown();
+    _inPipMode.value = false;
+    unawaited(MediaPlaybackBridge.instance.stopBackgroundNotification());
     _videoLocked.value = false;
     _controlsVisible.value = false;
     final wasCinematic = _cinematic.value.active;
@@ -437,6 +555,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     _controlsVisible.value = false;
     _videoLocked.value = false;
     _cinematic.value = const CinematicVisualState();
+    if (!keepPlaying) {
+      _inPipMode.value = false;
+      unawaited(MediaPlaybackBridge.instance.stopBackgroundNotification());
+    }
     if (wasPlayer && !_playerMode) _barsVisible.value = true;
     _syncSystemUi();
     _maybeLoadMore();
@@ -1028,6 +1150,28 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           : null,
                       albumKey: widget.albumKey,
                       autoPlayCountdownActive: _nextCountdown != null,
+                      isPrivateVault: widget.isPrivateVault,
+                      pipSupported: _pipSupported,
+                      backgroundPlayEnabled: _backgroundPlayEnabled,
+                      inPipMode: _inPipMode,
+                      onToggleBackgroundPlay: widget.isPrivateVault
+                          ? null
+                          : _toggleBackgroundPlay,
+                      canSkipPrev:
+                          widget.fromAlbum && _prevVideoIndex() != null,
+                      canSkipNext:
+                          widget.fromAlbum && _nextVideoIndex() != null,
+                      onSkipPrevVideo: widget.fromAlbum
+                          ? () => _skipAdjacentVideo(-1)
+                          : null,
+                      onSkipNextVideo: widget.fromAlbum
+                          ? () => _skipAdjacentVideo(1)
+                          : null,
+                      initialHandoff: _takeInitialHandoffFor(asset.id),
+                      onHandoffConsumed: () => _handoffConsumed = true,
+                      onMinimizeToMiniPlayer: widget.isPrivateVault
+                          ? null
+                          : _minimizeToMiniPlayer,
                     );
                   }
                   return _ImageView(
@@ -1128,88 +1272,109 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                 ),
               ),
             ),
-          // Konfirmasi simpan editor foto / audio: thumbnail atau badge
-          // berborder putih di kiri bawah, di atas bar bawah.
-          if (_savedThumb case final thumb?)
-            Positioned(
-              left: AppSpacing.lg,
-              bottom: 64 + MediaQuery.paddingOf(context).bottom + AppSpacing.md,
-              child: IgnorePointer(
-                child: Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.white, width: 2),
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Image.memory(
-                    thumb,
-                    fit: BoxFit.cover,
-                    semanticLabel: 'Salinan tersimpan',
-                  ),
-                ),
-              ),
-            )
-          else if (_savedAudioBadge)
-            Positioned(
-              left: AppSpacing.lg,
-              bottom: 64 + MediaQuery.paddingOf(context).bottom + AppSpacing.md,
-              child: IgnorePointer(
-                child: Semantics(
-                  label: 'Audio M4A tersimpan di Music/Galliera',
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.8),
-                      border: Border.all(color: Colors.white, width: 2),
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
-                    ),
-                    child: const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Symbols.audiotrack_rounded,
-                          color: Colors.white,
-                          size: 26,
-                        ),
-                        SizedBox(height: 2),
-                        Text(
-                          'M4A',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
+          // Overlay non-video (konfirmasi simpan, hitung mundur maraton,
+          // indikator kecerahan/volume, & coach mark) disembunyikan selama PiP.
+          ValueListenableBuilder<bool>(
+            valueListenable: _inPipMode,
+            builder: (context, inPip, _) {
+              if (inPip) return const SizedBox.shrink();
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_savedThumb case final thumb?)
+                    Positioned(
+                      left: AppSpacing.lg,
+                      bottom:
+                          64 +
+                          MediaQuery.paddingOf(context).bottom +
+                          AppSpacing.md,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.white, width: 2),
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Image.memory(
+                            thumb,
+                            fit: BoxFit.cover,
+                            semanticLabel: 'Salinan tersimpan',
                           ),
                         ),
-                      ],
+                      ),
+                    )
+                  else if (_savedAudioBadge)
+                    Positioned(
+                      left: AppSpacing.lg,
+                      bottom:
+                          64 +
+                          MediaQuery.paddingOf(context).bottom +
+                          AppSpacing.md,
+                      child: IgnorePointer(
+                        child: Semantics(
+                          label: 'Audio M4A tersimpan di Music/Galliera',
+                          child: Container(
+                            width: 64,
+                            height: 64,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.8),
+                              border: Border.all(color: Colors.white, width: 2),
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                            ),
+                            child: const Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Symbols.audiotrack_rounded,
+                                  color: Colors.white,
+                                  size: 26,
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'M4A',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
+                  // Hitung mundur putar otomatis video berikutnya (Fase 8).
+                  if (_playerMode &&
+                      _nextVideoTarget != null &&
+                      _nextCountdown != null)
+                    Positioned(
+                      left: AppSpacing.lg + safePadding.left,
+                      right: AppSpacing.lg + safePadding.right,
+                      bottom: AppSpacing.xl + safePadding.bottom,
+                      child: _NextVideoCountdownBanner(
+                        title: _nextVideoTarget!.$2.title ?? 'Video berikutnya',
+                        secondsLeft: _nextCountdown!,
+                        onPlayNow: _playNextVideo,
+                        onCancel: _cancelAutoPlayCountdown,
+                      ),
+                    ),
+                  // Indikator kecerahan/volume (gestur & tombol volume fisik),
+                  // di atas semua halaman agar juga tampil di halaman foto.
+                  Align(
+                    alignment: const Alignment(0, -0.55),
+                    child: VideoAdjustIndicator(adjust: _adjust),
                   ),
-                ),
-              ),
-            ),
-          // Hitung mundur putar otomatis video berikutnya (Fase 8).
-          if (_playerMode && _nextVideoTarget != null && _nextCountdown != null)
-            Positioned(
-              left: AppSpacing.lg + safePadding.left,
-              right: AppSpacing.lg + safePadding.right,
-              bottom: AppSpacing.xl + safePadding.bottom,
-              child: _NextVideoCountdownBanner(
-                title: _nextVideoTarget!.$2.title ?? 'Video berikutnya',
-                secondsLeft: _nextCountdown!,
-                onPlayNow: _playNextVideo,
-                onCancel: _cancelAutoPlayCountdown,
-              ),
-            ),
-          // Indikator kecerahan/volume (gestur & tombol volume fisik),
-          // di atas semua halaman agar juga tampil di halaman foto.
-          Align(
-            alignment: const Alignment(0, -0.55),
-            child: VideoAdjustIndicator(adjust: _adjust),
+                  if (_coachVisible)
+                    Positioned.fill(
+                      child: VideoCoachMark(onDismiss: _dismissCoach),
+                    ),
+                ],
+              );
+            },
           ),
-          if (_coachVisible)
-            Positioned.fill(child: VideoCoachMark(onDismiss: _dismissCoach)),
         ],
       ),
     );
@@ -1679,6 +1844,18 @@ class _VideoPage extends StatefulWidget {
     this.onToggleAutoPlayNext,
     this.albumKey,
     this.autoPlayCountdownActive = false,
+    this.isPrivateVault = false,
+    this.pipSupported = false,
+    this.backgroundPlayEnabled = false,
+    required this.inPipMode,
+    this.onToggleBackgroundPlay,
+    this.canSkipPrev = false,
+    this.canSkipNext = false,
+    this.onSkipPrevVideo,
+    this.onSkipNextVideo,
+    this.initialHandoff,
+    this.onHandoffConsumed,
+    this.onMinimizeToMiniPlayer,
   });
 
   final AssetEntity asset;
@@ -1701,6 +1878,27 @@ class _VideoPage extends StatefulWidget {
 
   /// True bila hitungan mundur Putar Otomatis (F8) sedang tampil.
   final bool autoPlayCountdownActive;
+
+  /// Guard Private Vault (`F10a-lib`), PiP, Background Play, & aksi Maraton.
+  final bool isPrivateVault;
+  final bool pipSupported;
+  final bool backgroundPlayEnabled;
+  final ValueNotifier<bool> inPipMode;
+  final VoidCallback? onToggleBackgroundPlay;
+  final bool canSkipPrev;
+  final bool canSkipNext;
+  final VoidCallback? onSkipPrevVideo;
+  final VoidCallback? onSkipNextVideo;
+  final MiniPlayerHandoff? initialHandoff;
+  final VoidCallback? onHandoffConsumed;
+  final void Function({
+    required Player player,
+    required VideoController controller,
+    required AssetEntity asset,
+    required String videoPath,
+    required Size videoSize,
+  })?
+  onMinimizeToMiniPlayer;
 
   /// Halaman ini aktif dan sedang di mode pemutar.
   final bool playing;
@@ -1801,6 +1999,16 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   final ValueNotifier<IntroSkipAction?> _skipIntroAction = ValueNotifier(null);
   EpisodeIntroStore? _episodeIntroStore;
 
+  // --- Background Play, PiP & CTD (`F11c-gvf`) ---
+  StreamSubscription<MediaPlaybackEvent>? _playbackEventSub;
+  StreamSubscription<PipEvent>? _pipEventSub;
+  bool _enteringPip = false;
+  Timer? _enteringPipTimer;
+  bool _videoTrackDisabledForBg = false;
+  bool _bgNotificationActive = false;
+  AppLifecycleState? _lastLifecycleState;
+  DateTime? _lastNotifSyncAt;
+
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
   Future<Uint8List?>? _poster;
   late final Widget? _thumb = _cachedThumb(widget.asset);
@@ -1815,6 +2023,14 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.videoLocked.addListener(_onVideoLockedChanged);
     VideoThumbs.instance.customCoverChanges.addListener(_onCustomCoverChanged);
+    if (!widget.isPrivateVault) {
+      _playbackEventSub = MediaPlaybackBridge.instance.playbackEvents.listen(
+        _handleMediaPlaybackEvent,
+      );
+      _pipEventSub = MediaPlaybackBridge.instance.pipEvents.listen(
+        _handlePipEvent,
+      );
+    }
     if (widget.playing) _startPlayback();
   }
 
@@ -2187,12 +2403,275 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _syncBackgroundNotification({required bool isPlaying}) async {
+    final player = _player;
+    if (player == null || widget.isPrivateVault) return;
+    _lastNotifSyncAt = DateTime.now();
+    final duration = player.state.duration > Duration.zero
+        ? player.state.duration
+        : Duration(seconds: widget.asset.duration);
+    await MediaPlaybackBridge.instance.startOrUpdateBackgroundNotification(
+      isPrivateVault: widget.isPrivateVault,
+      title: widget.asset.title ?? 'Video',
+      duration: duration,
+      position: player.state.position,
+      isPlaying: isPlaying,
+      canSkipPrev: widget.canSkipPrev,
+      canSkipNext: widget.canSkipNext,
+    );
+  }
+
+  void _stopBackgroundNotificationAndRestoreVideo() {
+    _enteringPip = false;
+    _enteringPipTimer?.cancel();
+    _enteringPipTimer = null;
+    final player = _player;
+    if (_videoTrackDisabledForBg && player != null) {
+      _videoTrackDisabledForBg = false;
+      unawaited(
+        MediaPlaybackBridge.instance.setVideoTrackEnabled(
+          player,
+          enabled: true,
+        ),
+      );
+    }
+    if (_bgNotificationActive) {
+      _bgNotificationActive = false;
+      unawaited(MediaPlaybackBridge.instance.stopBackgroundNotification());
+    }
+  }
+
+  void _handleMediaPlaybackEvent(MediaPlaybackEvent event) {
+    final player = _player;
+    if (!mounted || !widget.playing || player == null) return;
+    switch (event) {
+      case MediaPlayEvent():
+        unawaited(player.play());
+        if (_bgNotificationActive) {
+          unawaited(_syncBackgroundNotification(isPlaying: true));
+        }
+      case MediaPauseEvent():
+        unawaited(player.pause());
+        if (_bgNotificationActive) {
+          unawaited(_syncBackgroundNotification(isPlaying: false));
+        }
+      case MediaTogglePlayPauseEvent():
+        final nextPlaying = !player.state.playing;
+        unawaited(player.playOrPause());
+        if (_bgNotificationActive) {
+          unawaited(_syncBackgroundNotification(isPlaying: nextPlaying));
+        }
+      case MediaSeekByEvent(:final deltaMs):
+        final dur = player.state.duration;
+        var target = player.state.position + Duration(milliseconds: deltaMs);
+        if (target < Duration.zero) target = Duration.zero;
+        if (dur > Duration.zero && target > dur) target = dur;
+        unawaited(player.seek(target));
+        if (_bgNotificationActive) {
+          unawaited(
+            _syncBackgroundNotification(isPlaying: player.state.playing),
+          );
+        }
+      case MediaSeekToEvent(:final positionMs):
+        final dur = player.state.duration;
+        var target = Duration(milliseconds: positionMs);
+        if (target < Duration.zero) target = Duration.zero;
+        if (dur > Duration.zero && target > dur) target = dur;
+        unawaited(player.seek(target));
+        if (_bgNotificationActive) {
+          unawaited(
+            _syncBackgroundNotification(isPlaying: player.state.playing),
+          );
+        }
+      case MediaSkipNextEvent():
+        widget.onSkipNextVideo?.call();
+      case MediaSkipPreviousEvent():
+        widget.onSkipPrevVideo?.call();
+      case MediaStopEvent():
+        unawaited(player.pause());
+        _stopBackgroundNotificationAndRestoreVideo();
+    }
+  }
+
+  void _handlePipEvent(PipEvent event) {
+    final player = _player;
+    if (!mounted || !widget.playing || player == null) return;
+    switch (event) {
+      case PipModeChangedEvent(:final inPip):
+        _enteringPip = false;
+        _enteringPipTimer?.cancel();
+        _enteringPipTimer = null;
+        widget.inPipMode.value = inPip;
+        if (inPip) {
+          widget.controlsVisible.value = false;
+          unawaited(
+            MediaPlaybackBridge.instance.updatePipActions(
+              isPrivateVault: widget.isPrivateVault,
+              isPlaying: player.state.playing,
+            ),
+          );
+        } else if (_lastLifecycleState == AppLifecycleState.paused ||
+            _lastLifecycleState == AppLifecycleState.hidden) {
+          final action = evaluatePlayerBackgroundTransition(
+            lifecycleState: _lastLifecycleState!,
+            isPlaying: player.state.playing,
+            backgroundPlayEnabled: widget.backgroundPlayEnabled,
+            isPrivateVault: widget.isPrivateVault,
+            inPipMode: false,
+          );
+          if (action.pausePlayer) {
+            unawaited(player.pause());
+          } else {
+            if (action.disableVideoTrack) {
+              _videoTrackDisabledForBg = true;
+              unawaited(
+                MediaPlaybackBridge.instance.setVideoTrackEnabled(
+                  player,
+                  enabled: false,
+                ),
+              );
+            }
+            if (action.startOrUpdateNotification) {
+              _bgNotificationActive = true;
+              unawaited(_syncBackgroundNotification(isPlaying: true));
+            }
+          }
+        }
+      case PipTogglePlayPauseEvent():
+        unawaited(player.playOrPause());
+    }
+  }
+
+  Future<void> _enterPip() async {
+    final player = _player;
+    final controller = _controller;
+    if (player == null ||
+        controller == null ||
+        !_ready ||
+        !mounted ||
+        widget.isPrivateVault) {
+      return;
+    }
+    final size = _videoSize(player, controller.rect.value);
+    final minimize = widget.onMinimizeToMiniPlayer;
+    if (minimize != null && MiniPlayerScope.maybeOf(context) != null) {
+      // Serahkan kepemilikan Player ke In-App Floating Mini-Player lalu tutup
+      // layar penuh viewer agar pengguna kembali ke tab Gambar/Album/Jelajah.
+      _openTimeout?.cancel();
+      _trackRefreshTimer?.cancel();
+      _resumeBannerTimer?.cancel();
+      _stopBackgroundNotificationAndRestoreVideo();
+      unawaited(_errorSub?.cancel());
+      unawaited(_positionSub?.cancel());
+      unawaited(_tracksSub?.cancel());
+      unawaited(_playingSub?.cancel());
+      unawaited(_completedSub?.cancel());
+      unawaited(_playbackEventSub?.cancel());
+      unawaited(_pipEventSub?.cancel());
+      _errorSub = null;
+      _positionSub = null;
+      _tracksSub = null;
+      _playingSub = null;
+      _completedSub = null;
+      _playbackEventSub = null;
+      _pipEventSub = null;
+      final transferredPath = _videoPath ?? '';
+      _player = null;
+      _controller = null;
+      _ready = false;
+      minimize(
+        player: player,
+        controller: controller,
+        asset: widget.asset,
+        videoPath: transferredPath,
+        videoSize: size,
+      );
+      return;
+    }
+
+    final w = size.width > 0 ? size.width.round() : (player.state.width ?? 16);
+    final h = size.height > 0
+        ? size.height.round()
+        : (player.state.height ?? 9);
+    _enteringPip = true;
+    _enteringPipTimer?.cancel();
+    _enteringPipTimer = Timer(const Duration(seconds: 2), () {
+      _enteringPip = false;
+    });
+    final ok = await MediaPlaybackBridge.instance.enterPip(
+      isPrivateVault: widget.isPrivateVault,
+      aspectWidth: w,
+      aspectHeight: h,
+      isPlaying: player.state.playing,
+    );
+    if (!ok) {
+      _enteringPip = false;
+      _enteringPipTimer?.cancel();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text('Picture-in-Picture tidak tersedia.'),
+            ),
+          );
+      }
+    }
+  }
+
+  void _openCtd() {
+    if (!mounted) return;
+    unawaited(
+      showCtdSheet(
+        context,
+        onOpenAudioOutput: () =>
+            MediaPlaybackBridge.instance.openAudioOutputSwitcher(),
+        onOpenCast: () => MediaPlaybackBridge.instance.openCastSettings(),
+      ),
+    );
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lastLifecycleState = state;
+    final player = _player;
+    if (!widget.playing || player == null) return;
+    if (state == AppLifecycleState.resumed) {
+      _enteringPip = false;
+      _enteringPipTimer?.cancel();
+      _enteringPipTimer = null;
+      _stopBackgroundNotificationAndRestoreVideo();
+      return;
+    }
     if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
       _saveWatchProgress(force: true);
-      _player?.pause();
+      final action = evaluatePlayerBackgroundTransition(
+        lifecycleState: state,
+        isPlaying: player.state.playing,
+        backgroundPlayEnabled: widget.backgroundPlayEnabled,
+        isPrivateVault: widget.isPrivateVault,
+        inPipMode: widget.inPipMode.value || _enteringPip,
+      );
+      if (action.pausePlayer) {
+        unawaited(player.pause());
+      } else {
+        if (action.disableVideoTrack) {
+          _videoTrackDisabledForBg = true;
+          unawaited(
+            MediaPlaybackBridge.instance.setVideoTrackEnabled(
+              player,
+              enabled: false,
+            ),
+          );
+        }
+        if (action.startOrUpdateNotification) {
+          _bgNotificationActive = true;
+          unawaited(_syncBackgroundNotification(isPlaying: true));
+        }
+      }
     }
   }
 
@@ -2266,6 +2745,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     if (!widget.playing && oldWidget.playing) {
       _saveWatchProgress(force: true);
       _hideResumeBanner();
+      _stopBackgroundNotificationAndRestoreVideo();
       _player?.pause();
       if (_player != null && _player!.state.rate != 1.0) {
         unawaited(_player!.setRate(1.0));
@@ -2283,36 +2763,82 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     }
   }
 
+  void _attachPlayerListeners(Player player) {
+    _errorSub = player.stream.error.listen(_onPlayerError);
+    _positionSub = player.stream.position.listen((_) {
+      _syncAutoCinematic();
+      _saveWatchProgress();
+      _updateSkipIntroAction();
+      if (_bgNotificationActive &&
+          (_lastNotifSyncAt == null ||
+              DateTime.now().difference(_lastNotifSyncAt!) >=
+                  const Duration(seconds: 1))) {
+        unawaited(_syncBackgroundNotification(isPlaying: player.state.playing));
+      }
+    });
+    _tracksSub = player.stream.tracks.listen((_) {
+      _maybeAutoApplyPreferredTracks(player);
+    });
+    _playingSub = player.stream.playing.listen((playing) {
+      if (_wasPlaying && !playing) {
+        _saveWatchProgress(force: true);
+      }
+      _wasPlaying = playing;
+      if (widget.inPipMode.value) {
+        unawaited(
+          MediaPlaybackBridge.instance.updatePipActions(
+            isPrivateVault: widget.isPrivateVault,
+            isPlaying: playing,
+          ),
+        );
+      }
+      if (_bgNotificationActive) {
+        unawaited(_syncBackgroundNotification(isPlaying: playing));
+      }
+    });
+    _completedSub = player.stream.completed.listen((done) {
+      if (!done) return;
+      if (player.state.playlistMode == PlaylistMode.single) return;
+      if (mounted) {
+        WatchProgressScope.maybeOf(context)?.clear(widget.asset.id);
+      }
+      widget.onCompleted?.call();
+    });
+  }
+
   void _startPlayback() {
     if (_failed) return;
     if (_player == null) {
+      final handoff = widget.initialHandoff;
+      if (handoff != null && handoff.assetId == widget.asset.id) {
+        widget.onHandoffConsumed?.call();
+        final player = handoff.player;
+        _player = player;
+        _controller = handoff.controller;
+        _videoPath = handoff.videoPath;
+        _ready = true;
+        _resumeApplied = true;
+        _wasPlaying = player.state.playing;
+        _attachPlayerListeners(player);
+        _scheduleTrackRefresh(player);
+        if (_videoPath != null && _videoPath!.isNotEmpty) {
+          unawaited(_detectSidecarSubtitles(_videoPath!));
+        }
+        if (mounted) setState(() {});
+        return;
+      }
+
+      // Pastikan tidak ada mini-player lain yang tetap berputar di latar.
+      final miniPlayer = MiniPlayerScope.maybeOf(context);
+      if (miniPlayer != null && miniPlayer.isActive) {
+        miniPlayer.close();
+      }
+
       ensureMediaKitInitialized();
       final player = Player();
       _player = player;
       _controller = VideoController(player);
-      _errorSub = player.stream.error.listen(_onPlayerError);
-      _positionSub = player.stream.position.listen((_) {
-        _syncAutoCinematic();
-        _saveWatchProgress();
-        _updateSkipIntroAction();
-      });
-      _tracksSub = player.stream.tracks.listen((_) {
-        _maybeAutoApplyPreferredTracks(player);
-      });
-      _playingSub = player.stream.playing.listen((playing) {
-        if (_wasPlaying && !playing) {
-          _saveWatchProgress(force: true);
-        }
-        _wasPlaying = playing;
-      });
-      _completedSub = player.stream.completed.listen((done) {
-        if (!done) return;
-        if (player.state.playlistMode == PlaylistMode.single) return;
-        if (mounted) {
-          WatchProgressScope.maybeOf(context)?.clear(widget.asset.id);
-        }
-        widget.onCompleted?.call();
-      });
+      _attachPlayerListeners(player);
       unawaited(
         PlayerPrefs.loadLoopDefault().then((loop) {
           if (loop && mounted && _player == player) {
@@ -2485,6 +3011,10 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     );
     _episodeIntroStore?.removeListener(_onEpisodeIntrosChanged);
     _saveWatchProgress(force: true);
+    _stopBackgroundNotificationAndRestoreVideo();
+    _playbackEventSub?.cancel();
+    _pipEventSub?.cancel();
+    _enteringPipTimer?.cancel();
     _resumeBannerTimer?.cancel();
     _openTimeout?.cancel();
     _rotateHintTimer?.cancel();
@@ -3060,46 +3590,62 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
             fit: widget.fit,
             cinematic: widget.cinematic,
             controlsVisible: widget.controlsVisible,
+            inPipMode: widget.inPipMode,
             safePadding: widget.safePadding,
             resolveVideoSize: () => _videoSize(player, controller.rect.value),
           ),
         if (playing && player != null && controller != null && _ready)
-          RepaintBoundary(
-            child: CustomVideoControls(
-              assetId: widget.asset.id,
-              player: player,
-              videoPath: _videoPath ?? '',
-              title: widget.asset.title ?? 'Video',
-              visible: widget.controlsVisible,
-              fit: widget.fit,
-              ambient: widget.ambient,
-              cinematic: widget.cinematic,
-              portraitVideo: _isPortraitVideo(player, controller.rect.value),
-              rotateHint: _rotateHint,
-              rotateSuggestion: _rotateSuggestion,
-              orientationLocked: _orientationLocked,
-              onToggleCinematic: _toggleManualCinematic,
-              onOverrideCinematicByFit: _overrideCinematicByFit,
-              onToggleOrientationLock: _toggleOrientationLock,
-              onManualRotateScreen: _onManualRotateScreen,
-              onApplyRotateSuggestion: _applyRotateSuggestion,
-              safePadding: widget.safePadding,
-              adjust: widget.adjust,
-              frameKey: _frameKey,
-              videoRect: controller.rect,
-              onTrimFrom: (pos) =>
-                  widget.onTrimFrom(pos, _currentExportEffects()),
-              onEditCinematic: widget.onEditCinematic,
-              onPickCover: _openCoverPicker,
-              onOpenAudioSubtitle: _openAudioSubtitleSheet,
-              skipIntroAction: _skipIntroAction,
-              onSkipIntro: _onSkipIntroTapped,
-              autoPlayNext: widget.autoPlayNext,
-              onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
-              locked: widget.videoLocked,
-              unlockPromptTrigger: widget.unlockPromptTrigger,
-              colorEdit: _colorEdit,
-            ),
+          ValueListenableBuilder<bool>(
+            valueListenable: widget.inPipMode,
+            builder: (context, inPip, _) {
+              if (inPip) return const SizedBox.shrink();
+              return RepaintBoundary(
+                child: CustomVideoControls(
+                  assetId: widget.asset.id,
+                  player: player,
+                  videoPath: _videoPath ?? '',
+                  title: widget.asset.title ?? 'Video',
+                  visible: widget.controlsVisible,
+                  fit: widget.fit,
+                  ambient: widget.ambient,
+                  cinematic: widget.cinematic,
+                  portraitVideo: _isPortraitVideo(
+                    player,
+                    controller.rect.value,
+                  ),
+                  rotateHint: _rotateHint,
+                  rotateSuggestion: _rotateSuggestion,
+                  orientationLocked: _orientationLocked,
+                  onToggleCinematic: _toggleManualCinematic,
+                  onOverrideCinematicByFit: _overrideCinematicByFit,
+                  onToggleOrientationLock: _toggleOrientationLock,
+                  onManualRotateScreen: _onManualRotateScreen,
+                  onApplyRotateSuggestion: _applyRotateSuggestion,
+                  safePadding: widget.safePadding,
+                  adjust: widget.adjust,
+                  frameKey: _frameKey,
+                  videoRect: controller.rect,
+                  onTrimFrom: (pos) =>
+                      widget.onTrimFrom(pos, _currentExportEffects()),
+                  onEditCinematic: widget.onEditCinematic,
+                  onPickCover: _openCoverPicker,
+                  onOpenAudioSubtitle: _openAudioSubtitleSheet,
+                  skipIntroAction: _skipIntroAction,
+                  onSkipIntro: _onSkipIntroTapped,
+                  autoPlayNext: widget.autoPlayNext,
+                  onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
+                  locked: widget.videoLocked,
+                  unlockPromptTrigger: widget.unlockPromptTrigger,
+                  colorEdit: _colorEdit,
+                  isPrivateVault: widget.isPrivateVault,
+                  pipSupported: widget.pipSupported,
+                  backgroundPlayEnabled: widget.backgroundPlayEnabled,
+                  onEnterPip: widget.isPrivateVault ? null : _enterPip,
+                  onOpenCtd: _openCtd,
+                  onToggleBackgroundPlay: widget.onToggleBackgroundPlay,
+                ),
+              );
+            },
           )
         else if (playing)
           // ▶ sudah diketuk, pemutar sedang membuka file.
@@ -3112,16 +3658,22 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
             child: Center(child: _PlayButton(onPressed: widget.onPlay)),
           ),
         if (playing && _ready && _resumeBannerLabel != null)
-          Positioned(
-            left: AppSpacing.lg + widget.safePadding.left,
-            right: AppSpacing.lg + widget.safePadding.right,
-            bottom: 92 + widget.safePadding.bottom,
-            child: Center(
-              child: _ResumeOverlayPill(
-                timeLabel: _resumeBannerLabel!,
-                onRestart: _restartFromBeginning,
-              ),
-            ),
+          ValueListenableBuilder<bool>(
+            valueListenable: widget.inPipMode,
+            builder: (context, inPip, _) {
+              if (inPip) return const SizedBox.shrink();
+              return Positioned(
+                left: AppSpacing.lg + widget.safePadding.left,
+                right: AppSpacing.lg + widget.safePadding.right,
+                bottom: 92 + widget.safePadding.bottom,
+                child: Center(
+                  child: _ResumeOverlayPill(
+                    timeLabel: _resumeBannerLabel!,
+                    onRestart: _restartFromBeginning,
+                  ),
+                ),
+              );
+            },
           ),
       ],
     );
@@ -3137,6 +3689,7 @@ class _VideoSubtitleOverlay extends StatelessWidget {
     required this.fit,
     required this.cinematic,
     required this.controlsVisible,
+    required this.inPipMode,
     required this.safePadding,
     required this.resolveVideoSize,
   });
@@ -3146,6 +3699,7 @@ class _VideoSubtitleOverlay extends StatelessWidget {
   final ValueNotifier<BoxFit> fit;
   final ValueListenable<CinematicVisualState> cinematic;
   final ValueNotifier<bool> controlsVisible;
+  final ValueListenable<bool> inPipMode;
   final EdgeInsets safePadding;
   final Size Function() resolveVideoSize;
 
@@ -3172,23 +3726,30 @@ class _VideoSubtitleOverlay extends StatelessWidget {
                   cinematic,
                   videoRect,
                   controlsVisible,
+                  inPipMode,
                 ]),
                 builder: (context, _) {
+                  final inPip = inPipMode.value;
                   final cState = cinematic.value;
                   final metrics = computeSubtitleLayout(
                     viewport: viewport,
                     videoSize: resolveVideoSize(),
                     fit: fit.value,
-                    cinematicActive: cState.active,
+                    cinematicActive: !inPip && cState.active,
                     cinematicBarPct: cState.barPct,
-                    safeBottom: safePadding.bottom,
-                    safeHorizontal:
-                        16.0 +
-                        (safePadding.left > safePadding.right
-                            ? safePadding.left
-                            : safePadding.right),
-                    controlsVisible: controlsVisible.value,
+                    safeBottom: inPip ? 0.0 : safePadding.bottom,
+                    safeHorizontal: inPip
+                        ? 6.0
+                        : 16.0 +
+                              (safePadding.left > safePadding.right
+                                  ? safePadding.left
+                                  : safePadding.right),
+                    controlsVisible: !inPip && controlsVisible.value,
+                    frameMargin: inPip ? 4.0 : 12.0,
                   );
+                  final fontSize = inPip
+                      ? (viewport.width * 0.045).clamp(9.0, 13.0)
+                      : metrics.fontSize;
 
                   return Stack(
                     fit: StackFit.expand,
@@ -3201,9 +3762,9 @@ class _VideoSubtitleOverlay extends StatelessWidget {
                         bottom: metrics.bottomInset,
                         child: Center(
                           child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: inPip ? 5 : 8,
+                              vertical: inPip ? 1.5 : 3,
                             ),
                             decoration: BoxDecoration(
                               color: const Color(0x99000000),
@@ -3213,8 +3774,8 @@ class _VideoSubtitleOverlay extends StatelessWidget {
                               text,
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                fontSize: metrics.fontSize,
-                                height: 1.32,
+                                fontSize: fontSize,
+                                height: inPip ? 1.2 : 1.32,
                                 color: Colors.white,
                                 fontWeight: FontWeight.w500,
                                 shadows: const [

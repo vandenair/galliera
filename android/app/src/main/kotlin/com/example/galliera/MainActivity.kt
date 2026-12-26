@@ -196,6 +196,11 @@ class MainActivity : FlutterFragmentActivity() {
         pipHandler?.onPictureInPictureModeChanged(isInPictureInPictureMode)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        pipHandler?.onUserLeaveHint()
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,

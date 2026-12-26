@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../data/cinematic_store.dart';
 import '../../data/clip_basket_store.dart';
+import '../../data/media_playback_bridge.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
 import '../../data/video_export_effects.dart';
@@ -21,6 +22,7 @@ import '../../features/gif/gif_editor_page.dart';
 import '../../features/gif/gif_trimmer.dart';
 import '../intro_skip_helper.dart';
 import '../playback_rate.dart';
+import '../player_playback_controls_helper.dart';
 import '../video_tracks_helper.dart';
 import 'ambient_backdrop.dart';
 import 'cinematic_bars.dart';
@@ -109,6 +111,24 @@ class CustomVideoControls extends StatefulWidget {
   /// Filter warna GPU sementara untuk sesi video ini (`F9b-gvf`).
   final ValueNotifier<PhotoEdit>? colorEdit;
 
+  /// Guard **Private Vault (`F10a-lib`)**: menonaktifkan Background Play & PiP.
+  final bool isPrivateVault;
+
+  /// Dukungan Picture-in-Picture perangkat (`F11c-core`).
+  final bool pipSupported;
+
+  /// Status aktif toggle **Putar di latar belakang** (`F11c-gvf`).
+  final bool backgroundPlayEnabled;
+
+  /// Callback masuk mode Picture-in-Picture (`F11c-gvf`).
+  final VoidCallback? onEnterPip;
+
+  /// Callback buka sheet Connect to Devices (`F11c-gvf`).
+  final VoidCallback? onOpenCtd;
+
+  /// Callback toggle **Putar di latar belakang** (`F11c-gvf`).
+  final VoidCallback? onToggleBackgroundPlay;
+
   const CustomVideoControls({
     super.key,
     required this.assetId,
@@ -143,6 +163,12 @@ class CustomVideoControls extends StatefulWidget {
     this.locked,
     this.unlockPromptTrigger,
     this.colorEdit,
+    this.isPrivateVault = false,
+    this.pipSupported = false,
+    this.backgroundPlayEnabled = false,
+    this.onEnterPip,
+    this.onOpenCtd,
+    this.onToggleBackgroundPlay,
   });
 
   @override
@@ -1374,13 +1400,23 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
 
   /// Bilah atas:
   /// - Kiri (dekat kembali): judul video sesaat (2,5 dtk); setelah memudar,
-  ///   kosong di portrait; di landscape berisi Mode Sinematik (+ 2 slot fitur
-  ///   berikutnya) dengan jarak aman 12 dp dari tombol kembali.
+  ///   kosong di portrait; di landscape berisi hingga 4 slot fitur terkelompok
+  ///   (Tampilan: Sinematik & Filter Warna | Output: PiP & CTD) dengan
+  ///   *responsive fallback* ke menu `⋮` saat lebar `< 600 dp` (*split-screen*).
   /// - Kanan (konsisten portrait & landscape): ukuran tampilan, orientasi,
   ///   GIF, screenshot, dan menu ⋮ di pojok kanan.
   Widget _buildTopBar(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    final topLeft = computeTopLeftSlots(
+      landscape: landscape,
+      availableWidth: size.width,
+      hasColorFilter: widget.colorEdit != null,
+      isPrivateVault: widget.isPrivateVault,
+      pipSupported: widget.pipSupported && widget.onEnterPip != null,
+      hasCtd: widget.onOpenCtd != null,
+    );
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -1408,7 +1444,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                               ?.copyWith(color: Colors.white),
                         ),
                       )
-                    : landscape
+                    : (landscape && topLeft.hasAnyInBar)
                     ? Align(
                         key: const ValueKey('top_left_landscape_tools'),
                         alignment: Alignment.centerLeft,
@@ -1416,16 +1452,18 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             const SizedBox(width: 12),
-                            ValueListenableBuilder<CinematicVisualState>(
-                              valueListenable: widget.cinematic,
-                              builder: (context, cState, _) =>
-                                  _CinematicIconButton(
-                                    state: cState.buttonState,
-                                    portraitVideo: widget.portraitVideo,
-                                    onPressed: _toggleCinematic,
-                                  ),
-                            ),
-                            if (widget.colorEdit != null)
+                            if (topLeft.showCinematicInBar)
+                              ValueListenableBuilder<CinematicVisualState>(
+                                valueListenable: widget.cinematic,
+                                builder: (context, cState, _) =>
+                                    _CinematicIconButton(
+                                      state: cState.buttonState,
+                                      portraitVideo: widget.portraitVideo,
+                                      onPressed: _toggleCinematic,
+                                    ),
+                              ),
+                            if (topLeft.showColorFilterInBar &&
+                                widget.colorEdit != null)
                               ValueListenableBuilder<PhotoEdit>(
                                 valueListenable: widget.colorEdit!,
                                 builder: (context, edit, _) =>
@@ -1434,7 +1472,30 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                                       onPressed: _openColorFilterPanel,
                                     ),
                               ),
-                            // 1 slot ikon kiri dicadangkan untuk fitur berikutnya (R5).
+                            if (topLeft.hasDisplayGroupInBar &&
+                                topLeft.hasOutputGroupInBar)
+                              Container(
+                                width: 1,
+                                height: 18,
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                ),
+                                color: Colors.white24,
+                              ),
+                            if (topLeft.showPipInBar)
+                              IconButton(
+                                tooltip: 'Picture-in-Picture',
+                                icon: const Icon(
+                                  Symbols.picture_in_picture_alt_rounded,
+                                ),
+                                onPressed: widget.onEnterPip,
+                              ),
+                            if (topLeft.showCtdInBar)
+                              IconButton(
+                                tooltip: 'Hubungkan ke perangkat',
+                                icon: const Icon(Symbols.cast_rounded),
+                                onPressed: widget.onOpenCtd,
+                              ),
                           ],
                         ),
                       )
@@ -1470,19 +1531,26 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               tooltip: 'Screenshot frame',
               onPressed: _takeScreenshot,
             ),
-            _buildMoreMenu(landscape: landscape),
+            _buildMoreMenu(topLeft: topLeft),
           ],
         ),
       ),
     );
   }
 
-  /// Menu ⋮ pemutar: "Putar ulang", "Mode sinematik" (saat portrait; saat
-  /// landscape tampil sebagai ikon di bilah atas), "Kunci orientasi" (poin 14)
-  /// | "Potong dari sini".
-  Widget _buildMoreMenu({required bool landscape}) {
+  /// Menu ⋮ pemutar: "Putar ulang", "Putar otomatis berikutnya",
+  /// "Putar di latar belakang" (`F11c-gvf`, nonaktif di Vault),
+  /// "Audio & Subtitle", fallback responsif 4 slot kiri atas (Sinematik,
+  /// Filter warna, PiP, CTD), "Kunci orientasi", & alat editor.
+  Widget _buildMoreMenu({required TopLeftBarLayout topLeft}) {
     final loop = widget.player.state.playlistMode == PlaylistMode.single;
     final cState = widget.cinematic.value;
+    final canBackgroundPlay =
+        BackgroundPlaybackPolicy.canEnableBackgroundPlay(
+          isPrivateVault: widget.isPrivateVault,
+        ) &&
+        widget.onToggleBackgroundPlay != null;
+    final bgActive = canBackgroundPlay && widget.backgroundPlayEnabled;
     final cinematicLabel = switch (cState.buttonState) {
       CinematicButtonState.suspended =>
         widget.portraitVideo
@@ -1500,13 +1568,14 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           activeTrack.subtitle,
           visibleLines: widget.player.state.subtitle,
         );
+        final showDot = subActive || bgActive;
         return PopupMenuButton<String>(
           tooltip: 'Lainnya',
           icon: Stack(
             clipBehavior: Clip.none,
             children: [
               const Icon(Symbols.more_vert_rounded),
-              if (subActive)
+              if (showDot)
                 Positioned(
                   right: -1,
                   top: -1,
@@ -1533,11 +1602,19 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
               if (mounted) setState(() {});
             } else if (value == 'auto_next') {
               widget.onToggleAutoPlayNext?.call();
+            } else if (value == 'background_play') {
+              widget.onToggleBackgroundPlay?.call();
             } else if (value == 'cinematic') {
               _toggleCinematic();
               return;
             } else if (value == 'color_filter') {
               _openColorFilterPanel();
+              return;
+            } else if (value == 'pip') {
+              widget.onEnterPip?.call();
+              return;
+            } else if (value == 'ctd') {
+              widget.onOpenCtd?.call();
               return;
             } else if (value == 'audio_subtitle') {
               widget.onOpenAudioSubtitle?.call();
@@ -1574,6 +1651,12 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 checked: widget.autoPlayNext!,
                 child: const Text('Putar otomatis berikutnya'),
               ),
+            if (canBackgroundPlay)
+              CheckedPopupMenuItem(
+                value: 'background_play',
+                checked: widget.backgroundPlayEnabled,
+                child: const Text('Putar di latar belakang'),
+              ),
             if (widget.onOpenAudioSubtitle != null)
               PopupMenuItem(
                 value: 'audio_subtitle',
@@ -1583,13 +1666,13 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                       : 'Audio & Subtitle',
                 ),
               ),
-            if (!landscape)
+            if (topLeft.showCinematicInMenu)
               CheckedPopupMenuItem(
                 value: 'cinematic',
                 checked: cState.active,
                 child: Text(cinematicLabel),
               ),
-            if (!landscape && widget.colorEdit != null)
+            if (topLeft.showColorFilterInMenu && widget.colorEdit != null)
               CheckedPopupMenuItem(
                 value: 'color_filter',
                 checked: widget.colorEdit!.value.hasColor,
@@ -1598,6 +1681,16 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                       ? 'Filter warna (aktif)'
                       : 'Filter warna',
                 ),
+              ),
+            if (topLeft.showPipInMenu)
+              const PopupMenuItem(
+                value: 'pip',
+                child: Text('Picture-in-Picture'),
+              ),
+            if (topLeft.showCtdInMenu)
+              const PopupMenuItem(
+                value: 'ctd',
+                child: Text('Hubungkan ke perangkat'),
               ),
             CheckedPopupMenuItem(
               value: 'lock_orientation',

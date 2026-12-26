@@ -173,7 +173,6 @@ abstract final class MediaSaver {
 
   /// Android 10+ hanya mengizinkan gambar baru di bawah `DCIM/` atau
   /// `Pictures/` (folder utama lain → IllegalArgumentException).
-  @visibleForTesting
   static bool isImageSavePath(String relativePath) {
     final lower = relativePath.trim().toLowerCase();
     return lower.startsWith('dcim/') || lower.startsWith('pictures/');
@@ -181,7 +180,6 @@ abstract final class MediaSaver {
 
   /// Android 10+ hanya mengizinkan video baru di bawah `DCIM/` atau
   /// `Movies/`.
-  @visibleForTesting
   static bool isVideoSavePath(String relativePath) {
     final lower = relativePath.trim().toLowerCase();
     return lower.startsWith('dcim/') || lower.startsWith('movies/');

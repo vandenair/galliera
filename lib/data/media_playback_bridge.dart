@@ -284,6 +284,7 @@ class MediaPlaybackBridge {
     required int aspectWidth,
     required int aspectHeight,
     required bool isPlaying,
+    Rect? sourceRect,
   }) async {
     if (isPrivateVault || !Platform.isAndroid) return false;
     final ratio = clampPipAspectRatio(aspectWidth, aspectHeight);
@@ -292,6 +293,13 @@ class MediaPlaybackBridge {
             'aspectWidth': ratio.numerator,
             'aspectHeight': ratio.denominator,
             'isPlaying': isPlaying,
+            if (sourceRect != null && !sourceRect.isEmpty)
+              'sourceRect': {
+                'left': sourceRect.left.round(),
+                'top': sourceRect.top.round(),
+                'right': sourceRect.right.round(),
+                'bottom': sourceRect.bottom.round(),
+              },
           }) ??
           false;
     } catch (e) {
@@ -300,15 +308,58 @@ class MediaPlaybackBridge {
     }
   }
 
+  /// Aktifkan/nonaktifkan **Auto System PiP** saat pengguna keluar ke Home
+  /// (`setAutoEnterEnabled` di Android 12+ & `onUserLeaveHint` di Android 8–11).
+  /// Menolak tegas media **Private Vault (`F10a-lib`)**.
+  Future<bool> setPipAutoEnter({
+    required bool isPrivateVault,
+    required bool enabled,
+    int aspectWidth = 16,
+    int aspectHeight = 9,
+    bool isPlaying = true,
+    Rect? sourceRect,
+  }) async {
+    final safeEnabled = isPrivateVault ? false : enabled;
+    if (!Platform.isAndroid) return false;
+    final ratio = clampPipAspectRatio(aspectWidth, aspectHeight);
+    try {
+      return await _pipChannel.invokeMethod<bool>('setAutoEnter', {
+            'enabled': safeEnabled,
+            'aspectWidth': ratio.numerator,
+            'aspectHeight': ratio.denominator,
+            'isPlaying': isPlaying,
+            if (safeEnabled && sourceRect != null && !sourceRect.isEmpty)
+              'sourceRect': {
+                'left': sourceRect.left.round(),
+                'top': sourceRect.top.round(),
+                'right': sourceRect.right.round(),
+                'bottom': sourceRect.bottom.round(),
+              },
+          }) ??
+          false;
+    } catch (e) {
+      debugPrint('[MediaPlaybackBridge] setPipAutoEnter gagal: $e');
+      return false;
+    }
+  }
+
   /// Perbarui tombol Play/Pause di jendela PiP yang sedang terbuka.
   Future<bool> updatePipActions({
     required bool isPrivateVault,
     required bool isPlaying,
+    Rect? sourceRect,
   }) async {
     if (isPrivateVault || !Platform.isAndroid) return false;
     try {
       return await _pipChannel.invokeMethod<bool>('updatePipActions', {
             'isPlaying': isPlaying,
+            if (sourceRect != null && !sourceRect.isEmpty)
+              'sourceRect': {
+                'left': sourceRect.left.round(),
+                'top': sourceRect.top.round(),
+                'right': sourceRect.right.round(),
+                'bottom': sourceRect.bottom.round(),
+              },
           }) ??
           false;
     } catch (_) {

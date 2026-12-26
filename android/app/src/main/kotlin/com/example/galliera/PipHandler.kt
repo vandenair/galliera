@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
@@ -33,6 +34,9 @@ class PipHandler(private val activity: Activity) :
     private var receiverRegistered = false
     private var lastWidth = 16
     private var lastHeight = 9
+    private var lastIsPlaying = true
+    private var autoEnterEnabled = false
+    private var sourceRect: Rect? = null
 
     private val actionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -65,8 +69,11 @@ class PipHandler(private val activity: Activity) :
                 val width = call.argument<Number>("aspectWidth")?.toInt() ?: 16
                 val height = call.argument<Number>("aspectHeight")?.toInt() ?: 9
                 val isPlaying = call.argument<Boolean>("isPlaying") ?: true
+                val rect = parseSourceRect(call.argument<Map<String, Any?>>("sourceRect"))
                 lastWidth = width
                 lastHeight = height
+                lastIsPlaying = isPlaying
+                if (rect != null) sourceRect = rect
                 val ok = enterPip(width, height, isPlaying)
                 result.success(ok)
             }
@@ -76,8 +83,37 @@ class PipHandler(private val activity: Activity) :
                     return
                 }
                 val isPlaying = call.argument<Boolean>("isPlaying") ?: true
+                val rect = parseSourceRect(call.argument<Map<String, Any?>>("sourceRect"))
+                lastIsPlaying = isPlaying
+                if (rect != null) sourceRect = rect
                 val ok = updatePipActions(isPlaying)
                 result.success(ok)
+            }
+            "setAutoEnter" -> {
+                if (!isPipSupported()) {
+                    result.success(false)
+                    return
+                }
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                val width = call.argument<Number>("aspectWidth")?.toInt() ?: lastWidth
+                val height = call.argument<Number>("aspectHeight")?.toInt() ?: lastHeight
+                val isPlaying = call.argument<Boolean>("isPlaying") ?: lastIsPlaying
+                val rect = parseSourceRect(call.argument<Map<String, Any?>>("sourceRect"))
+                autoEnterEnabled = enabled
+                lastWidth = width
+                lastHeight = height
+                lastIsPlaying = isPlaying
+                sourceRect = if (enabled) rect else null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val ok = runCatching {
+                        activity.setPictureInPictureParams(buildParams(width, height, isPlaying))
+                        true
+                    }.onFailure { Log.w(TAG, "Gagal menyetel Auto-PiP", it) }
+                        .getOrDefault(false)
+                    result.success(ok)
+                } else {
+                    result.success(true)
+                }
             }
             else -> result.notImplemented()
         }
@@ -87,6 +123,32 @@ class PipHandler(private val activity: Activity) :
         main.post {
             eventSink?.success(mapOf("type" to "pip_changed", "inPip" to isInPip))
         }
+    }
+
+    /**
+     * Masuk PiP sinkron di UI thread saat pengguna menekan Home pada Android
+     * 8–11 (termasuk EMUI Huawei) sehingga tidak ada jeda round-trip Dart.
+     * Android 12+ ditangani langsung oleh `setAutoEnterEnabled(true)`.
+     */
+    fun onUserLeaveHint() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            autoEnterEnabled &&
+            isPipSupported() &&
+            !activity.isInPictureInPictureMode
+        ) {
+            enterPip(lastWidth, lastHeight, lastIsPlaying)
+        }
+    }
+
+    private fun parseSourceRect(raw: Map<String, Any?>?): Rect? {
+        if (raw == null) return null
+        val left = (raw["left"] as? Number)?.toInt() ?: return null
+        val top = (raw["top"] as? Number)?.toInt() ?: return null
+        val right = (raw["right"] as? Number)?.toInt() ?: return null
+        val bottom = (raw["bottom"] as? Number)?.toInt() ?: return null
+        if (right <= left || bottom <= top) return null
+        return Rect(left, top, right, bottom)
     }
 
     private fun isPipSupported(): Boolean {
@@ -133,10 +195,18 @@ class PipHandler(private val activity: Activity) :
             title,
             pending,
         )
-        return PictureInPictureParams.Builder()
+        val builder = PictureInPictureParams.Builder()
             .setAspectRatio(ratio)
             .setActions(listOf(action))
-            .build()
+        val hint = sourceRect
+        if (hint != null && !hint.isEmpty) {
+            builder.setSourceRectHint(hint)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnterEnabled)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
     }
 
     private fun clampRational(width: Int, height: Int): Rational {

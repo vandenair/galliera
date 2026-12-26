@@ -199,6 +199,16 @@ void main() {
           ),
           isFalse,
         );
+        expect(
+          await bridge.setPipAutoEnter(
+            isPrivateVault: true,
+            enabled: true,
+            aspectWidth: 16,
+            aspectHeight: 9,
+            isPlaying: true,
+          ),
+          isFalse,
+        );
         expect(await bridge.openAudioOutputSwitcher(), isFalse);
         expect(await bridge.openCastSettings(), isFalse);
       },

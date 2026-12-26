@@ -360,8 +360,7 @@ Tracks resolveEffectiveTracks(Tracks streamTracks, Tracks? nativeTracks) {
 /// `media_kit` masih bernilai `auto`/kosong.
 Track resolveEffectiveActiveTrack(Track streamActive, Track? nativeActive) {
   if (nativeActive == null) return streamActive;
-  final audio =
-      streamActive.audio.id == 'auto' || streamActive.audio.id.isEmpty
+  final audio = streamActive.audio.id == 'auto' || streamActive.audio.id.isEmpty
       ? nativeActive.audio
       : streamActive.audio;
   final subtitle =
@@ -511,12 +510,12 @@ SubtitleLayoutMetrics computeSubtitleLayout({
     controlsMinInset,
   ].reduce((a, b) => a > b ? a : b);
 
-  // Jaga agar subtitle tidak melebihi tepi kiri/kanan video saat video sempit.
-  final sideGap = ((viewport.width - renderedWidth) / 2.0).clamp(
-    0.0,
-    viewport.width * 0.25,
-  );
-  final horizontalInset = (sideGap + 12.0).clamp(safeHorizontal, viewport.width * 0.25);
+  // Jaga agar subtitle tidak melebihi tepi kiri/kanan video saat video sempit
+  // maupun saat viewport sangat kecil seperti jendela PiP.
+  final upper = viewport.width * 0.25;
+  final sideGap = ((viewport.width - renderedWidth) / 2.0).clamp(0.0, upper);
+  final effectiveSafeH = safeHorizontal > upper ? upper : safeHorizontal;
+  final horizontalInset = (sideGap + 12.0).clamp(effectiveSafeH, upper);
 
   // Skala font proporsional terhadap lebar frame video yang tampil.
   final fontSize = (renderedWidth * 0.042).clamp(13.0, 22.0);
