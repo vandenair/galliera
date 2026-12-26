@@ -18,7 +18,7 @@ class LocalDb {
   LocalDb({BackupSafBackend saf = const MethodChannelBackupSaf()}) : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 13;
+  static const version = 14;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -271,6 +271,15 @@ class LocalDb {
         'ON vault_items(added_at DESC)',
       );
     },
+    // Sampul album kustom (pilih thumbnail dari foto/video di dalam album)
+    // serta ikut cadangan JSON I1.
+    14: (db) => db.execute('''
+      CREATE TABLE IF NOT EXISTS album_covers(
+        album_key TEXT PRIMARY KEY,
+        asset_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    '''),
   };
 
   /// Daftar nomor versi migrasi yang terdaftar (untuk audit & pengujian).
@@ -626,6 +635,32 @@ class LocalDb {
       }
     }
 
+    final albumCovers = <BackupAlbumCover>[];
+    if (tables.contains('album_covers')) {
+      final coverRows = await db.query(
+        'album_covers',
+        orderBy: 'album_key ASC',
+      );
+      for (final row in coverRows) {
+        final albumKey = row['album_key'] as String?;
+        final assetId = row['asset_id'] as String?;
+        if (albumKey == null ||
+            albumKey.isEmpty ||
+            assetId == null ||
+            assetId.isEmpty) {
+          continue;
+        }
+        assetIds.add(assetId);
+        albumCovers.add(
+          BackupAlbumCover(
+            albumKey: albumKey,
+            assetKey: assetId,
+            updatedAt: (row['updated_at'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+    }
+
     var fingerprints = const <String, MediaFingerprint>{};
     if (saf != null && assetIds.isNotEmpty) {
       try {
@@ -655,6 +690,7 @@ class LocalDb {
       albumOrder: albumOrder,
       cinematicSegments: cinematicSegments,
       colorPresets: colorPresets,
+      albumCovers: albumCovers,
     );
   }
 
@@ -669,7 +705,8 @@ class LocalDb {
           payload.virtualAlbums.isEmpty &&
           payload.albumGroups.isEmpty &&
           payload.albumOrder.isEmpty &&
-          payload.colorPresets.isEmpty) {
+          payload.colorPresets.isEmpty &&
+          payload.albumCovers.isEmpty) {
         return;
       }
       final ts = DateTime.now().millisecondsSinceEpoch;

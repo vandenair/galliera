@@ -23,9 +23,7 @@ Future<void> runBackupRestoreFlow(BuildContext context) async {
       SnackBar(content: Text('File cadangan tidak valid: ${e.message}')),
     );
   } catch (e) {
-    messenger.showSnackBar(
-      SnackBar(content: Text('Pemulihan gagal: $e')),
-    );
+    messenger.showSnackBar(SnackBar(content: Text('Pemulihan gagal: $e')));
   }
 }
 
@@ -38,8 +36,7 @@ class _RestoreSummaryDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final details = <String>[
-      if (summary.favoritesRestored > 0)
-        '${summary.favoritesRestored} favorit',
+      if (summary.favoritesRestored > 0) '${summary.favoritesRestored} favorit',
       if (summary.tagsRestored > 0) '${summary.tagsRestored} tag',
       if (summary.virtualAlbumsRestored > 0)
         '${summary.virtualAlbumsRestored} album virtual',
@@ -49,6 +46,8 @@ class _RestoreSummaryDialog extends StatelessWidget {
         '${summary.cinematicSegmentsRestored} segmen sinematik',
       if (summary.colorPresetsRestored > 0)
         '${summary.colorPresetsRestored} preset warna',
+      if (summary.albumCoversRestored > 0)
+        '${summary.albumCoversRestored} sampul album',
     ];
 
     return AlertDialog(

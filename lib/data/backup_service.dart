@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'album_cover_store.dart';
 import 'album_group_store.dart';
 import 'backup_codec.dart';
 import 'backup_saf.dart';
@@ -28,6 +29,7 @@ class BackupRestoreSummary {
     required this.orderEntriesRestored,
     required this.cinematicSegmentsRestored,
     this.colorPresetsRestored = 0,
+    this.albumCoversRestored = 0,
   });
 
   final int matchedItems;
@@ -39,6 +41,7 @@ class BackupRestoreSummary {
   final int orderEntriesRestored;
   final int cinematicSegmentsRestored;
   final int colorPresetsRestored;
+  final int albumCoversRestored;
 
   /// Ringkasan utama sesuai PRD: "182 dari 190 item ditemukan".
   String get summaryLine => '$matchedItems dari $totalItems item ditemukan';
@@ -62,6 +65,7 @@ class BackupService extends ChangeNotifier {
     required AlbumGroupStore groups,
     required CinematicStore cinematic,
     ColorPresetStore? colorPresets,
+    AlbumCoverStore? albumCovers,
     BackupSafBackend saf = const MethodChannelBackupSaf(),
     Duration debounceDuration = const Duration(seconds: 10),
   }) : _db = db,
@@ -71,6 +75,7 @@ class BackupService extends ChangeNotifier {
        _groups = groups,
        _cinematic = cinematic,
        _colorPresets = colorPresets,
+       _albumCovers = albumCovers,
        _saf = saf,
        _debounceDuration = debounceDuration;
 
@@ -87,6 +92,7 @@ class BackupService extends ChangeNotifier {
   final AlbumGroupStore _groups;
   final CinematicStore _cinematic;
   final ColorPresetStore? _colorPresets;
+  final AlbumCoverStore? _albumCovers;
   final BackupSafBackend _saf;
   final Duration _debounceDuration;
 
@@ -124,7 +130,8 @@ class BackupService extends ChangeNotifier {
       _groups.groups.isEmpty &&
       _groups.orderCount == 0 &&
       !_cinematic.hasAny &&
-      (_colorPresets?.isEmpty ?? true);
+      (_colorPresets?.isEmpty ?? true) &&
+      (_albumCovers?.isEmpty ?? true);
 
   /// Kartu "Punya cadangan Galliera? Pulihkan" tampil saat instal baru &
   /// DB lokal kosong, selama belum ditutup pengguna dan belum pernah backup.
@@ -177,6 +184,7 @@ class BackupService extends ChangeNotifier {
     _groups.addListener(_onStoreChanged);
     _cinematic.addListener(_onStoreChanged);
     _colorPresets?.addListener(_onStoreChanged);
+    _albumCovers?.addListener(_onStoreChanged);
   }
 
   void _onStoreChanged() {
@@ -317,6 +325,7 @@ class BackupService extends ChangeNotifier {
       var orderEntriesRestored = 0;
       var cinematicSegmentsRestored = 0;
       var colorPresetsRestored = 0;
+      var albumCoversRestored = 0;
 
       final db = await _db.database;
       await db.transaction((txn) async {
@@ -518,6 +527,22 @@ class BackupService extends ChangeNotifier {
             colorPresetsRestored++;
           }
         }
+
+        // 8. Sampul album kustom (remapping valbum:<id> & kecocokan asset)
+        for (final cover in payload.albumCovers) {
+          if (cover.albumKey.isEmpty) continue;
+          final assetId = resolved[cover.assetKey];
+          if (assetId == null) continue;
+          final mappedAlbumKey = _remapMemberKey(cover.albumKey, albumIdMap);
+          await txn.insert('album_covers', {
+            'album_key': mappedAlbumKey,
+            'asset_id': assetId,
+            'updated_at': cover.updatedAt > 0
+                ? cover.updatedAt
+                : DateTime.now().millisecondsSinceEpoch,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          albumCoversRestored++;
+        }
       });
 
       // Muat ulang seluruh store dari DB.
@@ -528,6 +553,7 @@ class BackupService extends ChangeNotifier {
         _groups.reload(),
         _cinematic.reload(),
         if (_colorPresets != null) _colorPresets.reload(),
+        if (_albumCovers != null) _albumCovers.reload(),
       ]);
 
       _promptDismissed = true;
@@ -547,6 +573,7 @@ class BackupService extends ChangeNotifier {
         orderEntriesRestored: orderEntriesRestored,
         cinematicSegmentsRestored: cinematicSegmentsRestored,
         colorPresetsRestored: colorPresetsRestored,
+        albumCoversRestored: albumCoversRestored,
       );
     } finally {
       _restoring = false;
@@ -573,6 +600,12 @@ class BackupService extends ChangeNotifier {
       ids.addAll(_virtualAlbums.itemsOf(album.id).keys);
     }
     ids.addAll(_cinematic.allSegments.keys);
+    final coverEntries = _albumCovers?.entriesSnapshot;
+    if (coverEntries != null) {
+      for (final c in coverEntries.values) {
+        ids.add(c.assetId);
+      }
+    }
     return ids;
   }
 
@@ -616,8 +649,10 @@ class BackupService extends ChangeNotifier {
               (_virtualAlbums.itemsOf(album.id).entries.toList()
                     ..sort((a, b) => a.key.compareTo(b.key)))
                   .map(
-                    (e) =>
-                        BackupVirtualAlbumItem(assetKey: e.key, addedAt: e.value),
+                    (e) => BackupVirtualAlbumItem(
+                      assetKey: e.key,
+                      addedAt: e.value,
+                    ),
                   )
                   .toList(),
         ),
@@ -633,9 +668,7 @@ class BackupService extends ChangeNotifier {
           name: g.name,
           createdAt: g.createdAt,
           members:
-              (allMembers.entries
-                      .where((e) => e.value.groupId == g.id)
-                      .toList()
+              (allMembers.entries.where((e) => e.value.groupId == g.id).toList()
                     ..sort((a, b) => a.key.compareTo(b.key)))
                   .map(
                     (e) => BackupGroupMember(
@@ -661,9 +694,9 @@ class BackupService extends ChangeNotifier {
           ),
     ];
 
-    final sortedPresets = (_colorPresets?.presets ?? const <ColorPreset>[])
-        .toList()
-      ..sort((a, b) => a.id.compareTo(b.id));
+    final sortedPresets =
+        (_colorPresets?.presets ?? const <ColorPreset>[]).toList()
+          ..sort((a, b) => a.id.compareTo(b.id));
     final colorPresets = [
       for (final p in sortedPresets)
         BackupColorPreset(
@@ -680,6 +713,18 @@ class BackupService extends ChangeNotifier {
         ),
     ];
 
+    final sortedCovers =
+        (_albumCovers?.entriesSnapshot.values.toList() ?? const [])
+          ..sort((a, b) => a.albumKey.compareTo(b.albumKey));
+    final albumCovers = [
+      for (final c in sortedCovers)
+        BackupAlbumCover(
+          albumKey: c.albumKey,
+          assetKey: c.assetId,
+          updatedAt: c.updatedAt,
+        ),
+    ];
+
     return BackupPayload(
       exportedAt: DateTime.now().millisecondsSinceEpoch,
       assets: assets,
@@ -690,6 +735,7 @@ class BackupService extends ChangeNotifier {
       albumOrder: Map.of(_groups.positionsSnapshot),
       cinematicSegments: cinematicSegments,
       colorPresets: colorPresets,
+      albumCovers: albumCovers,
     );
   }
 
@@ -734,6 +780,7 @@ class BackupService extends ChangeNotifier {
       _groups.removeListener(_onStoreChanged);
       _cinematic.removeListener(_onStoreChanged);
       _colorPresets?.removeListener(_onStoreChanged);
+      _albumCovers?.removeListener(_onStoreChanged);
     }
     super.dispose();
   }

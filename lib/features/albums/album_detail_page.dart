@@ -7,6 +7,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:reorderable_grid/reorderable_grid.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/album_cover_store.dart';
 import '../../data/album_group_store.dart';
 import '../../data/album_memory_cache.dart';
 import '../../data/album_sort_store.dart';
@@ -26,6 +27,7 @@ import '../viewer/media_viewer_page.dart';
 import '../virtual_albums/album_name_dialog.dart';
 import '../virtual_albums/item_picker_page.dart';
 import '../virtual_albums/virtual_album_scope.dart';
+import 'album_cover_picker_page.dart';
 
 /// Isi satu album dalam grid. Generik: album folder perangkat maupun album
 /// otomatis (Favorit) lewat [loadAssets].
@@ -255,6 +257,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
   VirtualAlbumStore? _virtualStore;
   AlbumSortStore? _sortStore;
+  AlbumCoverStore? _coverStore;
 
   String get _albumKey =>
       widget.albumKey ??
@@ -269,6 +272,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
       _virtualStore ??= VirtualAlbumScope.of(context);
     }
     _sortStore ??= AlbumSortScope.maybeOf(context);
+    _coverStore ??= AlbumCoverScope.maybeOf(context);
   }
 
   // Memo hasil pengelompokan tanggal agar tidak dihitung ulang tiap rebuild
@@ -378,6 +382,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     // Keluar dari grupnya; "Urungkan" mengembalikannya ke grup yang sama.
     final groupKey = AlbumGroupStore.virtualAlbumKey(album.id);
     final membership = groups.takeMember(groupKey);
+    final customCover = _coverStore?.takeCover(_albumKey);
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -392,10 +397,53 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
               if (membership != null) {
                 groups.restoreMember(groupKey, membership);
               }
+              if (customCover != null) {
+                _coverStore?.restoreCover(customCover);
+              }
             },
           ),
         ),
       );
+  }
+
+  List<AssetEntity> _orderedAssets(List<AssetEntity> assets) {
+    final sortStore = _sortStore;
+    final mode = sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
+    if (mode != AlbumSortMode.date && sortStore != null) {
+      return sortStore.sortAssets(_albumKey, assets);
+    }
+    return [for (final s in _sections(assets)) ...s.assets];
+  }
+
+  Future<void> _pickAlbumCover() async {
+    final assets = _assets;
+    final coverStore = _coverStore;
+    if (assets == null || assets.isEmpty || coverStore == null || !mounted) {
+      return;
+    }
+    final ordered = _orderedAssets(assets);
+    final result = await Navigator.of(context).push<AlbumCoverPickResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => AlbumCoverPickerPage(
+          albumName: _virtualAlbum?.name ?? widget.title,
+          initialAssets: ordered,
+          favorites: widget.favorites,
+          columns: widget.controller.gridColumns,
+          currentCoverId: coverStore.customAssetIdOf(_albumKey),
+          initialPage: _page,
+          initialHasMore: _hasMore,
+          loadPage: widget.loadPage,
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    switch (result) {
+      case SelectedAlbumCover(:final asset):
+        coverStore.setCover(_albumKey, asset);
+      case ResetAlbumCover():
+        coverStore.clearCover(_albumKey);
+    }
   }
 
   List<Widget> _virtualActions() => [
@@ -406,19 +454,42 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     ),
   ];
 
-  Widget _virtualMenu() => PopupMenuButton<String>(
-    tooltip: 'Lainnya',
-    icon: const Icon(Symbols.more_vert_rounded),
-    onSelected: (value) => switch (value) {
-      'rename' => _rename(),
-      'delete' => _delete(),
-      _ => null,
-    },
-    itemBuilder: (_) => const [
-      PopupMenuItem(value: 'rename', child: Text('Ganti nama')),
-      PopupMenuItem(value: 'delete', child: Text('Hapus album')),
-    ],
-  );
+  Widget _moreMenu() {
+    final hasItems = _assets != null && _assets!.isNotEmpty;
+    final canPickCover = _coverStore != null && hasItems;
+    final hasCustomCover =
+        canPickCover && _coverStore!.customAssetIdOf(_albumKey) != null;
+    final isVirtual = widget.virtualAlbumId != null;
+
+    return PopupMenuButton<String>(
+      tooltip: 'Lainnya',
+      icon: const Icon(Symbols.more_vert_rounded),
+      onSelected: (value) => switch (value) {
+        'pick_cover' => _pickAlbumCover(),
+        'reset_cover' => _coverStore?.clearCover(_albumKey),
+        'rename' => _rename(),
+        'delete' => _delete(),
+        _ => null,
+      },
+      itemBuilder: (_) => [
+        if (canPickCover)
+          const PopupMenuItem(
+            value: 'pick_cover',
+            child: Text('Pilih sampul album'),
+          ),
+        if (hasCustomCover)
+          const PopupMenuItem(
+            value: 'reset_cover',
+            child: Text('Kembalikan sampul bawaan'),
+          ),
+        if (canPickCover && isVirtual) const PopupMenuDivider(),
+        if (isVirtual) ...const [
+          PopupMenuItem(value: 'rename', child: Text('Ganti nama')),
+          PopupMenuItem(value: 'delete', child: Text('Hapus album')),
+        ],
+      ],
+    );
+  }
 
   Widget _emptyView() {
     if (widget.virtualAlbumId == null) {
@@ -513,13 +584,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                   await _loadMore();
                   final assets = _assets;
                   if (assets == null) return null;
-                  final sortStore = _sortStore;
-                  final mode =
-                      sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
-                  if (mode != AlbumSortMode.date && sortStore != null) {
-                    return sortStore.sortAssets(_albumKey, assets);
-                  }
-                  return [for (final s in _sections(assets)) ...s.assets];
+                  return _orderedAssets(assets);
                 },
         ),
       ),
@@ -545,6 +610,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
               controller.albumGroupingNotifier,
               ?_virtualStore,
               ?_sortStore,
+              ?_coverStore,
             ]),
             builder: (context, _) {
               final sortMode =
@@ -570,7 +636,11 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                           if (sortMode == AlbumSortMode.date) _groupingMenu(),
                           StartSelectionButton(selection: selection),
                         ],
-                        if (widget.virtualAlbumId != null) _virtualMenu(),
+                        if ((assets != null &&
+                                assets.isNotEmpty &&
+                                _coverStore != null) ||
+                            widget.virtualAlbumId != null)
+                          _moreMenu(),
                       ],
                     );
             },
@@ -628,8 +698,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                         ? sortStore.sortAssets(_albumKey, assets)
                         : assets;
                     indexOf = {
-                      for (var i = 0; i < ordered.length; i++)
-                        ordered[i].id: i,
+                      for (var i = 0; i < ordered.length; i++) ordered[i].id: i,
                     };
                     selection.universe = [for (final a in ordered) a.id];
                   } else {
@@ -671,9 +740,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                       !selection.active,
                                   onReorder: (from, to) {
                                     if (sortStore == null) return;
-                                    final ids = [
-                                      for (final a in ordered) a.id,
-                                    ];
+                                    final ids = [for (final a in ordered) a.id];
                                     ids.insert(to, ids.removeAt(from));
                                     sortStore.reorderItems(_albumKey, ids);
                                   },

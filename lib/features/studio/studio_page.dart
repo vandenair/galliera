@@ -140,6 +140,7 @@ class _StudioPageState extends State<StudioPage> {
       MaterialPageRoute(
         builder: (_) => AlbumDetailPage(
           title: album.name,
+          albumKey: 'folder:${album.id}',
           controller: widget.controller,
           favorites: widget.favorites,
           reloadOn: widget.controller.libraryChanges,

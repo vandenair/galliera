@@ -263,6 +263,31 @@ class BackupColorPreset {
       );
 }
 
+@immutable
+class BackupAlbumCover {
+  const BackupAlbumCover({
+    required this.albumKey,
+    required this.assetKey,
+    required this.updatedAt,
+  });
+
+  final String albumKey;
+  final String assetKey;
+  final int updatedAt;
+
+  Map<String, Object?> toJson() => {
+    'albumKey': albumKey,
+    'assetKey': assetKey,
+    'updatedAt': updatedAt,
+  };
+
+  factory BackupAlbumCover.fromJson(Map<String, Object?> m) => BackupAlbumCover(
+    albumKey: (m['albumKey'] as String?) ?? '',
+    assetKey: (m['assetKey'] as String?) ?? '',
+    updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+  );
+}
+
 /// Seluruh isi cadangan kurasi lokal Galliera (JSON v1).
 @immutable
 class BackupPayload {
@@ -277,6 +302,7 @@ class BackupPayload {
     required this.albumOrder,
     required this.cinematicSegments,
     this.colorPresets = const [],
+    this.albumCovers = const [],
   });
 
   final int version;
@@ -289,6 +315,7 @@ class BackupPayload {
   final Map<String, int> albumOrder;
   final List<BackupCinematicSegment> cinematicSegments;
   final List<BackupColorPreset> colorPresets;
+  final List<BackupAlbumCover> albumCovers;
 
   Map<String, Object?> _contentMap() {
     final sortedAssetKeys = assets.keys.toList()..sort();
@@ -304,6 +331,7 @@ class BackupPayload {
       'albumOrder': {for (final k in sortedOrderKeys) k: albumOrder[k]},
       'cinematicSegments': [for (final s in cinematicSegments) s.toJson()],
       'colorPresets': [for (final p in colorPresets) p.toJson()],
+      'albumCovers': [for (final c in albumCovers) c.toJson()],
     };
   }
 
@@ -365,7 +393,8 @@ class BackupPayload {
           if (t is Map<String, Object?>) BackupTag.fromJson(t),
       ],
       virtualAlbums: [
-        for (final a in (decoded['virtualAlbums'] as List<Object?>? ?? const []))
+        for (final a
+            in (decoded['virtualAlbums'] as List<Object?>? ?? const []))
           if (a is Map<String, Object?>) BackupVirtualAlbum.fromJson(a),
       ],
       albumGroups: [
@@ -381,6 +410,10 @@ class BackupPayload {
       colorPresets: [
         for (final p in (decoded['colorPresets'] as List<Object?>? ?? const []))
           if (p is Map<String, Object?>) BackupColorPreset.fromJson(p),
+      ],
+      albumCovers: [
+        for (final c in (decoded['albumCovers'] as List<Object?>? ?? const []))
+          if (c is Map<String, Object?>) BackupAlbumCover.fromJson(c),
       ],
     );
   }
@@ -487,14 +520,18 @@ abstract final class BackupMatcher {
                 if ((d.dateTaken - item.dateTaken).abs() <= dateToleranceMs) d,
             ];
             if (nearDate.isNotEmpty) {
-              resolved[assetKey] =
-                  _pickClosestDate(nearDate, item.dateTaken).id;
+              resolved[assetKey] = _pickClosestDate(
+                nearDate,
+                item.dateTaken,
+              ).id;
               return;
             }
           }
           // Lapisan 4: name + size saja (pilih dateTaken terdekat).
-          resolved[assetKey] =
-              _pickClosestDate(sameNameSize, item.dateTaken).id;
+          resolved[assetKey] = _pickClosestDate(
+            sameNameSize,
+            item.dateTaken,
+          ).id;
           return;
         }
       }
@@ -503,8 +540,7 @@ abstract final class BackupMatcher {
       if (normRel.isNotEmpty) {
         final sameRelName = byRelName['$normRel|$lowerName'];
         if (sameRelName != null && sameRelName.isNotEmpty) {
-          resolved[assetKey] =
-              _pickClosestDate(sameRelName, item.dateTaken).id;
+          resolved[assetKey] = _pickClosestDate(sameRelName, item.dateTaken).id;
           return;
         }
       }

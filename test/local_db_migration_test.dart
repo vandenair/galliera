@@ -111,11 +111,11 @@ Uint8List _makeSqliteHeaderBytes(int userVersion, {int totalLength = 128}) {
 }
 
 void main() {
-  group('Audit skema & migrasi LocalDb (v1 -> v13)', () {
+  group('Audit skema & migrasi LocalDb (v1 -> v14)', () {
     test(
       'seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah',
       () {
-        expect(LocalDb.version, 13);
+        expect(LocalDb.version, 14);
         expect(LocalDb.migrationVersions, [
           1,
           2,
@@ -130,6 +130,7 @@ void main() {
           11,
           12,
           13,
+          14,
         ]);
       },
     );
@@ -155,7 +156,7 @@ void main() {
             if (sql.toUpperCase().contains('CREATE INDEX')) sql,
         ];
 
-        expect(createTables.length, 18);
+        expect(createTables.length, 19);
         for (final stmt in createTables) {
           expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
         }
@@ -374,32 +375,77 @@ void main() {
       expect(decoded.colorPresets, isEmpty);
     });
 
-    test('membaca tabel color_presets pada skema v12', () async {
+    test(
+      'membaca tabel color_presets pada skema v12',
+      () async {
+        final db = _RecordingDb(
+          existingTables: const {'color_presets'},
+          tableRows: const {
+            'color_presets': [
+              {
+                'id': 123,
+                'name': 'Senja',
+                'filter_id': 'hangat',
+                'filter_intensity': 0.8,
+                'brightness': 10.0,
+                'contrast': 15.0,
+                'saturation': -5.0,
+                'warmth': 20.0,
+                'created_at': 1700000000000,
+                'updated_at': 1700000001000,
+              },
+            ],
+          },
+        );
+
+        final payload = await LocalDb.buildPreMigrationPayload(db);
+        expect(payload.colorPresets.length, 1);
+        expect(payload.colorPresets.single.name, 'Senja');
+        expect(payload.colorPresets.single.filterId, 'hangat');
+        expect(payload.colorPresets.single.warmth, 20.0);
+      },
+    );
+
+    test('membaca tabel album_covers pada skema v14', () async {
       final db = _RecordingDb(
-        existingTables: const {'color_presets'},
+        existingTables: const {'album_covers'},
         tableRows: const {
-          'color_presets': [
+          'album_covers': [
             {
-              'id': 123,
-              'name': 'Senja',
-              'filter_id': 'hangat',
-              'filter_intensity': 0.8,
-              'brightness': 10.0,
-              'contrast': 15.0,
-              'saturation': -5.0,
-              'warmth': 20.0,
-              'created_at': 1700000000000,
-              'updated_at': 1700000001000,
+              'album_key': 'valbum:500',
+              'asset_id': '777',
+              'updated_at': 1700000002000,
             },
           ],
         },
       );
 
       final payload = await LocalDb.buildPreMigrationPayload(db);
-      expect(payload.colorPresets.length, 1);
-      expect(payload.colorPresets.single.name, 'Senja');
-      expect(payload.colorPresets.single.filterId, 'hangat');
-      expect(payload.colorPresets.single.warmth, 20.0);
+      expect(payload.albumCovers.length, 1);
+      expect(payload.albumCovers.single.albumKey, 'valbum:500');
+      expect(payload.albumCovers.single.assetKey, '777');
+      expect(payload.assets.containsKey('777'), isTrue);
+    });
+
+    test('membaca tabel album_covers pada skema v14', () async {
+      final db = _RecordingDb(
+        existingTables: const {'album_covers'},
+        tableRows: const {
+          'album_covers': [
+            {
+              'album_key': 'valbum:500',
+              'asset_id': '777',
+              'updated_at': 1700000002000,
+            },
+          ],
+        },
+      );
+
+      final payload = await LocalDb.buildPreMigrationPayload(db);
+      expect(payload.albumCovers.length, 1);
+      expect(payload.albumCovers.single.albumKey, 'valbum:500');
+      expect(payload.albumCovers.single.assetKey, '777');
+      expect(payload.assets.containsKey('777'), isTrue);
     });
 
     test('membaca seluruh tabel kurasi lokal pada skema v8', () async {

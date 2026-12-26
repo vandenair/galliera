@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:galliera/data/album_cover_store.dart';
 import 'package:galliera/data/album_group_store.dart';
 import 'package:galliera/data/backup_codec.dart';
 import 'package:galliera/data/backup_saf.dart';
@@ -13,6 +14,7 @@ import 'package:galliera/data/local_db.dart';
 import 'package:galliera/data/tag_store.dart';
 import 'package:galliera/data/virtual_album_store.dart';
 import 'package:galliera/editor/photo_edit_state.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 class _FakeBackupSaf implements BackupSafBackend {
   BackupFolderInfo? folderToPick;
@@ -20,8 +22,10 @@ class _FakeBackupSaf implements BackupSafBackend {
   BackupReadFile? fileToRead;
   Map<String, MediaFingerprint> byId = {};
   List<MediaFingerprint> allMedia = [];
-  final List<({String treeUri, String fileName, String content, int maxVersions})>
-      writes = [];
+  final List<
+    ({String treeUri, String fileName, String content, int maxVersions})
+  >
+  writes = [];
 
   @override
   Future<BackupFolderInfo?> pickFolder() async => folderToPick;
@@ -132,6 +136,13 @@ void main() {
             updatedAt: 1732600600000,
           ),
         ],
+        albumCovers: [
+          BackupAlbumCover(
+            albumKey: 'valbum:5001',
+            assetKey: '202',
+            updatedAt: 1732600700000,
+          ),
+        ],
       );
 
       final raw = payload.encode();
@@ -146,7 +157,10 @@ void main() {
       expect(decoded.tags.single.assets, ['101', '202']);
       expect(decoded.virtualAlbums.single.name, 'CapCut Mentahan');
       expect(decoded.virtualAlbums.single.items.single.assetKey, '202');
-      expect(decoded.albumGroups.single.members.single.memberKey, 'valbum:5001');
+      expect(
+        decoded.albumGroups.single.members.single.memberKey,
+        'valbum:5001',
+      );
       expect(decoded.albumOrder['group:6001'], 0);
       expect(decoded.cinematicSegments.single.startMs, 3000);
       expect(decoded.cinematicSegments.single.endMs, 9000);
@@ -154,6 +168,9 @@ void main() {
       expect(decoded.colorPresets.single.filterId, 'hangat');
       expect(decoded.colorPresets.single.filterIntensity, 0.85);
       expect(decoded.colorPresets.single.warmth, 24);
+      expect(decoded.albumCovers.single.albumKey, 'valbum:5001');
+      expect(decoded.albumCovers.single.assetKey, '202');
+      expect(decoded.albumCovers.single.updatedAt, 1732600700000);
     });
 
     test('decode tetap kompatibel dengan JSON lama tanpa colorPresets', () {
@@ -174,6 +191,7 @@ void main() {
       final decoded = BackupPayload.decode(legacyJson);
       expect(decoded.version, kBackupSchemaVersion);
       expect(decoded.colorPresets, isEmpty);
+      expect(decoded.albumCovers, isEmpty);
     });
 
     test('encodeCanonical mengabaikan perbedaan exportedAt', () {
@@ -375,85 +393,97 @@ void main() {
   });
 
   group('BackupService auto-export debounce & restore prompt', () {
-    test('debounce menggabungkan perubahan cepat & kartu hilang saat DB terisi', () async {
-      SharedPreferences.setMockInitialValues({});
-      final db = LocalDb();
-      final favorites = FavoritesStore(db);
-      final tags = TagStore(db);
-      final clips = ClipOriginStore(db);
-      final virtualAlbums = VirtualAlbumStore(db, clips);
-      final groups = AlbumGroupStore(db);
-      final cinematic = CinematicStore(db);
-      final colorPresets = ColorPresetStore(db);
-      final saf = _FakeBackupSaf()
-        ..folderToPick = const BackupFolderInfo(
-          uri: 'content://tree/backup',
-          displayName: 'Download/Galliera',
-        )
-        ..byId = {
-          '101': const MediaFingerprint(
-            id: '101',
-            relPath: 'DCIM/Camera/',
-            name: 'IMG_101.jpg',
-            size: 1024,
-            dateTaken: 1732600000000,
+    test(
+      'debounce menggabungkan perubahan cepat & kartu hilang saat DB terisi',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final db = LocalDb();
+        final favorites = FavoritesStore(db);
+        final tags = TagStore(db);
+        final clips = ClipOriginStore(db);
+        final virtualAlbums = VirtualAlbumStore(db, clips);
+        final groups = AlbumGroupStore(db);
+        final cinematic = CinematicStore(db);
+        final colorPresets = ColorPresetStore(db);
+        final albumCovers = AlbumCoverStore(db);
+        final saf = _FakeBackupSaf()
+          ..folderToPick = const BackupFolderInfo(
+            uri: 'content://tree/backup',
+            displayName: 'Download/Galliera',
+          )
+          ..byId = {
+            '101': const MediaFingerprint(
+              id: '101',
+              relPath: 'DCIM/Camera/',
+              name: 'IMG_101.jpg',
+              size: 1024,
+              dateTaken: 1732600000000,
+            ),
+          };
+
+        final service = BackupService(
+          db: db,
+          favorites: favorites,
+          tags: tags,
+          virtualAlbums: virtualAlbums,
+          groups: groups,
+          cinematic: cinematic,
+          colorPresets: colorPresets,
+          albumCovers: albumCovers,
+          saf: saf,
+          debounceDuration: const Duration(milliseconds: 50),
+        );
+
+        await service.load();
+        expect(service.shouldShowRestorePrompt, isTrue);
+
+        final picked = await service.pickFolder();
+        expect(picked, isTrue);
+        expect(service.hasFolder, isTrue);
+        expect(service.folderName, 'Download/Galliera');
+
+        // Empat perubahan beruntun → harus di-debounce jadi 1 kali tulis.
+        favorites.setFavorite('101', true);
+        tags.add('101', 'favoritku');
+        colorPresets.create(
+          name: 'Preset Uji',
+          edit: const PhotoEdit(
+            filterId: 'hangat',
+            intensity: 0.7,
+            adjust: {AdjustTool.warmth: 15},
           ),
-        };
+        );
+        albumCovers.setCover(
+          '__favorites__',
+          AssetEntity(id: '101', typeInt: 1, width: 100, height: 100),
+        );
+        expect(service.shouldShowRestorePrompt, isFalse);
 
-      final service = BackupService(
-        db: db,
-        favorites: favorites,
-        tags: tags,
-        virtualAlbums: virtualAlbums,
-        groups: groups,
-        cinematic: cinematic,
-        colorPresets: colorPresets,
-        saf: saf,
-        debounceDuration: const Duration(milliseconds: 50),
-      );
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(saf.writes.length, 1);
+        expect(saf.writes.single.maxVersions, 3);
+        expect(saf.writes.single.fileName, startsWith('galliera-backup-'));
+        expect(saf.writes.single.fileName, endsWith('.json'));
 
-      await service.load();
-      expect(service.shouldShowRestorePrompt, isTrue);
+        final exported = BackupPayload.decode(saf.writes.single.content);
+        expect(exported.favorites.single.assetKey, '101');
+        expect(exported.assets['101']!.name, 'IMG_101.jpg');
+        expect(exported.tags.single.name, 'favoritku');
+        expect(exported.colorPresets.single.name, 'Preset Uji');
+        expect(exported.colorPresets.single.warmth, 15);
+        expect(exported.albumCovers.single.albumKey, '__favorites__');
+        expect(exported.albumCovers.single.assetKey, '101');
 
-      final picked = await service.pickFolder();
-      expect(picked, isTrue);
-      expect(service.hasFolder, isTrue);
-      expect(service.folderName, 'Download/Galliera');
-
-      // Tiga perubahan beruntun → harus di-debounce jadi 1 kali tulis.
-      favorites.setFavorite('101', true);
-      tags.add('101', 'favoritku');
-      colorPresets.create(
-        name: 'Preset Uji',
-        edit: const PhotoEdit(
-          filterId: 'hangat',
-          intensity: 0.7,
-          adjust: {AdjustTool.warmth: 15},
-        ),
-      );
-      expect(service.shouldShowRestorePrompt, isFalse);
-
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(saf.writes.length, 1);
-      expect(saf.writes.single.maxVersions, 3);
-      expect(saf.writes.single.fileName, startsWith('galliera-backup-'));
-      expect(saf.writes.single.fileName, endsWith('.json'));
-
-      final exported = BackupPayload.decode(saf.writes.single.content);
-      expect(exported.favorites.single.assetKey, '101');
-      expect(exported.assets['101']!.name, 'IMG_101.jpg');
-      expect(exported.tags.single.name, 'favoritku');
-      expect(exported.colorPresets.single.name, 'Preset Uji');
-      expect(exported.colorPresets.single.warmth, 15);
-
-      service.dispose();
-      favorites.dispose();
-      tags.dispose();
-      virtualAlbums.dispose();
-      groups.dispose();
-      cinematic.dispose();
-      colorPresets.dispose();
-    });
+        service.dispose();
+        favorites.dispose();
+        tags.dispose();
+        virtualAlbums.dispose();
+        groups.dispose();
+        cinematic.dispose();
+        colorPresets.dispose();
+        albumCovers.dispose();
+      },
+    );
 
     test('BackupRestoreSummary format ringkasan sesuai PRD', () {
       const summary = BackupRestoreSummary(
@@ -466,9 +496,11 @@ void main() {
         orderEntriesRestored: 4,
         cinematicSegmentsRestored: 2,
         colorPresetsRestored: 3,
+        albumCoversRestored: 2,
       );
       expect(summary.summaryLine, '182 dari 190 item ditemukan');
       expect(summary.colorPresetsRestored, 3);
+      expect(summary.albumCoversRestored, 2);
     });
   });
 }

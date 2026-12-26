@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../data/album_cover_store.dart';
 import '../../data/album_group_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
@@ -18,12 +19,26 @@ class AlbumEntries {
     this.favorites, [
     this.virtualAlbums,
     this.groups,
+    this.albumCovers,
   ]);
 
   final GalleryController controller;
   final FavoritesStore favorites;
   final VirtualAlbumStore? virtualAlbums;
   final AlbumGroupStore? groups;
+  final AlbumCoverStore? albumCovers;
+
+  AlbumSummary? _withCustomCover(
+    String albumKey,
+    AlbumSummary? base, {
+    bool Function(AssetEntity asset)? isValid,
+  }) {
+    if (base == null || base.count == 0) return base;
+    final custom = albumCovers?.customCoverOf(albumKey);
+    if (custom == null) return base;
+    if (isValid != null && !isValid(custom)) return base;
+    return AlbumSummary(cover: custom, count: base.count);
+  }
 
   static const favoritesEmptyMessage =
       'Belum ada favorit. Ketuk ♡ saat melihat foto atau video.';
@@ -52,15 +67,23 @@ class AlbumEntries {
     String? groupKey,
     RequestType? feedType,
   }) {
+    final albumKey = key is ValueKey<String> ? key.value : 'folder:${album.id}';
+    final resolvedSummary = _withCustomCover(
+      albumKey,
+      summary,
+      isValid: feedType == RequestType.video
+          ? (a) => a.type == AssetType.video
+          : null,
+    );
     return AlbumEntry(
       key: key ?? ValueKey(album.id),
       name: name,
-      summary: summary,
+      summary: resolvedSummary,
       icon: icon,
       groupKey: groupKey,
       open: (_) => AlbumDetailPage(
         title: name,
-        albumKey: key is ValueKey<String> ? key.value : 'folder:${album.id}',
+        albumKey: albumKey,
         controller: controller,
         favorites: favorites,
         initialAssets: feedType == null
@@ -127,7 +150,11 @@ class AlbumEntries {
   AlbumEntry favoritesAlbum() => AlbumEntry(
     key: const ValueKey('__favorites__'),
     name: 'Favorit',
-    summary: favorites.summary,
+    summary: _withCustomCover(
+      '__favorites__',
+      favorites.summary,
+      isValid: (a) => favorites.isFavorite(a.id),
+    ),
     icon: Symbols.favorite_rounded,
     open: (_) => AlbumDetailPage(
       title: 'Favorit',
@@ -151,7 +178,11 @@ class AlbumEntries {
       AlbumEntry(
         key: ValueKey('__valbum_${album.id}__'),
         name: album.name,
-        summary: store.summaryOf(album.id),
+        summary: _withCustomCover(
+          'valbum:${album.id}',
+          store.summaryOf(album.id),
+          isValid: (a) => store.contains(album.id, a.id),
+        ),
         // Penanda album virtual (folder perangkat di "Album saya" tanpa ikon).
         icon: Symbols.collections_bookmark_rounded,
         groupKey: AlbumGroupStore.virtualAlbumKey(album.id),

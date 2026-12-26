@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/album_cover_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../albums/album_card.dart';
@@ -95,13 +96,21 @@ class AlbumGroupPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final groups = AlbumGroupScope.of(context);
     final virtualAlbums = VirtualAlbumScope.of(context);
-    final make = AlbumEntries(controller, favorites, virtualAlbums, groups);
+    final albumCovers = AlbumCoverScope.maybeOf(context);
+    final make = AlbumEntries(
+      controller,
+      favorites,
+      virtualAlbums,
+      groups,
+      albumCovers,
+    );
     return ListenableBuilder(
       listenable: Listenable.merge([
         controller,
         favorites,
         virtualAlbums,
         groups,
+        ?albumCovers,
       ]),
       builder: (context, _) {
         final group = groups.byId(groupId);

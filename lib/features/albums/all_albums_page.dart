@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/album_cover_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import 'album_card.dart';
@@ -21,11 +22,12 @@ class AllAlbumsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final make = AlbumEntries(controller, favorites);
+    final albumCovers = AlbumCoverScope.maybeOf(context);
+    final make = AlbumEntries(controller, favorites, null, null, albumCovers);
     return Scaffold(
       appBar: AppBar(title: const Text('Semua album')),
       body: ListenableBuilder(
-        listenable: Listenable.merge([controller, favorites]),
+        listenable: Listenable.merge([controller, favorites, ?albumCovers]),
         builder: (context, _) {
           final folders =
               [

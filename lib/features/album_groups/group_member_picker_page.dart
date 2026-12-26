@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/album_cover_store.dart';
 import '../../data/album_group_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
@@ -56,6 +57,7 @@ class _GroupMemberPickerPageState extends State<GroupMemberPickerPage> {
     widget.favorites,
     VirtualAlbumScope.of(context),
     _groups,
+    AlbumCoverScope.maybeOf(context),
   );
 
   /// Kunci album yang dicentang; diisi anggota grup saat pertama dibangun.
