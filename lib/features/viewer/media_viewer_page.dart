@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -17,12 +18,15 @@ import '../../data/media_tools.dart';
 import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
 import '../../data/favorites_store.dart';
+import '../../data/subtitle_picker.dart';
 import '../../data/video_export_effects.dart';
 import '../../data/video_thumbs.dart';
 import '../../data/watch_progress_store.dart';
 import '../../editor/photo_edit_state.dart';
 import '../../player/player_prefs.dart';
+import '../../player/video_tracks_helper.dart';
 import '../../player/widgets/ambient_backdrop.dart';
+import '../../player/widgets/audio_subtitle_sheet.dart';
 import '../../player/widgets/cinematic_bars.dart';
 import '../../player/widgets/custom_video_control.dart';
 import '../../player/widgets/video_coach_mark.dart';
@@ -1754,6 +1758,22 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     PhotoEdit.original,
   );
 
+  /// State sinkronisasi & subtitle eksternal per sesi video (`F11a-gvf`).
+  final TrackSyncState _syncState = TrackSyncState();
+  final ValueNotifier<int> _subDelayMs = ValueNotifier<int>(0);
+  final ValueNotifier<int> _audioDelayMs = ValueNotifier<int>(0);
+  final ValueNotifier<List<ExternalSubtitleFile>> _sidecarSubtitles =
+      ValueNotifier<List<ExternalSubtitleFile>>(const []);
+  final ValueNotifier<List<ExternalSubtitleFile>> _externalSubtitles =
+      ValueNotifier<List<ExternalSubtitleFile>>(const []);
+  final ValueNotifier<String?> _activeExternalSubPath = ValueNotifier<String?>(
+    null,
+  );
+  final ValueNotifier<Tracks?> _nativeTracks = ValueNotifier<Tracks?>(null);
+  final ValueNotifier<Track?> _nativeActiveTrack = ValueNotifier<Track?>(null);
+  final Set<String> _pickedTempSubPaths = {};
+  Timer? _trackRefreshTimer;
+
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
   Future<Uint8List?>? _poster;
   late final Widget? _thumb = _cachedThumb(widget.asset);
@@ -1791,6 +1811,198 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
       videoPath: path,
       currentPosition: position,
       totalDuration: total,
+    );
+  }
+
+  Future<void> _setMpvProperty(Player player, String key, String value) async {
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty(key, value);
+      } catch (e) {
+        debugPrint('[Viewer] setProperty $key=$value gagal: $e');
+      }
+    }
+  }
+
+  void _resetTrackDelays({Player? target}) {
+    _syncState.resetAll();
+    _subDelayMs.value = 0;
+    _audioDelayMs.value = 0;
+    final player = target ?? _player;
+    if (player != null) {
+      unawaited(_setMpvProperty(player, 'sub-delay', '0'));
+      unawaited(_setMpvProperty(player, 'audio-delay', '0'));
+    }
+  }
+
+  Future<void> _detectSidecarSubtitles(String videoPath) async {
+    final found = await SubtitlePickerService.detectSidecarSubtitles(
+      videoPath,
+      relativePath: widget.asset.relativePath,
+      title: widget.asset.title,
+    );
+    if (!mounted || _videoPath != videoPath) return;
+    for (final file in found) {
+      if (file.isTemp) _pickedTempSubPaths.add(file.path);
+    }
+    _sidecarSubtitles.value = found;
+  }
+
+  Future<void> _selectExternalSubtitle(ExternalSubtitleFile file) async {
+    final player = _player;
+    if (player == null) return;
+    try {
+      await player.setSubtitleTrack(
+        SubtitleTrack.uri(file.path, title: file.name),
+      );
+      if (mounted) _activeExternalSubPath.value = file.path;
+    } catch (e) {
+      debugPrint('[Viewer] muat subtitle eksternal gagal: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Gagal memuat file subtitle.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickExternalSubtitle() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final res = await SubtitlePickerService.pickExternalSubtitle();
+      if (!mounted) return;
+      switch (res) {
+        case CancelledSubtitlePick():
+          return;
+        case UnsupportedSubtitleFormat(:final name):
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                'Format "$name" belum didukung. Pilih .srt, .ass, .ssa, atau .vtt.',
+              ),
+            ),
+          );
+          return;
+        case SubtitleFileTooLarge(:final name):
+          messenger.showSnackBar(
+            SnackBar(content: Text('File "$name" terlalu besar (> 25 MB).')),
+          );
+          return;
+        case PickedSubtitle(:final file):
+          _pickedTempSubPaths.add(file.path);
+          final next = [
+            for (final existing in _externalSubtitles.value)
+              if (existing.path != file.path) existing,
+            file,
+          ];
+          _externalSubtitles.value = next;
+          await _selectExternalSubtitle(file);
+      }
+    } catch (e) {
+      debugPrint('[Viewer] pilih subtitle gagal: $e');
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Gagal membuka file subtitle.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _refreshTracksFromMpv(Player player) async {
+    if (!mounted || _player != player) return;
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      final raw = await platform.getProperty('track-list');
+      final parsed = parseMpvTracksJson(raw);
+      if (!mounted || _player != player || parsed == null) return;
+      _nativeTracks.value = parsed.tracks;
+      _nativeActiveTrack.value = parsed.active;
+    } catch (e) {
+      debugPrint('[Viewer] baca track-list gagal: $e');
+    }
+  }
+
+  void _scheduleTrackRefresh(Player player) {
+    _trackRefreshTimer?.cancel();
+    unawaited(_refreshTracksFromMpv(player));
+    _trackRefreshTimer = Timer(const Duration(milliseconds: 650), () {
+      if (!mounted || _player != player) return;
+      final hasStreamTracks =
+          filterAudioTracks(player.state.tracks.audio).isNotEmpty ||
+          filterSubtitleTracks(player.state.tracks.subtitle).isNotEmpty;
+      if (!hasStreamTracks || _nativeTracks.value == null) {
+        unawaited(_refreshTracksFromMpv(player));
+      }
+    });
+  }
+
+  void _openAudioSubtitleSheet() {
+    final player = _player;
+    if (player == null || !_ready || !mounted) return;
+    unawaited(_refreshTracksFromMpv(player));
+    unawaited(
+      showAudioSubtitleSheet(
+        context,
+        player: player,
+        subDelayMs: _subDelayMs,
+        audioDelayMs: _audioDelayMs,
+        sidecarSubtitles: _sidecarSubtitles,
+        externalSubtitles: _externalSubtitles,
+        activeExternalSubPath: _activeExternalSubPath,
+        fallbackTracks: _nativeTracks,
+        fallbackActiveTrack: _nativeActiveTrack,
+        onSelectAudioTrack: (track) async {
+          await player.setAudioTrack(track);
+          if (mounted) {
+            final current = _nativeActiveTrack.value;
+            _nativeActiveTrack.value = (current ?? player.state.track).copyWith(
+              audio: track,
+            );
+          }
+        },
+        onSelectSubtitleTrack: (track) async {
+          _activeExternalSubPath.value = null;
+          await player.setSubtitleTrack(track);
+          if (mounted) {
+            final current = _nativeActiveTrack.value;
+            _nativeActiveTrack.value = (current ?? player.state.track).copyWith(
+              subtitle: track,
+            );
+          }
+        },
+        onSelectExternalSubtitle: _selectExternalSubtitle,
+        onPickExternalSubtitle: _pickExternalSubtitle,
+        onStepSubDelay: (delta) async {
+          final next = _syncState.stepSub(delta);
+          _subDelayMs.value = next;
+          await _setMpvProperty(
+            player,
+            'sub-delay',
+            MediaSyncDelay.toMpvProperty(next),
+          );
+        },
+        onResetSubDelay: () async {
+          _syncState.subDelayMs = 0;
+          _subDelayMs.value = 0;
+          await _setMpvProperty(player, 'sub-delay', '0');
+        },
+        onStepAudioDelay: (delta) async {
+          final next = _syncState.stepAudio(delta);
+          _audioDelayMs.value = next;
+          await _setMpvProperty(
+            player,
+            'audio-delay',
+            MediaSyncDelay.toMpvProperty(next),
+          );
+        },
+        onResetAudioDelay: () async {
+          _syncState.audioDelayMs = 0;
+          _audioDelayMs.value = 0;
+          await _setMpvProperty(player, 'audio-delay', '0');
+        },
+      ),
     );
   }
 
@@ -1908,6 +2120,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
       if (_player != null && _player!.state.rate != 1.0) {
         unawaited(_player!.setRate(1.0));
       }
+      _resetTrackDelays();
       _orientationLockedByVideoLock = false;
       _stopPhysicalOrientationWatch();
       _resumeAfterRotateTimer?.cancel();
@@ -1970,6 +2183,13 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
       return;
     }
     _videoPath = file.path;
+    _activeExternalSubPath.value = null;
+    _sidecarSubtitles.value = const [];
+    _externalSubtitles.value = const [];
+    _nativeTracks.value = null;
+    _nativeActiveTrack.value = null;
+    unawaited(SubtitlePickerService.cleanupStaleCache());
+    unawaited(_detectSidecarSubtitles(file.path));
     // Tidak ada video yang terbaca dalam 8 detik → anggap gagal.
     _openTimeout = Timer(const Duration(seconds: 8), () {
       if (!_hasVideo) _fail('timeout buka');
@@ -1982,6 +2202,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
       // Teruskan `start: resume` langsung ke libmpv agar posisi lanjut
       // diterapkan secara native tanpa race condition seek() setelah open().
       await _player!.open(Media(file.path, start: resume), play: false);
+      _resetTrackDelays(target: _player);
     } catch (e) {
       _fail(e);
       return;
@@ -1995,6 +2216,9 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
       _showResumeBanner(resume);
     }
     if (widget.playing && mounted && !_failed) await _player!.play();
+    if (mounted && _player != null && !_failed) {
+      _scheduleTrackRefresh(_player!);
+    }
   }
 
   Duration? _resumeTarget() {
@@ -2105,6 +2329,20 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     _rotateHintTimer?.cancel();
     _rotateHint.dispose();
     _colorEdit.dispose();
+    _trackRefreshTimer?.cancel();
+    _subDelayMs.dispose();
+    _audioDelayMs.dispose();
+    _sidecarSubtitles.dispose();
+    _externalSubtitles.dispose();
+    _activeExternalSubPath.dispose();
+    _nativeTracks.dispose();
+    _nativeActiveTrack.dispose();
+    if (_pickedTempSubPaths.isNotEmpty) {
+      unawaited(
+        SubtitlePickerService.deleteTempFiles(List.of(_pickedTempSubPaths)),
+      );
+      _pickedTempSubPaths.clear();
+    }
     _resumeAfterRotateTimer?.cancel();
     _stopPhysicalOrientationWatch();
     _rotateSuggestion.dispose();
@@ -2634,6 +2872,11 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
                       // Bar letterbox transparan: latar viewer tetap hitam,
                       // dan ambient terlihat di baliknya bila aktif.
                       fill: Colors.transparent,
+                      // Subtitle dirender lewat _VideoSubtitleOverlay agar
+                      // selalu menempel di bawah frame video (bukan bar hitam)
+                      // dan tidak ikut berubah warna oleh filter GPU.
+                      subtitleViewConfiguration:
+                          const SubtitleViewConfiguration(visible: false),
                     );
                     if (!colorEdit.hasColor) return video;
                     return ColorFiltered(
@@ -2647,6 +2890,16 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
           ),
         ] else
           _buildPoster(),
+        if (playing && player != null && controller != null && _ready)
+          _VideoSubtitleOverlay(
+            player: player,
+            videoRect: controller.rect,
+            fit: widget.fit,
+            cinematic: widget.cinematic,
+            controlsVisible: widget.controlsVisible,
+            safePadding: widget.safePadding,
+            resolveVideoSize: () => _videoSize(player, controller.rect.value),
+          ),
         if (playing && player != null && controller != null && _ready)
           RepaintBoundary(
             child: CustomVideoControls(
@@ -2675,6 +2928,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
                   widget.onTrimFrom(pos, _currentExportEffects()),
               onEditCinematic: widget.onEditCinematic,
               onPickCover: _openCoverPicker,
+              onOpenAudioSubtitle: _openAudioSubtitleSheet,
               autoPlayNext: widget.autoPlayNext,
               onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
               locked: widget.videoLocked,
@@ -2705,6 +2959,118 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Overlay subtitle kustom yang mengikuti tepi bawah frame video yang
+/// tampil (termasuk video landscape dalam layar portrait & Mode Sinematik).
+class _VideoSubtitleOverlay extends StatelessWidget {
+  const _VideoSubtitleOverlay({
+    required this.player,
+    required this.videoRect,
+    required this.fit,
+    required this.cinematic,
+    required this.controlsVisible,
+    required this.safePadding,
+    required this.resolveVideoSize,
+  });
+
+  final Player player;
+  final ValueListenable<Rect?> videoRect;
+  final ValueNotifier<BoxFit> fit;
+  final ValueListenable<CinematicVisualState> cinematic;
+  final ValueNotifier<bool> controlsVisible;
+  final EdgeInsets safePadding;
+  final Size Function() resolveVideoSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: StreamBuilder<List<String>>(
+        stream: player.stream.subtitle,
+        initialData: player.state.subtitle,
+        builder: (context, subSnap) {
+          final lines = subSnap.data ?? player.state.subtitle;
+          final text = [
+            for (final line in lines)
+              if (line.trim().isNotEmpty) line.trim(),
+          ].join('\n');
+          if (text.isEmpty) return const SizedBox.shrink();
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final viewport = constraints.biggest;
+              return ListenableBuilder(
+                listenable: Listenable.merge([
+                  fit,
+                  cinematic,
+                  videoRect,
+                  controlsVisible,
+                ]),
+                builder: (context, _) {
+                  final cState = cinematic.value;
+                  final metrics = computeSubtitleLayout(
+                    viewport: viewport,
+                    videoSize: resolveVideoSize(),
+                    fit: fit.value,
+                    cinematicActive: cState.active,
+                    cinematicBarPct: cState.barPct,
+                    safeBottom: safePadding.bottom,
+                    safeHorizontal:
+                        16.0 +
+                        (safePadding.left > safePadding.right
+                            ? safePadding.left
+                            : safePadding.right),
+                    controlsVisible: controlsVisible.value,
+                  );
+
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        left: metrics.horizontalInset,
+                        right: metrics.horizontalInset,
+                        bottom: metrics.bottomInset,
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0x99000000),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              text,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: metrics.fontSize,
+                                height: 1.32,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w500,
+                                shadows: const [
+                                  Shadow(
+                                    color: Color(0xCC000000),
+                                    blurRadius: 4,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }

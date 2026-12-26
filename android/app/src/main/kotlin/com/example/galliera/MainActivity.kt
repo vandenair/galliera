@@ -149,6 +149,10 @@ class MainActivity : FlutterFragmentActivity() {
         backupSafHandler = backupSaf
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/backup_saf")
             .setMethodCallHandler(backupSaf)
+        val subtitlePicker = SubtitlePickerHandler(this)
+        subtitlePickerHandler = subtitlePicker
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/subtitle_picker")
+            .setMethodCallHandler(subtitlePicker)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_share")
             .setMethodCallHandler(MediaShareHandler(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/collage")
@@ -165,6 +169,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var mediaTrashHandler: MediaTrashHandler? = null
     private var mediaFolderHandler: MediaFolderHandler? = null
     private var backupSafHandler: BackupSafHandler? = null
+    private var subtitlePickerHandler: SubtitlePickerHandler? = null
 
     @Deprecated("Diteruskan ke FlutterActivity; dipakai untuk dialog izin MediaStore.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -172,6 +177,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (mediaTrashHandler?.onActivityResult(requestCode, resultCode) == true) return
         if (mediaFolderHandler?.onActivityResult(requestCode, resultCode) == true) return
         if (backupSafHandler?.onActivityResult(requestCode, resultCode, data) == true) return
+        if (subtitlePickerHandler?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 

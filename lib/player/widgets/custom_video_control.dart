@@ -20,6 +20,7 @@ import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
 import '../../features/gif/gif_trimmer.dart';
 import '../playback_rate.dart';
+import '../video_tracks_helper.dart';
 import 'ambient_backdrop.dart';
 import 'cinematic_bars.dart';
 import 'video_color_filter_panel.dart';
@@ -85,6 +86,9 @@ class CustomVideoControls extends StatefulWidget {
   /// Menu ⋮ "Pilih sampul video": buka pemilih frame sampul manual (`F10c-gvf`).
   final Future<void> Function(Duration position)? onPickCover;
 
+  /// Menu ⋮ "Audio & Subtitle": buka pemilih track subtitle/audio & sinkronisasi (`F11a-gvf`).
+  final VoidCallback? onOpenAudioSubtitle;
+
   /// Putar otomatis video berikutnya di album (Fase 8); null = bukan dari album.
   final bool? autoPlayNext;
   final VoidCallback? onToggleAutoPlayNext;
@@ -125,6 +129,7 @@ class CustomVideoControls extends StatefulWidget {
     this.onTrimFrom,
     this.onEditCinematic,
     this.onPickCover,
+    this.onOpenAudioSubtitle,
     this.autoPlayNext,
     this.onToggleAutoPlayNext,
     this.locked,
@@ -1478,99 +1483,146 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       CinematicButtonState.auto => 'Mode sinematik (otomatis)',
       _ => 'Mode sinematik',
     };
-    return PopupMenuButton<String>(
-      tooltip: 'Lainnya',
-      icon: const Icon(Symbols.more_vert_rounded),
-      // Kontrol tidak disembunyikan selama menu terbuka.
-      onOpened: () => _hideTimer?.cancel(),
-      onCanceled: _scheduleAutoHide,
-      onSelected: (value) async {
-        if (value == 'loop') {
-          await widget.player.setPlaylistMode(
-            loop ? PlaylistMode.none : PlaylistMode.single,
-          );
-          if (mounted) setState(() {});
-        } else if (value == 'auto_next') {
-          widget.onToggleAutoPlayNext?.call();
-        } else if (value == 'cinematic') {
-          _toggleCinematic();
-          return;
-        } else if (value == 'color_filter') {
-          _openColorFilterPanel();
-          return;
-        } else if (value == 'lock_orientation') {
-          widget.onToggleOrientationLock();
-        } else if (value == 'trim') {
-          await widget.player.pause();
-          widget.onTrimFrom?.call(widget.player.state.position);
-          return;
-        } else if (value == 'edit_cinematic') {
-          await widget.player.pause();
-          widget.onEditCinematic?.call(widget.player.state.position);
-          return;
-        } else if (value == 'pick_cover') {
-          await widget.player.pause();
-          await widget.onPickCover?.call(widget.player.state.position);
-          if (mounted) _scheduleAutoHide();
-          return;
-        }
-        _scheduleAutoHide();
-      },
-      itemBuilder: (_) => [
-        CheckedPopupMenuItem(
-          value: 'loop',
-          checked: loop,
-          child: const Text('Putar ulang'),
-        ),
-        if (widget.autoPlayNext != null && widget.onToggleAutoPlayNext != null)
-          CheckedPopupMenuItem(
-            value: 'auto_next',
-            checked: widget.autoPlayNext!,
-            child: const Text('Putar otomatis berikutnya'),
+    return StreamBuilder<Track>(
+      stream: widget.player.stream.track,
+      initialData: widget.player.state.track,
+      builder: (context, trackSnap) {
+        final activeTrack = trackSnap.data ?? widget.player.state.track;
+        final subActive = isSubtitleIndicatorActive(
+          activeTrack.subtitle,
+          visibleLines: widget.player.state.subtitle,
+        );
+        return PopupMenuButton<String>(
+          tooltip: 'Lainnya',
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(Symbols.more_vert_rounded),
+              if (subActive)
+                Positioned(
+                  right: -1,
+                  top: -1,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.black54, width: 1),
+                    ),
+                  ),
+                ),
+            ],
           ),
-        if (!landscape)
-          CheckedPopupMenuItem(
-            value: 'cinematic',
-            checked: cState.active,
-            child: Text(cinematicLabel),
-          ),
-        if (!landscape && widget.colorEdit != null)
-          CheckedPopupMenuItem(
-            value: 'color_filter',
-            checked: widget.colorEdit!.value.hasColor,
-            child: Text(
-              widget.colorEdit!.value.hasColor
-                  ? 'Filter warna (aktif)'
-                  : 'Filter warna',
+          // Kontrol tidak disembunyikan selama menu terbuka.
+          onOpened: () => _hideTimer?.cancel(),
+          onCanceled: _scheduleAutoHide,
+          onSelected: (value) async {
+            if (value == 'loop') {
+              await widget.player.setPlaylistMode(
+                loop ? PlaylistMode.none : PlaylistMode.single,
+              );
+              if (mounted) setState(() {});
+            } else if (value == 'auto_next') {
+              widget.onToggleAutoPlayNext?.call();
+            } else if (value == 'cinematic') {
+              _toggleCinematic();
+              return;
+            } else if (value == 'color_filter') {
+              _openColorFilterPanel();
+              return;
+            } else if (value == 'audio_subtitle') {
+              widget.onOpenAudioSubtitle?.call();
+              if (mounted) _scheduleAutoHide();
+              return;
+            } else if (value == 'lock_orientation') {
+              widget.onToggleOrientationLock();
+            } else if (value == 'trim') {
+              await widget.player.pause();
+              widget.onTrimFrom?.call(widget.player.state.position);
+              return;
+            } else if (value == 'edit_cinematic') {
+              await widget.player.pause();
+              widget.onEditCinematic?.call(widget.player.state.position);
+              return;
+            } else if (value == 'pick_cover') {
+              await widget.player.pause();
+              await widget.onPickCover?.call(widget.player.state.position);
+              if (mounted) _scheduleAutoHide();
+              return;
+            }
+            _scheduleAutoHide();
+          },
+          itemBuilder: (_) => [
+            CheckedPopupMenuItem(
+              value: 'loop',
+              checked: loop,
+              child: const Text('Putar ulang'),
             ),
-          ),
-        CheckedPopupMenuItem(
-          value: 'lock_orientation',
-          checked: widget.orientationLocked,
-          child: const Text('Kunci orientasi'),
-        ),
-        if (widget.onTrimFrom != null ||
-            widget.onEditCinematic != null ||
-            widget.onPickCover != null) ...[
-          const PopupMenuDivider(),
-          if (widget.onPickCover != null)
-            PopupMenuItem(
-              value: 'pick_cover',
-              child: Text(
-                VideoThumbs.instance.hasCustomCover(widget.assetId)
-                    ? 'Pilih sampul video (kustom)'
-                    : 'Pilih sampul video',
+            if (widget.autoPlayNext != null &&
+                widget.onToggleAutoPlayNext != null)
+              CheckedPopupMenuItem(
+                value: 'auto_next',
+                checked: widget.autoPlayNext!,
+                child: const Text('Putar otomatis berikutnya'),
               ),
+            if (widget.onOpenAudioSubtitle != null)
+              PopupMenuItem(
+                value: 'audio_subtitle',
+                child: Text(
+                  subActive
+                      ? 'Audio & Subtitle (sub aktif)'
+                      : 'Audio & Subtitle',
+                ),
+              ),
+            if (!landscape)
+              CheckedPopupMenuItem(
+                value: 'cinematic',
+                checked: cState.active,
+                child: Text(cinematicLabel),
+              ),
+            if (!landscape && widget.colorEdit != null)
+              CheckedPopupMenuItem(
+                value: 'color_filter',
+                checked: widget.colorEdit!.value.hasColor,
+                child: Text(
+                  widget.colorEdit!.value.hasColor
+                      ? 'Filter warna (aktif)'
+                      : 'Filter warna',
+                ),
+              ),
+            CheckedPopupMenuItem(
+              value: 'lock_orientation',
+              checked: widget.orientationLocked,
+              child: const Text('Kunci orientasi'),
             ),
-          if (widget.onEditCinematic != null)
-            const PopupMenuItem(
-              value: 'edit_cinematic',
-              child: Text('Atur momen sinematik'),
-            ),
-          if (widget.onTrimFrom != null)
-            const PopupMenuItem(value: 'trim', child: Text('Potong dari sini')),
-        ],
-      ],
+            if (widget.onTrimFrom != null ||
+                widget.onEditCinematic != null ||
+                widget.onPickCover != null) ...[
+              const PopupMenuDivider(),
+              if (widget.onPickCover != null)
+                PopupMenuItem(
+                  value: 'pick_cover',
+                  child: Text(
+                    VideoThumbs.instance.hasCustomCover(widget.assetId)
+                        ? 'Pilih sampul video (kustom)'
+                        : 'Pilih sampul video',
+                  ),
+                ),
+              if (widget.onEditCinematic != null)
+                const PopupMenuItem(
+                  value: 'edit_cinematic',
+                  child: Text('Atur momen sinematik'),
+                ),
+              if (widget.onTrimFrom != null)
+                const PopupMenuItem(
+                  value: 'trim',
+                  child: Text('Potong dari sini'),
+                ),
+            ],
+          ],
+        );
+      },
     );
   }
 
