@@ -2,6 +2,7 @@ mod gif_engine;
 mod image_ops;
 mod intro_detector;
 mod media_analysis;
+mod moment_detector;
 mod vault_crypto;
 
 use std::ffi::{c_char, CStr, CString};
@@ -23,7 +24,7 @@ use rayon::ThreadPoolBuilder;
 /// Versi ABI publik `galliera_core` untuk verifikasi kompatibilitas FFI.
 #[no_mangle]
 pub extern "C" fn galliera_core_abi_version() -> u32 {
-    5
+    6
 }
 
 /// Fungsi smoke test FFI untuk memastikan jembatan Dart -> Rust berjalan.
@@ -523,6 +524,78 @@ pub extern "C" fn galliera_core_intro_cancel(job_id: u32) {
     intro_detector::cancel_intro_job(job_id);
 }
 
+/// Deteksi puncak audio (*beat*) dan/atau perubahan adegan (*scene cut*) dari
+/// file PCM mono `i16` little-endian dan/atau file raw luma grayscale (`u8`).
+///
+/// `mode`: `0` = all, `1` = beatOnly, `2` = sceneOnly.
+/// Mengembalikan pointer string TSV `<timestamp_ms>\t<kind>\t<strength>\n`
+/// yang **wajib** dibebaskan lewat `galliera_core_free_string`, atau null bila
+/// dibatalkan / argumen tidak valid / error fatal.
+#[no_mangle]
+pub extern "C" fn galliera_core_detect_moments(
+    job_id: u32,
+    pcm_path_utf8: *const c_char,
+    sample_rate: u32,
+    luma_path_utf8: *const c_char,
+    frame_w: u32,
+    frame_h: u32,
+    luma_fps: f32,
+    mode: u32,
+    min_cooldown_ms: u32,
+    sensitivity: f32,
+) -> *mut c_char {
+    catch_unwind(|| {
+        let pcm_path = if pcm_path_utf8.is_null() {
+            ""
+        } else {
+            match unsafe { CStr::from_ptr(pcm_path_utf8) }.to_str() {
+                Ok(s) => s,
+                Err(_) => return std::ptr::null_mut(),
+            }
+        };
+        let luma_path = if luma_path_utf8.is_null() {
+            ""
+        } else {
+            match unsafe { CStr::from_ptr(luma_path_utf8) }.to_str() {
+                Ok(s) => s,
+                Err(_) => return std::ptr::null_mut(),
+            }
+        };
+        let tsv = match moment_detector::detect_moments_inner(
+            job_id,
+            pcm_path,
+            sample_rate,
+            luma_path,
+            frame_w,
+            frame_h,
+            luma_fps,
+            mode,
+            min_cooldown_ms as u64,
+            sensitivity,
+        ) {
+            Some(s) => s,
+            None => return std::ptr::null_mut(),
+        };
+        match CString::new(tsv) {
+            Ok(c) => c.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Progres job deteksi momen (`0..=1000`).
+#[no_mangle]
+pub extern "C" fn galliera_core_moment_get_progress(job_id: u32) -> i32 {
+    moment_detector::get_moment_progress_permille(job_id)
+}
+
+/// Batalkan job deteksi momen yang sedang berjalan.
+#[no_mangle]
+pub extern "C" fn galliera_core_moment_cancel(job_id: u32) {
+    moment_detector::cancel_moment_job(job_id);
+}
+
 /// Enkripsi file secara *chunked streaming* (`GLV1`, `ChaCha20-Poly1305`).
 ///
 /// Mengembalikan: `1` = ok, `0` = batal, `-1` = argumen, `-2` = I/O,
@@ -670,8 +743,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn abi_version_is_five() {
-        assert_eq!(galliera_core_abi_version(), 5);
+    fn abi_version_is_six() {
+        assert_eq!(galliera_core_abi_version(), 6);
     }
 
     #[test]
@@ -1445,6 +1518,90 @@ mod tests {
             vault_crypto::VAULT_OK
         );
         assert!(rnd.iter().any(|&b| b != 0));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_moments_ffi_returns_sorted_tsv_and_handles_cancel() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("galliera_moments_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let sr = 8000usize;
+        let mut pcm_bytes = Vec::with_capacity(sr * 10 * 2);
+        for i in 0..(sr * 10) {
+            let mut s = ((i as f32 * 0.05).sin() * 250.0) as i16;
+            if i >= sr * 4 && i < sr * 4 + 1200 {
+                let env = 1.0 - ((i - sr * 4) as f32 / 1200.0);
+                s = s.saturating_add(((i as f32 * 0.25).sin() * 24000.0 * env) as i16);
+            }
+            pcm_bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        let pcm_path = dir.join("audio.pcm");
+        fs::write(&pcm_path, &pcm_bytes).unwrap();
+
+        let w = 64u32;
+        let h = 36u32;
+        let px = (w * h) as usize;
+        let mut luma = Vec::with_capacity(px * 30);
+        for f in 0..30 {
+            let v = if f < 6 { 20u8 } else { 225u8 };
+            luma.extend(std::iter::repeat_n(v, px));
+        }
+        let luma_path = dir.join("luma.raw");
+        fs::write(&luma_path, &luma).unwrap();
+
+        let c_pcm = CString::new(pcm_path.to_string_lossy().as_ref()).unwrap();
+        let c_luma = CString::new(luma_path.to_string_lossy().as_ref()).unwrap();
+
+        let ptr = galliera_core_detect_moments(
+            501,
+            c_pcm.as_ptr(),
+            sr as u32,
+            c_luma.as_ptr(),
+            w,
+            h,
+            3.0,
+            moment_detector::MODE_ALL,
+            1500,
+            1.0,
+        );
+        assert!(!ptr.is_null());
+        let tsv = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        galliera_core_free_string(ptr);
+
+        assert_eq!(galliera_core_moment_get_progress(501), 1000);
+        assert!(tsv.contains("\tscene\t"), "scene marker hilang: {tsv}");
+        assert!(tsv.contains("\tbeat\t"), "beat marker hilang: {tsv}");
+
+        let lines: Vec<&str> = tsv.lines().collect();
+        assert!(lines.len() >= 2);
+        let mut prev_ts = 0u64;
+        for line in lines {
+            let ts: u64 = line.split('\t').next().unwrap().parse().unwrap();
+            assert!(ts >= prev_ts, "TSV tidak terurut kronologis: {tsv}");
+            prev_ts = ts;
+        }
+
+        // Uji cancel lewat FFI.
+        galliera_core_moment_cancel(502);
+        let cancelled = galliera_core_detect_moments(
+            502,
+            c_pcm.as_ptr(),
+            sr as u32,
+            c_luma.as_ptr(),
+            w,
+            h,
+            3.0,
+            moment_detector::MODE_ALL,
+            1500,
+            1.0,
+        );
+        assert!(cancelled.is_null());
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -154,6 +154,39 @@ typedef _IntroGetProgressDart = int Function();
 typedef _IntroCancelNative = ffi.Void Function(ffi.Uint32);
 typedef _IntroCancelDart = void Function(int);
 
+typedef _DetectMomentsNative =
+    ffi.Pointer<Utf8> Function(
+      ffi.Uint32,
+      ffi.Pointer<Utf8>,
+      ffi.Uint32,
+      ffi.Pointer<Utf8>,
+      ffi.Uint32,
+      ffi.Uint32,
+      ffi.Float,
+      ffi.Uint32,
+      ffi.Uint32,
+      ffi.Float,
+    );
+typedef _DetectMomentsDart =
+    ffi.Pointer<Utf8> Function(
+      int,
+      ffi.Pointer<Utf8>,
+      int,
+      ffi.Pointer<Utf8>,
+      int,
+      int,
+      double,
+      int,
+      int,
+      double,
+    );
+
+typedef _MomentGetProgressNative = ffi.Int32 Function(ffi.Uint32);
+typedef _MomentGetProgressDart = int Function(int);
+
+typedef _MomentCancelNative = ffi.Void Function(ffi.Uint32);
+typedef _MomentCancelDart = void Function(int);
+
 /// Status operasi enkripsi/dekripsi streaming Private Vault (`GLV1`, ABI >= 4).
 enum VaultCryptoStatus {
   ok,
@@ -203,6 +236,111 @@ typedef ThumbBatchPair = ({String inputPath, String outputPath});
 /// Spesifikasi satu frame untuk encoder GIF Rust (`barPct`: tinggi bar hitam
 /// sinematik atas/bawah dalam rasio `0.0..0.45`).
 typedef GifFrameSpec = ({String path, double barPct});
+
+/// Jenis penanda momen otomatis dari engine Rust `galliera_core` (ABI >= 6).
+enum MomentKind {
+  beat,
+  scene;
+
+  static MomentKind? fromWire(String raw) => switch (raw.trim().toLowerCase()) {
+    'beat' => MomentKind.beat,
+    'scene' => MomentKind.scene,
+    _ => null,
+  };
+
+  String get wire => name;
+}
+
+/// Mode deteksi momen otomatis (`I3d-core`, ABI >= 6).
+enum MomentDetectionMode {
+  all(0),
+  beatOnly(1),
+  sceneOnly(2);
+
+  const MomentDetectionMode(this.nativeCode);
+  final int nativeCode;
+}
+
+/// Satu penanda puncak audio (`beat`) atau perpindahan adegan (`scene`).
+@immutable
+class MomentMarker {
+  const MomentMarker({
+    required this.timestampMs,
+    required this.kind,
+    required this.strength,
+  });
+
+  final int timestampMs;
+  final MomentKind kind;
+
+  /// Kekuatan relatif ternormalisasi (`0.0..1.0`).
+  final double strength;
+
+  Map<String, Object> toJson() => {
+    't': timestampMs,
+    'k': kind.wire,
+    's': strength,
+  };
+
+  static MomentMarker? fromJson(Map<Object?, Object?> map) {
+    final t = (map['t'] as num?)?.toInt();
+    final kindRaw = map['k'] as String?;
+    final s = (map['s'] as num?)?.toDouble();
+    if (t == null || t < 0 || kindRaw == null || s == null || s.isNaN) {
+      return null;
+    }
+    final kind = MomentKind.fromWire(kindRaw);
+    if (kind == null) return null;
+    return MomentMarker(
+      timestampMs: t,
+      kind: kind,
+      strength: s.clamp(0.0, 1.0),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MomentMarker &&
+      other.timestampMs == timestampMs &&
+      other.kind == kind &&
+      (other.strength - strength).abs() < 1e-6;
+
+  @override
+  int get hashCode => Object.hash(timestampMs, kind, strength);
+
+  @override
+  String toString() =>
+      'MomentMarker(${timestampMs}ms, ${kind.wire}, ${strength.toStringAsFixed(3)})';
+}
+
+/// Parse TSV `<timestamp_ms>\t<kind>\t<strength>\n` dari `galliera_core_detect_moments`.
+List<MomentMarker> parseMomentsTsv(String raw) {
+  final markers = <MomentMarker>[];
+  for (final line in raw.split('\n')) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    final parts = trimmed.split('\t');
+    if (parts.length != 3) continue;
+    final ts = int.tryParse(parts[0]);
+    final kind = MomentKind.fromWire(parts[1]);
+    final strength = double.tryParse(parts[2]);
+    if (ts == null ||
+        ts < 0 ||
+        kind == null ||
+        strength == null ||
+        strength.isNaN) {
+      continue;
+    }
+    markers.add(
+      MomentMarker(
+        timestampMs: ts,
+        kind: kind,
+        strength: strength.clamp(0.0, 1.0),
+      ),
+    );
+  }
+  return markers;
+}
 
 /// Hasil deteksi segmen intro lintas episode dari engine Rust `galliera_core`
 /// (ABI >= 5).
@@ -644,6 +782,76 @@ Future<String?> _spawnDetectIntrosIsolate(
   () => _runDetectIntrosInIsolate(jobId, payload, sampleRate, maxThreads),
 );
 
+String? _runDetectMomentsInIsolate(
+  int jobId,
+  String pcmPath,
+  int sampleRate,
+  String lumaPath,
+  int frameW,
+  int frameH,
+  double lumaFps,
+  int mode,
+  int minCooldownMs,
+  double sensitivity,
+) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final fn = lib.lookupFunction<_DetectMomentsNative, _DetectMomentsDart>(
+    'galliera_core_detect_moments',
+  );
+  final freeFn = lib.lookupFunction<_FreeStringNative, _FreeStringDart>(
+    'galliera_core_free_string',
+  );
+  final pcmPtr = pcmPath.isEmpty ? ffi.nullptr : pcmPath.toNativeUtf8();
+  final lumaPtr = lumaPath.isEmpty ? ffi.nullptr : lumaPath.toNativeUtf8();
+  ffi.Pointer<Utf8> outPtr = ffi.nullptr;
+  try {
+    outPtr = fn(
+      jobId,
+      pcmPtr,
+      sampleRate,
+      lumaPtr,
+      frameW,
+      frameH,
+      lumaFps,
+      mode,
+      minCooldownMs,
+      sensitivity,
+    );
+    if (outPtr == ffi.nullptr) return null;
+    return outPtr.toDartString();
+  } finally {
+    if (pcmPtr != ffi.nullptr) calloc.free(pcmPtr);
+    if (lumaPtr != ffi.nullptr) calloc.free(lumaPtr);
+    if (outPtr != ffi.nullptr) freeFn(outPtr);
+  }
+}
+
+Future<String?> _spawnDetectMomentsIsolate(
+  int jobId,
+  String pcmPath,
+  int sampleRate,
+  String lumaPath,
+  int frameW,
+  int frameH,
+  double lumaFps,
+  int mode,
+  int minCooldownMs,
+  double sensitivity,
+) => Isolate.run(
+  () => _runDetectMomentsInIsolate(
+    jobId,
+    pcmPath,
+    sampleRate,
+    lumaPath,
+    frameW,
+    frameH,
+    lumaFps,
+    mode,
+    minCooldownMs,
+    sensitivity,
+  ),
+);
+
 /// Bridge FFI tipis ke library native Rust `libgalliera_core.so`.
 ///
 /// Library dibuka secara lazy hanya saat pertama kali diakses di Android,
@@ -662,6 +870,7 @@ class RustBridge {
   int _analysisJobCounter = 0;
   int _vaultJobCounter = 0;
   int _introJobCounter = 0;
+  int _momentJobCounter = 0;
   String? _lastAnalysisError;
 
   /// Ringkasan error terakhir dari `analyzePhotosBatch` (untuk diagnostik UI
@@ -678,6 +887,8 @@ class RustBridge {
   _VaultCancelDart? _vaultCancelFn;
   _IntroGetProgressDart? _introProgressFn;
   _IntroCancelDart? _introCancelFn;
+  _MomentGetProgressDart? _momentProgressFn;
+  _MomentCancelDart? _momentCancelFn;
 
   void _ensureLoaded() {
     if (_attemptedLoad) return;
@@ -747,6 +958,20 @@ class RustBridge {
         _introProgressFn = null;
         _introCancelFn = null;
       }
+      try {
+        _momentProgressFn = lib
+            .lookupFunction<_MomentGetProgressNative, _MomentGetProgressDart>(
+              'galliera_core_moment_get_progress',
+            );
+        _momentCancelFn = lib
+            .lookupFunction<_MomentCancelNative, _MomentCancelDart>(
+              'galliera_core_moment_cancel',
+            );
+      } catch (_) {
+        // Tetap kompatibel bila .so versi ABI < 6 masih terpasang.
+        _momentProgressFn = null;
+        _momentCancelFn = null;
+      }
       _lib = lib;
     } catch (_) {
       _lib = null;
@@ -760,6 +985,8 @@ class RustBridge {
       _vaultCancelFn = null;
       _introProgressFn = null;
       _introCancelFn = null;
+      _momentProgressFn = null;
+      _momentCancelFn = null;
     }
   }
 
@@ -791,6 +1018,12 @@ class RustBridge {
   bool get supportsIntroDetection {
     final ver = abiVersion();
     return ver != null && ver >= 5 && _introCancelFn != null;
+  }
+
+  /// True jika engine deteksi beat & scene cut Rust (ABI >= 6) tersedia.
+  bool get supportsMomentDetection {
+    final ver = abiVersion();
+    return ver != null && ver >= 6 && _momentCancelFn != null;
   }
 
   /// Versi ABI `galliera_core`, atau `null` bila library native tidak tersedia.
@@ -864,6 +1097,73 @@ class RustBridge {
   void cancelIntroDetection(int jobId) {
     _ensureLoaded();
     if (jobId > 0) _introCancelFn?.call(jobId);
+  }
+
+  /// ID job deteksi momen monotonik (mulai dari 1).
+  int nextMomentJobId() => ++_momentJobCounter;
+
+  /// Progres deteksi momen (`0..1000`), atau `0` bila tak tersedia.
+  int getMomentProgress(int jobId) {
+    _ensureLoaded();
+    if (jobId <= 0) return 0;
+    return _momentProgressFn?.call(jobId) ?? 0;
+  }
+
+  /// Batalkan job deteksi momen Rust yang sedang berjalan di Isolate lain.
+  void cancelMomentJob(int jobId) {
+    _ensureLoaded();
+    if (jobId > 0) _momentCancelFn?.call(jobId);
+  }
+
+  /// Deteksi puncak audio (*beat*) dan/atau perubahan adegan (*scene cut*)
+  /// dari file PCM mono `i16` dan/atau raw luma grayscale (`u8`) di Isolate terpisah.
+  Future<List<MomentMarker>?> detectMoments({
+    required int jobId,
+    String pcmPath = '',
+    int sampleRate = 8000,
+    String lumaPath = '',
+    int frameW = 64,
+    int frameH = 36,
+    double lumaFps = 3.0,
+    MomentDetectionMode mode = MomentDetectionMode.all,
+    int minCooldownMs = 1500,
+    double sensitivity = 1.0,
+    ValueChanged<double>? onProgress,
+  }) async {
+    if (!supportsMomentDetection) return null;
+    if (pcmPath.isEmpty && lumaPath.isEmpty) {
+      onProgress?.call(1.0);
+      return const [];
+    }
+
+    Timer? progressTimer;
+    if (onProgress != null) {
+      progressTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+        onProgress((getMomentProgress(jobId) / 1000.0).clamp(0.0, 1.0));
+      });
+    }
+    try {
+      final raw = await _spawnDetectMomentsIsolate(
+        jobId,
+        pcmPath,
+        sampleRate,
+        lumaPath,
+        frameW,
+        frameH,
+        lumaFps,
+        mode.nativeCode,
+        minCooldownMs,
+        sensitivity,
+      );
+      if (raw == null) return null;
+      onProgress?.call(1.0);
+      return parseMomentsTsv(raw);
+    } catch (e) {
+      debugPrint('[RustBridge] detectMoments gagal: $e');
+      return null;
+    } finally {
+      progressTimer?.cancel();
+    }
   }
 
   /// Deteksi segmen intro lintas episode dari daftar path file PCM mono `i16`
