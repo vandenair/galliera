@@ -111,11 +111,11 @@ Uint8List _makeSqliteHeaderBytes(int userVersion, {int totalLength = 128}) {
 }
 
 void main() {
-  group('Audit skema & migrasi LocalDb (v1 -> v15)', () {
+  group('Audit skema & migrasi LocalDb (v1 -> v16)', () {
     test(
       'seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah',
       () {
-        expect(LocalDb.version, 15);
+        expect(LocalDb.version, 16);
         expect(LocalDb.migrationVersions, [
           1,
           2,
@@ -132,6 +132,7 @@ void main() {
           13,
           14,
           15,
+          16,
         ]);
       },
     );
@@ -157,7 +158,7 @@ void main() {
             if (sql.toUpperCase().contains('CREATE INDEX')) sql,
         ];
 
-        expect(createTables.length, 20);
+        expect(createTables.length, 21);
         for (final stmt in createTables) {
           expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
         }
@@ -454,6 +455,32 @@ void main() {
       expect(pref.preferredSubLang, 'id');
     });
 
+    test('membaca tabel episode_intros pada skema v16', () async {
+      final db = _RecordingDb(
+        existingTables: const {'episode_intros'},
+        tableRows: const {
+          'episode_intros': [
+            {
+              'asset_id': '888',
+              'start_ms': 62000,
+              'end_ms': 152000,
+              'confidence': 0.91,
+              'updated_at': 1700000004000,
+            },
+          ],
+        },
+      );
+
+      final payload = await LocalDb.buildPreMigrationPayload(db);
+      expect(payload.episodeIntros.length, 1);
+      final intro = payload.episodeIntros.single;
+      expect(intro.assetKey, '888');
+      expect(intro.startMs, 62000);
+      expect(intro.endMs, 152000);
+      expect(intro.confidence, closeTo(0.91, 0.001));
+      expect(payload.assets.containsKey('888'), isTrue);
+    });
+
     test('membaca tabel album_covers pada skema v14', () async {
       final db = _RecordingDb(
         existingTables: const {'album_covers'},
@@ -502,6 +529,32 @@ void main() {
       expect(pref.useMkvChapters, isTrue);
       expect(pref.preferredAudioLang, 'ja');
       expect(pref.preferredSubLang, 'id');
+    });
+
+    test('membaca tabel episode_intros pada skema v16', () async {
+      final db = _RecordingDb(
+        existingTables: const {'episode_intros'},
+        tableRows: const {
+          'episode_intros': [
+            {
+              'asset_id': '888',
+              'start_ms': 62000,
+              'end_ms': 152000,
+              'confidence': 0.91,
+              'updated_at': 1700000004000,
+            },
+          ],
+        },
+      );
+
+      final payload = await LocalDb.buildPreMigrationPayload(db);
+      expect(payload.episodeIntros.length, 1);
+      final intro = payload.episodeIntros.single;
+      expect(intro.assetKey, '888');
+      expect(intro.startMs, 62000);
+      expect(intro.endMs, 152000);
+      expect(intro.confidence, closeTo(0.91, 0.001));
+      expect(payload.assets.containsKey('888'), isTrue);
     });
 
     test('membaca seluruh tabel kurasi lokal pada skema v8', () async {

@@ -18,7 +18,7 @@ class LocalDb {
   LocalDb({BackupSafBackend saf = const MethodChannelBackupSaf()}) : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 15;
+  static const version = 16;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -290,6 +290,17 @@ class LocalDb {
         use_mkv_chapters INTEGER NOT NULL DEFAULT 1,
         preferred_audio_lang TEXT,
         preferred_sub_lang TEXT,
+        updated_at INTEGER NOT NULL
+      )
+    '''),
+    // Hasil deteksi intro otomatis lintas episode (audio correlation Rust).
+    // Ikut cadangan JSON I1.
+    16: (db) => db.execute('''
+      CREATE TABLE IF NOT EXISTS episode_intros(
+        asset_id TEXT PRIMARY KEY,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        confidence REAL NOT NULL,
         updated_at INTEGER NOT NULL
       )
     '''),
@@ -700,6 +711,28 @@ class LocalDb {
       }
     }
 
+    final episodeIntros = <BackupEpisodeIntro>[];
+    if (tables.contains('episode_intros')) {
+      final rows = await db.query('episode_intros', orderBy: 'asset_id ASC');
+      for (final row in rows) {
+        final assetId = row['asset_id'] as String?;
+        if (assetId == null || assetId.isEmpty) continue;
+        final startMs = (row['start_ms'] as num?)?.toInt() ?? 0;
+        final endMs = (row['end_ms'] as num?)?.toInt() ?? 0;
+        if (endMs <= startMs) continue;
+        assetIds.add(assetId);
+        episodeIntros.add(
+          BackupEpisodeIntro(
+            assetKey: assetId,
+            startMs: startMs,
+            endMs: endMs,
+            confidence: (row['confidence'] as num?)?.toDouble() ?? 0.0,
+            updatedAt: (row['updated_at'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+    }
+
     var fingerprints = const <String, MediaFingerprint>{};
     if (saf != null && assetIds.isNotEmpty) {
       try {
@@ -731,6 +764,7 @@ class LocalDb {
       colorPresets: colorPresets,
       albumCovers: albumCovers,
       albumMarathonPrefs: albumMarathonPrefs,
+      episodeIntros: episodeIntros,
     );
   }
 
@@ -747,7 +781,8 @@ class LocalDb {
           payload.albumOrder.isEmpty &&
           payload.colorPresets.isEmpty &&
           payload.albumCovers.isEmpty &&
-          payload.albumMarathonPrefs.isEmpty) {
+          payload.albumMarathonPrefs.isEmpty &&
+          payload.episodeIntros.isEmpty) {
         return;
       }
       final ts = DateTime.now().millisecondsSinceEpoch;

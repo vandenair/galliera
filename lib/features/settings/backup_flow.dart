@@ -50,6 +50,8 @@ class _RestoreSummaryDialog extends StatelessWidget {
         '${summary.albumCoversRestored} sampul album',
       if (summary.marathonPrefsRestored > 0)
         '${summary.marathonPrefsRestored} pengaturan maraton',
+      if (summary.episodeIntrosRestored > 0)
+        '${summary.episodeIntrosRestored} intro episode',
     ];
 
     return AlertDialog(

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/episode_intro_store.dart';
+import '../../data/intro_detection_service.dart';
 import '../../data/marathon_prefs_store.dart';
 import '../../player/intro_skip_helper.dart';
 
@@ -40,6 +43,8 @@ Future<void> showMarathonPrefsSheet(
   required String albumKey,
   required String albumName,
   required MarathonPrefsStore store,
+  EpisodeIntroStore? introStore,
+  List<AssetEntity> videos = const [],
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -53,6 +58,8 @@ Future<void> showMarathonPrefsSheet(
       albumKey: albumKey,
       albumName: albumName,
       store: store,
+      introStore: introStore,
+      videos: videos,
     ),
   );
 }
@@ -62,11 +69,15 @@ class _MarathonPrefsSheet extends StatefulWidget {
     required this.albumKey,
     required this.albumName,
     required this.store,
+    this.introStore,
+    this.videos = const [],
   });
 
   final String albumKey;
   final String albumName;
   final MarathonPrefsStore store;
+  final EpisodeIntroStore? introStore;
+  final List<AssetEntity> videos;
 
   @override
   State<_MarathonPrefsSheet> createState() => _MarathonPrefsSheetState();
@@ -74,6 +85,105 @@ class _MarathonPrefsSheet extends StatefulWidget {
 
 class _MarathonPrefsSheetState extends State<_MarathonPrefsSheet> {
   late AlbumMarathonPrefs _prefs = widget.store.prefsOf(widget.albumKey);
+  IntroDetectionHandle? _detectHandle;
+  IntroDetectionProgress? _detectProgress;
+
+  bool get _detecting => _detectHandle != null;
+
+  List<AssetEntity> get _eligibleVideos => [
+    for (final v in widget.videos)
+      if (v.type == AssetType.video &&
+          v.duration >= kIntroAnalysisMinDurationSec)
+        v,
+  ];
+
+  @override
+  void dispose() {
+    _detectHandle?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _startIntroDetection() async {
+    final introStore = widget.introStore;
+    if (introStore == null || _detecting) return;
+    final eligible = _eligibleVideos;
+    if (eligible.length < 2) return;
+
+    final handle = IntroDetectionHandle();
+    setState(() {
+      _detectHandle = handle;
+      _detectProgress = const IntroDetectionProgress(
+        fraction: 0.0,
+        stageLabel: 'Menyiapkan ekstraksi audio…',
+      );
+    });
+
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await detectAlbumIntros(
+      videos: eligible,
+      store: introStore,
+      handle: handle,
+      onProgress: (p) {
+        if (!mounted || handle.isCancelled) return;
+        setState(() => _detectProgress = p);
+      },
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _detectHandle = null;
+      _detectProgress = null;
+    });
+
+    switch (res.status) {
+      case IntroDetectionStatus.completed:
+      case IntroDetectionStatus.cancelled:
+        break;
+      case IntroDetectionStatus.notEnoughVideos:
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Perlu minimal 2 video berdurasi ≥ 3 menit untuk deteksi intro.',
+            ),
+          ),
+        );
+      case IntroDetectionStatus.noIntroFound:
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak ditemukan segmen intro yang sama antar episode.',
+            ),
+          ),
+        );
+      case IntroDetectionStatus.engineUnavailable:
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Mesin analisis audio Rust ABI v5 belum tersedia.'),
+          ),
+        );
+      case IntroDetectionStatus.failed:
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(res.errorMessage ?? 'Deteksi intro otomatis gagal.'),
+          ),
+        );
+    }
+  }
+
+  void _cancelIntroDetection() {
+    _detectHandle?.cancel();
+    setState(() {
+      _detectHandle = null;
+      _detectProgress = null;
+    });
+  }
+
+  void _clearDetectedIntros() {
+    final introStore = widget.introStore;
+    if (introStore == null) return;
+    introStore.clearForAssets([for (final v in widget.videos) v.id]);
+    setState(() {});
+  }
 
   void _update(AlbumMarathonPrefs next) {
     setState(() => _prefs = next);
@@ -275,6 +385,10 @@ class _MarathonPrefsSheetState extends State<_MarathonPrefsSheet> {
                       ],
                     ),
                   ),
+                  if (widget.introStore != null) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    _buildAudioIntroCard(theme, scheme),
+                  ],
                   const SizedBox(height: AppSpacing.md),
                   Text(
                     'Durasi fallback Lewati Intro',
@@ -352,6 +466,101 @@ class _MarathonPrefsSheetState extends State<_MarathonPrefsSheet> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAudioIntroCard(ThemeData theme, ColorScheme scheme) {
+    final introStore = widget.introStore!;
+    final eligible = _eligibleVideos;
+    final eligibleIds = [for (final v in eligible) v.id];
+
+    return ListenableBuilder(
+      listenable: introStore,
+      builder: (context, _) {
+        final detectedCount = introStore.countForAssets(eligibleIds);
+        final canScan = eligible.length >= 2 && !_detecting;
+        final progress = _detectProgress;
+
+        return Container(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Deteksi Intro Otomatis (Audio)',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: scheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                eligible.length < 2
+                    ? 'Perlu minimal 2 video ≥ 3 menit di album ini.'
+                    : '$detectedCount dari ${eligible.length} episode terdeteksi.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              if (progress != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                LinearProgressIndicator(value: progress.fraction.clamp(0, 1)),
+                const SizedBox(height: AppSpacing.xs),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        progress.stageLabel,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _cancelIntroDetection,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      child: const Text('Batal'),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: canScan ? _startIntroDetection : null,
+                      icon: const Icon(Symbols.graphic_eq_rounded, size: 18),
+                      label: const Text('Deteksi Intro Album'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                    ),
+                    if (detectedCount > 0)
+                      OutlinedButton.icon(
+                        onPressed: _clearDetectedIntros,
+                        icon: const Icon(
+                          Symbols.delete_sweep_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('Hapus hasil deteksi'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

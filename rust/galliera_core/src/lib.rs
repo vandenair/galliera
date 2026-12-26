@@ -1,5 +1,6 @@
 mod gif_engine;
 mod image_ops;
+mod intro_detector;
 mod media_analysis;
 mod vault_crypto;
 
@@ -22,7 +23,7 @@ use rayon::ThreadPoolBuilder;
 /// Versi ABI publik `galliera_core` untuk verifikasi kompatibilitas FFI.
 #[no_mangle]
 pub extern "C" fn galliera_core_abi_version() -> u32 {
-    4
+    5
 }
 
 /// Fungsi smoke test FFI untuk memastikan jembatan Dart -> Rust berjalan.
@@ -472,6 +473,56 @@ pub extern "C" fn galliera_core_analysis_cancel(job_id: u32) {
     media_analysis::cancel_analysis_job(job_id);
 }
 
+/// Deteksi segmen intro bersama lintas episode dari daftar path file PCM mono
+/// `i16` little-endian (dipisah `\n`).
+///
+/// Mengembalikan pointer string TSV `<index>\t<start_ms>\t<end_ms>\t<confidence>\n`
+/// yang **wajib** dibebaskan lewat `galliera_core_free_string`, atau null bila
+/// dibatalkan / argumen tidak valid / error fatal.
+#[no_mangle]
+pub extern "C" fn galliera_core_detect_intros_batch(
+    job_id: u32,
+    pcm_paths_utf8: *const c_char,
+    sample_rate: u32,
+    max_threads: u32,
+) -> *mut c_char {
+    if pcm_paths_utf8.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(|| {
+        let paths = match unsafe { CStr::from_ptr(pcm_paths_utf8) }.to_str() {
+            Ok(s) => s,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let tsv = match intro_detector::detect_intros_batch_inner(
+            job_id,
+            paths,
+            sample_rate,
+            max_threads as usize,
+        ) {
+            Some(s) => s,
+            None => return std::ptr::null_mut(),
+        };
+        match CString::new(tsv) {
+            Ok(c) => c.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Progres batch deteksi intro terakhir dalam skala permil `0..=1000`.
+#[no_mangle]
+pub extern "C" fn galliera_core_intro_get_progress() -> i32 {
+    intro_detector::get_intro_progress_permille()
+}
+
+/// Batalkan job deteksi intro yang sedang berjalan.
+#[no_mangle]
+pub extern "C" fn galliera_core_intro_cancel(job_id: u32) {
+    intro_detector::cancel_intro_job(job_id);
+}
+
 /// Enkripsi file secara *chunked streaming* (`GLV1`, `ChaCha20-Poly1305`).
 ///
 /// Mengembalikan: `1` = ok, `0` = batal, `-1` = argumen, `-2` = I/O,
@@ -619,8 +670,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn abi_version_is_four() {
-        assert_eq!(galliera_core_abi_version(), 4);
+    fn abi_version_is_five() {
+        assert_eq!(galliera_core_abi_version(), 5);
     }
 
     #[test]

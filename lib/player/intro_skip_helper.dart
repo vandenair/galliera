@@ -29,6 +29,11 @@ const int kRelativeIntroMinVideoMs = 180000; // 3 menit
 /// Jendela waktu awal video untuk menampilkan *Relative Skip* (cold open).
 const int kRelativeIntroWindowEndMs = 300000; // 5 menit pertama
 
+/// Lead-in kemunculan tombol `Lewati Intro` untuk hasil deteksi audio
+/// (**Lapis 1b**), mengompensasi *fade-in* lagu, *smoothing window* 5 frame,
+/// dan interval tick `player.stream.position`.
+const int kAudioIntroLeadInMs = 1000;
+
 /// Pola judul chapter intro/opening (case-insensitive, batas kata ketat agar
 /// tidak *false positive* pada `Prologue`, `Episode`, `Hope`, `Stop`, dsb.).
 final RegExp _introTitlePattern = RegExp(
@@ -110,7 +115,7 @@ String formatIntroDuration(int durationMs) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
-enum IntroSkipKind { chapter, relative }
+enum IntroSkipKind { chapter, audioDetected, relative }
 
 class IntroSkipAction {
   const IntroSkipAction({
@@ -124,8 +129,11 @@ class IntroSkipAction {
   final int targetMs;
 }
 
-/// Evaluasi Hybrid 2 Lapis untuk menentukan apakah tombol **Lewati Intro**
-/// perlu ditampilkan pada posisi [positionMs] saat ini.
+/// Evaluasi Hybrid 3 Lapis untuk menentukan apakah tombol **Lewati Intro**
+/// perlu ditampilkan pada posisi [positionMs] saat ini:
+/// - **Lapis 1a:** Chapter MKV/MP4 otomatis (`useMkvChapters && introChapter`).
+/// - **Lapis 1b:** Segmen intro hasil korelasi audio Rust (`detectedIntro`).
+/// - **Lapis 2:** Fallback *Relative Skip* di 5 menit pertama (`introSkipEnabled`).
 IntroSkipAction? evaluateIntroSkip({
   required int positionMs,
   required int durationMs,
@@ -133,11 +141,12 @@ IntroSkipAction? evaluateIntroSkip({
   required int introDurationMs,
   required bool useMkvChapters,
   required MpvChapter? introChapter,
+  MpvChapter? detectedIntro,
   required bool relativeDismissed,
 }) {
   if (positionMs < 0) return null;
 
-  // Lapis 1: Chapter MKV/MP4 otomatis (prioritas utama bila tersedia).
+  // Lapis 1a: Chapter MKV/MP4 otomatis (prioritas utama bila tersedia).
   if (useMkvChapters && introChapter != null) {
     if (positionMs >= introChapter.startMs &&
         positionMs < introChapter.endMs - 1000) {
@@ -145,6 +154,22 @@ IntroSkipAction? evaluateIntroSkip({
         kind: IntroSkipKind.chapter,
         label: 'Lewati Intro',
         targetMs: introChapter.endMs,
+      );
+    }
+    return null;
+  }
+
+  // Lapis 1b: Hasil deteksi korelasi audio lintas episode (Rust ABI v5).
+  if ((introSkipEnabled || useMkvChapters) && detectedIntro != null) {
+    final leadStartMs = (detectedIntro.startMs - kAudioIntroLeadInMs).clamp(
+      0,
+      detectedIntro.startMs,
+    );
+    if (positionMs >= leadStartMs && positionMs < detectedIntro.endMs - 1000) {
+      return IntroSkipAction(
+        kind: IntroSkipKind.audioDetected,
+        label: 'Lewati Intro',
+        targetMs: detectedIntro.endMs,
       );
     }
     return null;

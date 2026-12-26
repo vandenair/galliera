@@ -330,6 +330,40 @@ class BackupAlbumMarathonPrefs {
       );
 }
 
+@immutable
+class BackupEpisodeIntro {
+  const BackupEpisodeIntro({
+    required this.assetKey,
+    required this.startMs,
+    required this.endMs,
+    required this.confidence,
+    this.updatedAt = 0,
+  });
+
+  final String assetKey;
+  final int startMs;
+  final int endMs;
+  final double confidence;
+  final int updatedAt;
+
+  Map<String, Object?> toJson() => {
+    'assetKey': assetKey,
+    'startMs': startMs,
+    'endMs': endMs,
+    'confidence': confidence,
+    'updatedAt': updatedAt,
+  };
+
+  factory BackupEpisodeIntro.fromJson(Map<String, Object?> m) =>
+      BackupEpisodeIntro(
+        assetKey: (m['assetKey'] as String?) ?? '',
+        startMs: (m['startMs'] as num?)?.toInt() ?? 0,
+        endMs: (m['endMs'] as num?)?.toInt() ?? 0,
+        confidence: (m['confidence'] as num?)?.toDouble() ?? 0.0,
+        updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
 /// Seluruh isi cadangan kurasi lokal Galliera (JSON v1).
 @immutable
 class BackupPayload {
@@ -346,6 +380,7 @@ class BackupPayload {
     this.colorPresets = const [],
     this.albumCovers = const [],
     this.albumMarathonPrefs = const [],
+    this.episodeIntros = const [],
   });
 
   final int version;
@@ -360,6 +395,7 @@ class BackupPayload {
   final List<BackupColorPreset> colorPresets;
   final List<BackupAlbumCover> albumCovers;
   final List<BackupAlbumMarathonPrefs> albumMarathonPrefs;
+  final List<BackupEpisodeIntro> episodeIntros;
 
   Map<String, Object?> _contentMap() {
     final sortedAssetKeys = assets.keys.toList()..sort();
@@ -377,6 +413,7 @@ class BackupPayload {
       'colorPresets': [for (final p in colorPresets) p.toJson()],
       'albumCovers': [for (final c in albumCovers) c.toJson()],
       'albumMarathonPrefs': [for (final m in albumMarathonPrefs) m.toJson()],
+      'episodeIntros': [for (final e in episodeIntros) e.toJson()],
     };
   }
 
@@ -464,6 +501,11 @@ class BackupPayload {
         for (final m
             in (decoded['albumMarathonPrefs'] as List<Object?>? ?? const []))
           if (m is Map<String, Object?>) BackupAlbumMarathonPrefs.fromJson(m),
+      ],
+      episodeIntros: [
+        for (final e
+            in (decoded['episodeIntros'] as List<Object?>? ?? const []))
+          if (e is Map<String, Object?>) BackupEpisodeIntro.fromJson(e),
       ],
     );
   }

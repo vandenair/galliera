@@ -148,6 +148,22 @@ void main() {
         isNull,
       );
       expect(await RustBridge.instance.vaultRandomBytes(32), isNull);
+      expect(RustBridge.instance.supportsIntroDetection, isFalse);
+      final introJobId = RustBridge.instance.nextIntroJobId();
+      expect(introJobId, greaterThan(0));
+      expect(RustBridge.instance.nextIntroJobId(), greaterThan(introJobId));
+      expect(RustBridge.instance.getIntroProgress(), 0);
+      expect(
+        () => RustBridge.instance.cancelIntroDetection(introJobId),
+        returnsNormally,
+      );
+      expect(
+        await RustBridge.instance.detectIntrosBatch(
+          jobId: introJobId,
+          pcmPaths: const ['ep1.pcm', 'ep2.pcm'],
+        ),
+        isNull,
+      );
     },
   );
 

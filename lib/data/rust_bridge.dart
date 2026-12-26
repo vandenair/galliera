@@ -138,6 +138,22 @@ typedef _VaultRandomBytesNative =
     ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size);
 typedef _VaultRandomBytesDart = int Function(ffi.Pointer<ffi.Uint8>, int);
 
+typedef _DetectIntrosBatchNative =
+    ffi.Pointer<Utf8> Function(
+      ffi.Uint32,
+      ffi.Pointer<Utf8>,
+      ffi.Uint32,
+      ffi.Uint32,
+    );
+typedef _DetectIntrosBatchDart =
+    ffi.Pointer<Utf8> Function(int, ffi.Pointer<Utf8>, int, int);
+
+typedef _IntroGetProgressNative = ffi.Int32 Function();
+typedef _IntroGetProgressDart = int Function();
+
+typedef _IntroCancelNative = ffi.Void Function(ffi.Uint32);
+typedef _IntroCancelDart = void Function(int);
+
 /// Status operasi enkripsi/dekripsi streaming Private Vault (`GLV1`, ABI >= 4).
 enum VaultCryptoStatus {
   ok,
@@ -187,6 +203,25 @@ typedef ThumbBatchPair = ({String inputPath, String outputPath});
 /// Spesifikasi satu frame untuk encoder GIF Rust (`barPct`: tinggi bar hitam
 /// sinematik atas/bawah dalam rasio `0.0..0.45`).
 typedef GifFrameSpec = ({String path, double barPct});
+
+/// Hasil deteksi segmen intro lintas episode dari engine Rust `galliera_core`
+/// (ABI >= 5).
+@immutable
+class DetectedIntroSegment {
+  const DetectedIntroSegment({
+    required this.index,
+    required this.path,
+    required this.startMs,
+    required this.endMs,
+    required this.confidence,
+  });
+
+  final int index;
+  final String path;
+  final int startMs;
+  final int endMs;
+  final double confidence;
+}
 
 /// Hasil analisis visual satu foto dari engine Rust `galliera_core` (ABI >= 3).
 ///
@@ -574,6 +609,41 @@ Future<Uint8List?> _spawnVaultDerivePinKeyIsolate(
 Future<Uint8List?> _spawnVaultRandomBytesIsolate(int length) =>
     Isolate.run(() => _runVaultRandomBytesInIsolate(length));
 
+String? _runDetectIntrosInIsolate(
+  int jobId,
+  String pathsPayload,
+  int sampleRate,
+  int maxThreads,
+) {
+  final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
+  final fn = lib
+      .lookupFunction<_DetectIntrosBatchNative, _DetectIntrosBatchDart>(
+        'galliera_core_detect_intros_batch',
+      );
+  final freeFn = lib.lookupFunction<_FreeStringNative, _FreeStringDart>(
+    'galliera_core_free_string',
+  );
+  final pathsPtr = pathsPayload.toNativeUtf8();
+  ffi.Pointer<Utf8> outPtr = ffi.nullptr;
+  try {
+    outPtr = fn(jobId, pathsPtr, sampleRate, maxThreads);
+    if (outPtr == ffi.nullptr) return null;
+    return outPtr.toDartString();
+  } finally {
+    calloc.free(pathsPtr);
+    if (outPtr != ffi.nullptr) freeFn(outPtr);
+  }
+}
+
+Future<String?> _spawnDetectIntrosIsolate(
+  int jobId,
+  String payload,
+  int sampleRate,
+  int maxThreads,
+) => Isolate.run(
+  () => _runDetectIntrosInIsolate(jobId, payload, sampleRate, maxThreads),
+);
+
 /// Bridge FFI tipis ke library native Rust `libgalliera_core.so`.
 ///
 /// Library dibuka secara lazy hanya saat pertama kali diakses di Android,
@@ -591,6 +661,7 @@ class RustBridge {
   int _gifJobCounter = 0;
   int _analysisJobCounter = 0;
   int _vaultJobCounter = 0;
+  int _introJobCounter = 0;
   String? _lastAnalysisError;
 
   /// Ringkasan error terakhir dari `analyzePhotosBatch` (untuk diagnostik UI
@@ -605,6 +676,8 @@ class RustBridge {
   _AnalysisCancelDart? _analysisCancelFn;
   _VaultGetProgressDart? _vaultProgressFn;
   _VaultCancelDart? _vaultCancelFn;
+  _IntroGetProgressDart? _introProgressFn;
+  _IntroCancelDart? _introCancelFn;
 
   void _ensureLoaded() {
     if (_attemptedLoad) return;
@@ -660,6 +733,20 @@ class RustBridge {
         _vaultProgressFn = null;
         _vaultCancelFn = null;
       }
+      try {
+        _introProgressFn = lib
+            .lookupFunction<_IntroGetProgressNative, _IntroGetProgressDart>(
+              'galliera_core_intro_get_progress',
+            );
+        _introCancelFn = lib
+            .lookupFunction<_IntroCancelNative, _IntroCancelDart>(
+              'galliera_core_intro_cancel',
+            );
+      } catch (_) {
+        // Tetap kompatibel bila .so versi ABI < 5 masih terpasang.
+        _introProgressFn = null;
+        _introCancelFn = null;
+      }
       _lib = lib;
     } catch (_) {
       _lib = null;
@@ -671,6 +758,8 @@ class RustBridge {
       _analysisCancelFn = null;
       _vaultProgressFn = null;
       _vaultCancelFn = null;
+      _introProgressFn = null;
+      _introCancelFn = null;
     }
   }
 
@@ -696,6 +785,12 @@ class RustBridge {
   bool get supportsVaultCrypto {
     final ver = abiVersion();
     return ver != null && ver >= 4 && _vaultCancelFn != null;
+  }
+
+  /// True jika engine deteksi intro lintas episode Rust (ABI >= 5) tersedia.
+  bool get supportsIntroDetection {
+    final ver = abiVersion();
+    return ver != null && ver >= 5 && _introCancelFn != null;
   }
 
   /// Versi ABI `galliera_core`, atau `null` bila library native tidak tersedia.
@@ -754,6 +849,89 @@ class RustBridge {
   void cancelVaultJob(int jobId) {
     _ensureLoaded();
     if (jobId > 0) _vaultCancelFn?.call(jobId);
+  }
+
+  /// ID job deteksi intro monotonik (mulai dari 1).
+  int nextIntroJobId() => ++_introJobCounter;
+
+  /// Progres deteksi intro aktif (`0..1000`), atau `0` bila tak tersedia.
+  int getIntroProgress() {
+    _ensureLoaded();
+    return _introProgressFn?.call() ?? 0;
+  }
+
+  /// Batalkan job deteksi intro Rust yang sedang berjalan di Isolate lain.
+  void cancelIntroDetection(int jobId) {
+    _ensureLoaded();
+    if (jobId > 0) _introCancelFn?.call(jobId);
+  }
+
+  /// Deteksi segmen intro lintas episode dari daftar path file PCM mono `i16`
+  /// little-endian (berjalan di Isolate terpisah via fungsi top-level).
+  Future<List<DetectedIntroSegment>?> detectIntrosBatch({
+    required int jobId,
+    required List<String> pcmPaths,
+    int sampleRate = 8000,
+    int maxThreads = 2,
+    ValueChanged<double>? onProgress,
+  }) async {
+    if (!supportsIntroDetection) return null;
+    if (pcmPaths.length < 2) {
+      onProgress?.call(1.0);
+      return const [];
+    }
+
+    final payload = pcmPaths.map((p) => p.replaceAll('\n', '')).join('\n');
+    Timer? progressTimer;
+    if (onProgress != null) {
+      progressTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+        onProgress((getIntroProgress() / 1000.0).clamp(0.0, 1.0));
+      });
+    }
+    try {
+      final raw = await _spawnDetectIntrosIsolate(
+        jobId,
+        payload,
+        sampleRate,
+        maxThreads,
+      );
+      if (raw == null) return null;
+      onProgress?.call(1.0);
+      final results = <DetectedIntroSegment>[];
+      for (final line in raw.split('\n')) {
+        if (line.isEmpty) continue;
+        final parts = line.split('\t');
+        if (parts.length != 4) continue;
+        final idx = int.tryParse(parts[0]);
+        final startMs = int.tryParse(parts[1]);
+        final endMs = int.tryParse(parts[2]);
+        final confidence = double.tryParse(parts[3]);
+        if (idx == null ||
+            startMs == null ||
+            endMs == null ||
+            confidence == null ||
+            idx < 0 ||
+            idx >= pcmPaths.length ||
+            endMs <= startMs) {
+          continue;
+        }
+        results.add(
+          DetectedIntroSegment(
+            index: idx,
+            path: pcmPaths[idx],
+            startMs: startMs,
+            endMs: endMs,
+            confidence: confidence.clamp(0.0, 1.0),
+          ),
+        );
+      }
+      return results;
+    } catch (e) {
+      debugPrint('[RustBridge] detectIntrosBatch gagal: $e');
+      return null;
+    } finally {
+      progressTimer?.cancel();
+    }
   }
 
   /// Enkripsi file secara *chunked streaming* (`GLV1`, `ChaCha20-Poly1305`)

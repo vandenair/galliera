@@ -17,6 +17,7 @@ import '../../data/media_share.dart';
 import '../../data/media_tools.dart';
 import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
+import '../../data/episode_intro_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/marathon_prefs_store.dart';
 import '../../data/subtitle_picker.dart';
@@ -1798,6 +1799,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   bool _autoAudioApplied = false;
   bool _autoSubApplied = false;
   final ValueNotifier<IntroSkipAction?> _skipIntroAction = ValueNotifier(null);
+  EpisodeIntroStore? _episodeIntroStore;
 
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
   Future<Uint8List?>? _poster;
@@ -1814,6 +1816,11 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     widget.videoLocked.addListener(_onVideoLockedChanged);
     VideoThumbs.instance.customCoverChanges.addListener(_onCustomCoverChanged);
     if (widget.playing) _startPlayback();
+  }
+
+  void _onEpisodeIntrosChanged() {
+    if (!mounted) return;
+    _updateSkipIntroAction();
   }
 
   void _onCustomCoverChanged() {
@@ -1950,6 +1957,9 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     final durationMs = player.state.duration.inMilliseconds > 0
         ? player.state.duration.inMilliseconds
         : widget.asset.duration * 1000;
+    final detectedIntro = _episodeIntroStore
+        ?.introOf(widget.asset.id)
+        ?.toChapter();
     final next = evaluateIntroSkip(
       positionMs: player.state.position.inMilliseconds,
       durationMs: durationMs,
@@ -1958,6 +1968,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
           prefs?.introDurationMs ?? AlbumMarathonPrefs.defaultIntroDurationMs,
       useMkvChapters: prefs?.useMkvChapters ?? true,
       introChapter: _introChapter,
+      detectedIntro: detectedIntro,
       relativeDismissed: _relativeSkipDismissed,
     );
     final prev = _skipIntroAction.value;
@@ -2189,6 +2200,12 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _poster ??= _loadPoster();
+    final nextIntroStore = EpisodeIntroScope.maybeOf(context);
+    if (nextIntroStore != _episodeIntroStore) {
+      _episodeIntroStore?.removeListener(_onEpisodeIntrosChanged);
+      _episodeIntroStore = nextIntroStore;
+      _episodeIntroStore?.addListener(_onEpisodeIntrosChanged);
+    }
     final orientation = MediaQuery.orientationOf(context);
     final prevOrientation = _lastOrientation;
     _lastOrientation = orientation;
@@ -2466,6 +2483,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     VideoThumbs.instance.customCoverChanges.removeListener(
       _onCustomCoverChanged,
     );
+    _episodeIntroStore?.removeListener(_onEpisodeIntrosChanged);
     _saveWatchProgress(force: true);
     _resumeBannerTimer?.cancel();
     _openTimeout?.cancel();

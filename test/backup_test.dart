@@ -9,6 +9,7 @@ import 'package:galliera/data/backup_service.dart';
 import 'package:galliera/data/cinematic_store.dart';
 import 'package:galliera/data/clip_origin_store.dart';
 import 'package:galliera/data/color_preset_store.dart';
+import 'package:galliera/data/episode_intro_store.dart';
 import 'package:galliera/data/favorites_store.dart';
 import 'package:galliera/data/local_db.dart';
 import 'package:galliera/data/marathon_prefs_store.dart';
@@ -155,6 +156,15 @@ void main() {
             updatedAt: 1732600800000,
           ),
         ],
+        episodeIntros: [
+          BackupEpisodeIntro(
+            assetKey: '202',
+            startMs: 60000,
+            endMs: 150000,
+            confidence: 0.92,
+            updatedAt: 1732600900000,
+          ),
+        ],
       );
 
       final raw = payload.encode();
@@ -189,6 +199,10 @@ void main() {
       expect(decoded.albumMarathonPrefs.single.useMkvChapters, isTrue);
       expect(decoded.albumMarathonPrefs.single.preferredAudioLang, 'ja');
       expect(decoded.albumMarathonPrefs.single.preferredSubLang, 'id');
+      expect(decoded.episodeIntros.single.assetKey, '202');
+      expect(decoded.episodeIntros.single.startMs, 60000);
+      expect(decoded.episodeIntros.single.endMs, 150000);
+      expect(decoded.episodeIntros.single.confidence, closeTo(0.92, 0.001));
     });
 
     test('decode tetap kompatibel dengan JSON lama tanpa colorPresets', () {
@@ -211,6 +225,7 @@ void main() {
       expect(decoded.colorPresets, isEmpty);
       expect(decoded.albumCovers, isEmpty);
       expect(decoded.albumMarathonPrefs, isEmpty);
+      expect(decoded.episodeIntros, isEmpty);
     });
 
     test('encodeCanonical mengabaikan perbedaan exportedAt', () {
@@ -426,6 +441,7 @@ void main() {
         final colorPresets = ColorPresetStore(db);
         final albumCovers = AlbumCoverStore(db);
         final marathonPrefs = MarathonPrefsStore(db);
+        final episodeIntros = EpisodeIntroStore(db);
         final saf = _FakeBackupSaf()
           ..folderToPick = const BackupFolderInfo(
             uri: 'content://tree/backup',
@@ -451,6 +467,7 @@ void main() {
           colorPresets: colorPresets,
           albumCovers: albumCovers,
           marathonPrefs: marathonPrefs,
+          episodeIntros: episodeIntros,
           saf: saf,
           debounceDuration: const Duration(milliseconds: 50),
         );
@@ -487,6 +504,15 @@ void main() {
             preferredSubLang: 'id',
           ),
         );
+        episodeIntros.saveBatch(const [
+          EpisodeIntro(
+            assetId: '101',
+            startMs: 12000,
+            endMs: 102000,
+            confidence: 0.89,
+            updatedAt: 1732600900000,
+          ),
+        ]);
         expect(service.shouldShowRestorePrompt, isFalse);
 
         await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -506,6 +532,9 @@ void main() {
         expect(exported.albumMarathonPrefs.single.albumKey, 'valbum:5001');
         expect(exported.albumMarathonPrefs.single.preferredAudioLang, 'ja');
         expect(exported.albumMarathonPrefs.single.preferredSubLang, 'id');
+        expect(exported.episodeIntros.single.assetKey, '101');
+        expect(exported.episodeIntros.single.startMs, 12000);
+        expect(exported.episodeIntros.single.endMs, 102000);
 
         service.dispose();
         favorites.dispose();
@@ -516,6 +545,7 @@ void main() {
         colorPresets.dispose();
         albumCovers.dispose();
         marathonPrefs.dispose();
+        episodeIntros.dispose();
       },
     );
 
@@ -532,11 +562,13 @@ void main() {
         colorPresetsRestored: 3,
         albumCoversRestored: 2,
         marathonPrefsRestored: 1,
+        episodeIntrosRestored: 6,
       );
       expect(summary.summaryLine, '182 dari 190 item ditemukan');
       expect(summary.colorPresetsRestored, 3);
       expect(summary.albumCoversRestored, 2);
       expect(summary.marathonPrefsRestored, 1);
+      expect(summary.episodeIntrosRestored, 6);
     });
   });
 }

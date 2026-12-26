@@ -11,6 +11,7 @@ import '../../data/album_cover_store.dart';
 import '../../data/album_group_store.dart';
 import '../../data/album_memory_cache.dart';
 import '../../data/album_sort_store.dart';
+import '../../data/episode_intro_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/gallery_repository.dart';
@@ -465,12 +466,18 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   void _openMarathonPrefs() {
     final store = _marathonStore;
     if (store == null || !mounted) return;
+    final videos = [
+      for (final a in _assets ?? const <AssetEntity>[])
+        if (a.type == AssetType.video) a,
+    ];
     unawaited(
       showMarathonPrefsSheet(
         context,
         albumKey: _albumKey,
         albumName: _virtualAlbum?.name ?? widget.title,
         store: store,
+        introStore: EpisodeIntroScope.maybeOf(context),
+        videos: videos,
       ),
     );
   }

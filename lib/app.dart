@@ -12,6 +12,7 @@ import 'data/cinematic_store.dart';
 import 'data/clip_basket_store.dart';
 import 'data/clip_origin_store.dart';
 import 'data/color_preset_store.dart';
+import 'data/episode_intro_store.dart';
 import 'data/favorites_store.dart';
 import 'data/gallery_controller.dart';
 import 'data/gallery_controller_scope.dart';
@@ -57,6 +58,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final AlbumGroupStore _groups = AlbumGroupStore(_db);
   late final AlbumCoverStore _albumCovers = AlbumCoverStore(_db);
   late final MarathonPrefsStore _marathonPrefs = MarathonPrefsStore(_db);
+  late final EpisodeIntroStore _episodeIntros = EpisodeIntroStore(_db);
   late final AlbumSortStore _albumSort = AlbumSortStore(_db);
   late final WatchProgressStore _watchProgress = WatchProgressStore(_db);
   late final VaultStore _vault = VaultStore(_db);
@@ -72,6 +74,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     colorPresets: _colorPresets,
     albumCovers: _albumCovers,
     marathonPrefs: _marathonPrefs,
+    episodeIntros: _episodeIntros,
   );
 
   @override
@@ -108,6 +111,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     final groupsLoaded = _groups.load();
     final albumCoversLoaded = _albumCovers.load();
     final marathonPrefsLoaded = _marathonPrefs.load();
+    final episodeIntrosLoaded = _episodeIntros.load();
     unawaited(_clips.load());
     unawaited(_clipBasket.load());
     unawaited(_albumSort.load());
@@ -131,6 +135,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
           colorPresetsLoaded,
           albumCoversLoaded,
           marathonPrefsLoaded,
+          episodeIntrosLoaded,
           valbumFuture,
         ]),
       ),
@@ -209,6 +214,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _groups.dispose();
     _albumCovers.dispose();
     _marathonPrefs.dispose();
+    _episodeIntros.dispose();
     _albumSort.dispose();
     _watchProgress.dispose();
     _vault.dispose();
@@ -232,40 +238,44 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
               store: _albumCovers,
               child: MarathonPrefsScope(
                 store: _marathonPrefs,
-                child: ClipBasketScope(
-                  store: _clipBasket,
-                  child: CinematicScope(
-                    store: _cinematic,
-                    child: ColorPresetScope(
-                      store: _colorPresets,
-                      child: OriginalBackupScope(
-                        store: _backups,
-                        child: ClipOriginScope(
-                          store: _clips,
-                          child: TagScope(
-                            store: _tags,
-                            child: VirtualAlbumScope(
-                              store: _virtualAlbums,
-                              child: AlbumGroupScope(
-                                store: _groups,
-                                child: VaultScope(
-                                  store: _vault,
-                                  child: TrashScope(
-                                    store: _trash,
-                                    child: MaterialApp(
-                                      title: 'Galliera',
-                                      debugShowCheckedModeBanner: false,
-                                      theme: AppTheme.light(),
-                                      darkTheme: AppTheme.dark(),
-                                      themeMode: ThemeMode.system,
-                                      // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                                      locale: const Locale('id'),
-                                      supportedLocales: const [Locale('id')],
-                                      localizationsDelegates:
-                                          GlobalMaterialLocalizations.delegates,
-                                      home: GalleryShell(
-                                        controller: _controller,
-                                        favorites: _favorites,
+                child: EpisodeIntroScope(
+                  store: _episodeIntros,
+                  child: ClipBasketScope(
+                    store: _clipBasket,
+                    child: CinematicScope(
+                      store: _cinematic,
+                      child: ColorPresetScope(
+                        store: _colorPresets,
+                        child: OriginalBackupScope(
+                          store: _backups,
+                          child: ClipOriginScope(
+                            store: _clips,
+                            child: TagScope(
+                              store: _tags,
+                              child: VirtualAlbumScope(
+                                store: _virtualAlbums,
+                                child: AlbumGroupScope(
+                                  store: _groups,
+                                  child: VaultScope(
+                                    store: _vault,
+                                    child: TrashScope(
+                                      store: _trash,
+                                      child: MaterialApp(
+                                        title: 'Galliera',
+                                        debugShowCheckedModeBanner: false,
+                                        theme: AppTheme.light(),
+                                        darkTheme: AppTheme.dark(),
+                                        themeMode: ThemeMode.system,
+                                        // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                                        locale: const Locale('id'),
+                                        supportedLocales: const [Locale('id')],
+                                        localizationsDelegates:
+                                            GlobalMaterialLocalizations
+                                                .delegates,
+                                        home: GalleryShell(
+                                          controller: _controller,
+                                          favorites: _favorites,
+                                        ),
                                       ),
                                     ),
                                   ),

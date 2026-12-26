@@ -10,6 +10,7 @@ import 'backup_codec.dart';
 import 'backup_saf.dart';
 import 'cinematic_store.dart';
 import 'color_preset_store.dart';
+import 'episode_intro_store.dart';
 import 'favorites_store.dart';
 import 'local_db.dart';
 import 'marathon_prefs_store.dart';
@@ -32,6 +33,7 @@ class BackupRestoreSummary {
     this.colorPresetsRestored = 0,
     this.albumCoversRestored = 0,
     this.marathonPrefsRestored = 0,
+    this.episodeIntrosRestored = 0,
   });
 
   final int matchedItems;
@@ -45,6 +47,7 @@ class BackupRestoreSummary {
   final int colorPresetsRestored;
   final int albumCoversRestored;
   final int marathonPrefsRestored;
+  final int episodeIntrosRestored;
 
   /// Ringkasan utama sesuai PRD: "182 dari 190 item ditemukan".
   String get summaryLine => '$matchedItems dari $totalItems item ditemukan';
@@ -70,6 +73,7 @@ class BackupService extends ChangeNotifier {
     ColorPresetStore? colorPresets,
     AlbumCoverStore? albumCovers,
     MarathonPrefsStore? marathonPrefs,
+    EpisodeIntroStore? episodeIntros,
     BackupSafBackend saf = const MethodChannelBackupSaf(),
     Duration debounceDuration = const Duration(seconds: 10),
   }) : _db = db,
@@ -81,6 +85,7 @@ class BackupService extends ChangeNotifier {
        _colorPresets = colorPresets,
        _albumCovers = albumCovers,
        _marathonPrefs = marathonPrefs,
+       _episodeIntros = episodeIntros,
        _saf = saf,
        _debounceDuration = debounceDuration;
 
@@ -99,6 +104,7 @@ class BackupService extends ChangeNotifier {
   final ColorPresetStore? _colorPresets;
   final AlbumCoverStore? _albumCovers;
   final MarathonPrefsStore? _marathonPrefs;
+  final EpisodeIntroStore? _episodeIntros;
   final BackupSafBackend _saf;
   final Duration _debounceDuration;
 
@@ -138,7 +144,8 @@ class BackupService extends ChangeNotifier {
       !_cinematic.hasAny &&
       (_colorPresets?.isEmpty ?? true) &&
       (_albumCovers?.isEmpty ?? true) &&
-      (_marathonPrefs?.isEmpty ?? true);
+      (_marathonPrefs?.isEmpty ?? true) &&
+      (_episodeIntros?.isEmpty ?? true);
 
   /// Kartu "Punya cadangan Galliera? Pulihkan" tampil saat instal baru &
   /// DB lokal kosong, selama belum ditutup pengguna dan belum pernah backup.
@@ -193,6 +200,7 @@ class BackupService extends ChangeNotifier {
     _colorPresets?.addListener(_onStoreChanged);
     _albumCovers?.addListener(_onStoreChanged);
     _marathonPrefs?.addListener(_onStoreChanged);
+    _episodeIntros?.addListener(_onStoreChanged);
   }
 
   void _onStoreChanged() {
@@ -335,6 +343,7 @@ class BackupService extends ChangeNotifier {
       var colorPresetsRestored = 0;
       var albumCoversRestored = 0;
       var marathonPrefsRestored = 0;
+      var episodeIntrosRestored = 0;
 
       final db = await _db.database;
       await db.transaction((txn) async {
@@ -579,6 +588,23 @@ class BackupService extends ChangeNotifier {
           }, conflictAlgorithm: ConflictAlgorithm.replace);
           marathonPrefsRestored++;
         }
+
+        // 10. Hasil deteksi intro audio per episode (`episode_intros`)
+        for (final intro in payload.episodeIntros) {
+          if (intro.endMs <= intro.startMs) continue;
+          final assetId = resolved[intro.assetKey];
+          if (assetId == null) continue;
+          await txn.insert('episode_intros', {
+            'asset_id': assetId,
+            'start_ms': intro.startMs,
+            'end_ms': intro.endMs,
+            'confidence': intro.confidence.clamp(0.0, 1.0),
+            'updated_at': intro.updatedAt > 0
+                ? intro.updatedAt
+                : DateTime.now().millisecondsSinceEpoch,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          episodeIntrosRestored++;
+        }
       });
 
       // Muat ulang seluruh store dari DB.
@@ -591,6 +617,7 @@ class BackupService extends ChangeNotifier {
         if (_colorPresets != null) _colorPresets.reload(),
         if (_albumCovers != null) _albumCovers.reload(),
         if (_marathonPrefs != null) _marathonPrefs.reload(),
+        if (_episodeIntros != null) _episodeIntros.reload(),
       ]);
 
       _promptDismissed = true;
@@ -612,6 +639,7 @@ class BackupService extends ChangeNotifier {
         colorPresetsRestored: colorPresetsRestored,
         albumCoversRestored: albumCoversRestored,
         marathonPrefsRestored: marathonPrefsRestored,
+        episodeIntrosRestored: episodeIntrosRestored,
       );
     } finally {
       _restoring = false;
@@ -643,6 +671,10 @@ class BackupService extends ChangeNotifier {
       for (final c in coverEntries.values) {
         ids.add(c.assetId);
       }
+    }
+    final introEntries = _episodeIntros?.entriesSnapshot;
+    if (introEntries != null) {
+      ids.addAll(introEntries.keys);
     }
     return ids;
   }
@@ -779,6 +811,20 @@ class BackupService extends ChangeNotifier {
         ),
     ];
 
+    final sortedIntros =
+        (_episodeIntros?.entriesSnapshot.values.toList() ?? const [])
+          ..sort((a, b) => a.assetId.compareTo(b.assetId));
+    final episodeIntros = [
+      for (final e in sortedIntros)
+        BackupEpisodeIntro(
+          assetKey: e.assetId,
+          startMs: e.startMs,
+          endMs: e.endMs,
+          confidence: e.confidence,
+          updatedAt: e.updatedAt,
+        ),
+    ];
+
     return BackupPayload(
       exportedAt: DateTime.now().millisecondsSinceEpoch,
       assets: assets,
@@ -791,6 +837,7 @@ class BackupService extends ChangeNotifier {
       colorPresets: colorPresets,
       albumCovers: albumCovers,
       albumMarathonPrefs: albumMarathonPrefs,
+      episodeIntros: episodeIntros,
     );
   }
 
@@ -837,6 +884,7 @@ class BackupService extends ChangeNotifier {
       _colorPresets?.removeListener(_onStoreChanged);
       _albumCovers?.removeListener(_onStoreChanged);
       _marathonPrefs?.removeListener(_onStoreChanged);
+      _episodeIntros?.removeListener(_onStoreChanged);
     }
     super.dispose();
   }

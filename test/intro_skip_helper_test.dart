@@ -222,6 +222,86 @@ void main() {
       },
     );
 
+    test(
+      'prioritas Lapis 1a (Chapter MKV) > Lapis 1b (Audio) > Lapis 2 (Relative)',
+      () {
+        const audioIntro = MpvChapter(
+          title: 'Intro (Audio)',
+          startMs: 30000,
+          endMs: 120000,
+        );
+
+        // Saat Chapter MKV ada, Lapis 1a menang atas Lapis 1b.
+        final chWins = evaluateIntroSkip(
+          positionMs: 75000,
+          durationMs: 1440000,
+          introSkipEnabled: true,
+          introDurationMs: 90000,
+          useMkvChapters: true,
+          introChapter: sampleIntro,
+          detectedIntro: audioIntro,
+          relativeDismissed: false,
+        );
+        expect(chWins?.kind, IntroSkipKind.chapter);
+        expect(chWins?.targetMs, 150000);
+
+        // Tanpa Chapter MKV, Lapis 1b (hasil audio Rust) dipakai.
+        final audioWins = evaluateIntroSkip(
+          positionMs: 45000,
+          durationMs: 1440000,
+          introSkipEnabled: true,
+          introDurationMs: 45000,
+          useMkvChapters: true,
+          introChapter: null,
+          detectedIntro: audioIntro,
+          relativeDismissed: false,
+        );
+        expect(audioWins?.kind, IntroSkipKind.audioDetected);
+        expect(audioWins?.label, 'Lewati Intro');
+        expect(audioWins?.targetMs, 120000);
+
+        // Muncul 1 detik lebih awal (lead-in) untuk kompensasi fade-in/tick.
+        final leadIn = evaluateIntroSkip(
+          positionMs: 29000,
+          durationMs: 1440000,
+          introSkipEnabled: true,
+          introDurationMs: 90000,
+          useMkvChapters: true,
+          introChapter: null,
+          detectedIntro: audioIntro,
+          relativeDismissed: false,
+        );
+        expect(leadIn?.kind, IntroSkipKind.audioDetected);
+        expect(leadIn?.targetMs, 120000);
+
+        // Sebelum lead-in tetap null (tidak jatuh ke Relative Skip).
+        final beforeLeadIn = evaluateIntroSkip(
+          positionMs: 28500,
+          durationMs: 1440000,
+          introSkipEnabled: true,
+          introDurationMs: 90000,
+          useMkvChapters: true,
+          introChapter: null,
+          detectedIntro: audioIntro,
+          relativeDismissed: false,
+        );
+        expect(beforeLeadIn, isNull);
+
+        // Di luar rentang Lapis 1b tidak jatuh kembali ke Relative Skip.
+        final outsideAudio = evaluateIntroSkip(
+          positionMs: 10000,
+          durationMs: 1440000,
+          introSkipEnabled: true,
+          introDurationMs: 90000,
+          useMkvChapters: true,
+          introChapter: null,
+          detectedIntro: audioIntro,
+          relativeDismissed: false,
+        );
+        expect(outsideAudio, isNull);
+      },
+    );
+
     test('formatIntroDuration memformat menit:detik rapi', () {
       expect(formatIntroDuration(45000), '0:45');
       expect(formatIntroDuration(60000), '1:00');
