@@ -11,10 +11,10 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu.
 
 ## Status Ringkas
 
-- **Branch & commit terakhir:** `master` (sampai `b4970a9` `F11b-lib` DB `v15` + **Deteksi Intro Audio** DB `v16` / ABI `v5`; sebelumnya `899078a` `F11a-gvf`, `9443670` Pilih Sampul Album DB `v14`, `7dd95cc` `F10c-gvf`, `27cb04b` `F10a-lib`).
+- **Branch & commit terakhir:** `master` (sampai `9e53248` Deteksi Intro Audio DB `v16` / ABI `v5` + **`F11c-core`** di working tree; sebelumnya `b4970a9` `F11b-lib`, `899078a` `F11a-gvf`, `9443670` Pilih Sampul Album DB `v14`, `7dd95cc` `F10c-gvf`, `27cb04b` `F10a-lib`).
 - **Database & Backup:** `galliera.db` **`v16`** (21 tabel, 9 indeks; migrasi idempoten + pra-backup `I2`; `album_covers`, `album_marathon_prefs`, & `episode_intros` ikut Backup JSON `I1`, `vault_items` dikecualikan).
 - **Mesin Rust:** `rust/galliera_core` **ABI `v5`** (`libgalliera_core.so`: thumbnail paralel, luma/letterbox, GIF streaming `I3a`, `dHash`/`pHash`/blur `I3b`, enkripsi streaming `GLV1` `I3c`, korelasi audio intro lintas episode FFT-256 + `rayon`).
-- **Antrean berikutnya:** **`F11c-core`** (Background Play + PiP + CTD) → **`F11c-gvf`** / **`F12`–`F14`** / **`I3d-core`** (lihat `docs/PRD.md` & `docs/ISU.md`).
+- **Antrean berikutnya:** verifikasi/commit **`F11c-core`** → **`F11c-gvf`** (UI Background Play + 4 slot landscape PiP/CTD) / **`F12`–`F14`** / **`I3d-core`** (lihat `docs/PRD.md` & `docs/ISU.md`).
 
 ## Konvensi 3 Jalur (`F/I/R`) & Tag Cakupan
 

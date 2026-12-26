@@ -2,6 +2,7 @@ package com.example.galliera
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -163,6 +164,20 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler(PhotoRenderHandler(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/vault_security")
             .setMethodCallHandler(VaultSecurityHandler(this))
+        val mediaPlayback = MediaPlaybackHandler(this)
+        mediaPlaybackHandler = mediaPlayback
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_playback")
+            .setMethodCallHandler(mediaPlayback)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_playback/events")
+            .setStreamHandler(mediaPlayback)
+        val pip = PipHandler(this)
+        pipHandler = pip
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/pip")
+            .setMethodCallHandler(pip)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/pip/events")
+            .setStreamHandler(pip)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/ctd")
+            .setMethodCallHandler(CtdHandler(this))
     }
 
     private var mediaEditHandler: MediaEditHandler? = null
@@ -170,6 +185,35 @@ class MainActivity : FlutterFragmentActivity() {
     private var mediaFolderHandler: MediaFolderHandler? = null
     private var backupSafHandler: BackupSafHandler? = null
     private var subtitlePickerHandler: SubtitlePickerHandler? = null
+    private var mediaPlaybackHandler: MediaPlaybackHandler? = null
+    private var pipHandler: PipHandler? = null
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipHandler?.onPictureInPictureModeChanged(isInPictureInPictureMode)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (mediaPlaybackHandler?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onDestroy() {
+        pipHandler?.dispose()
+        pipHandler = null
+        mediaPlaybackHandler?.dispose()
+        mediaPlaybackHandler = null
+        super.onDestroy()
+    }
 
     @Deprecated("Diteruskan ke FlutterActivity; dipakai untuk dialog izin MediaStore.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
