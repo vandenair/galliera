@@ -97,6 +97,17 @@ class MainActivity : FlutterFragmentActivity() {
                         }.getOrDefault(false)
                         result.success(enabled)
                     }
+                    "setKeepScreenOn" -> {
+                        val enabled = call.arguments as? Boolean ?: false
+                        runOnUiThread {
+                            if (enabled) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -178,6 +189,8 @@ class MainActivity : FlutterFragmentActivity() {
             .setStreamHandler(pip)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/ctd")
             .setMethodCallHandler(CtdHandler(this))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/print")
+            .setMethodCallHandler(MediaPrintHandler(this))
     }
 
     private var mediaEditHandler: MediaEditHandler? = null

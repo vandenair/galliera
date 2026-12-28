@@ -18,6 +18,7 @@ import '../../player/widgets/ambient_backdrop.dart';
 import '../cleaner/smart_cleaner_page.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
+import '../viewer/photo_preview_helper.dart';
 import 'backup_flow.dart';
 import 'manage_tags_page.dart';
 
@@ -43,6 +44,7 @@ class _SettingsPageState extends State<SettingsPage>
   bool _autoPlayNext = true;
   bool _loopDefault = false;
   bool _ambientDefault = false;
+  int _slideshowInterval = kDefaultSlideshowIntervalSeconds;
   bool _loadingPlayerPrefs = true;
 
   @override
@@ -54,16 +56,18 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Future<void> _loadPlayerPrefs() async {
-    final results = await Future.wait([
+    final results = await Future.wait<Object>([
       PlayerPrefs.loadAutoPlayNext(),
       PlayerPrefs.loadLoopDefault(),
       AmbientPrefs.load(),
+      PlayerPrefs.loadSlideshowIntervalSeconds(),
     ]);
     if (!mounted) return;
     setState(() {
-      _autoPlayNext = results[0];
-      _loopDefault = results[1];
-      _ambientDefault = results[2];
+      _autoPlayNext = results[0] as bool;
+      _loopDefault = results[1] as bool;
+      _ambientDefault = results[2] as bool;
+      _slideshowInterval = results[3] as int;
       _loadingPlayerPrefs = false;
     });
   }
@@ -625,6 +629,58 @@ class _SettingsPageState extends State<SettingsPage>
                             setState(() => _ambientDefault = value);
                             AmbientPrefs.save(value);
                           },
+                  ),
+                  const _SettingsDivider(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      AppSpacing.md,
+                      AppSpacing.lg,
+                      AppSpacing.md,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Symbols.slideshow_rounded),
+                            const SizedBox(width: AppSpacing.md),
+                            Expanded(
+                              child: Text(
+                                'Interval tayangan slide',
+                                style: theme.textTheme.bodyLarge,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<int>(
+                            showSelectedIcon: false,
+                            segments: [
+                              for (final sec in kSlideshowIntervalOptions)
+                                ButtonSegment(
+                                  value: sec,
+                                  label: Text('$sec dtk'),
+                                ),
+                            ],
+                            selected: {_slideshowInterval},
+                            onSelectionChanged: _loadingPlayerPrefs
+                                ? null
+                                : (s) {
+                                    final next = s.first;
+                                    setState(() => _slideshowInterval = next);
+                                    unawaited(
+                                      PlayerPrefs.saveSlideshowIntervalSeconds(
+                                        next,
+                                      ),
+                                    );
+                                  },
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const _SettingsDivider(),
                   ListTile(

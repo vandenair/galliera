@@ -13,6 +13,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/media_edit.dart';
 import '../../data/media_kit_init.dart';
 import '../../data/media_playback_bridge.dart';
+import '../../data/media_print.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
 import '../../data/media_tools.dart';
@@ -55,6 +56,8 @@ import '../virtual_albums/virtual_album_scope.dart';
 import '../../player/widgets/video_gesture_layer.dart';
 import '../../widgets/asset_tile.dart' show ThumbnailCache;
 import '../../widgets/favorite_button.dart';
+import 'photo_preview_helper.dart';
+import 'widgets/photo_filmstrip.dart';
 
 class MediaViewerPage extends StatefulWidget {
   const MediaViewerPage({
@@ -102,7 +105,8 @@ class MediaViewerPage extends StatefulWidget {
   State<MediaViewerPage> createState() => _MediaViewerPageState();
 }
 
-class _MediaViewerPageState extends State<MediaViewerPage> {
+class _MediaViewerPageState extends State<MediaViewerPage>
+    with WidgetsBindingObserver {
   late final PageController _pages;
   late int _index;
   late List<AssetEntity> _assets;
@@ -114,6 +118,16 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// Foto aktif sedang di-zoom (> 1×): kunci swipe PageView agar geser jari
   /// menggeser area foto, bukan berpindah ke foto sebelah (R4).
   bool _photoZoomed = false;
+
+  // --- F13b-gpf: Tayangan Slide & Orientasi Preview Foto ---
+  bool _slideshowActive = false;
+  bool _slideshowPaused = false;
+  bool _slideshowEnded = false;
+  bool _slideshowControlsVisible = false;
+  int _slideshowIntervalSeconds = kDefaultSlideshowIntervalSeconds;
+  Timer? _slideshowTimer;
+  Timer? _slideshowControlsTimer;
+  PhotoPreviewOrientation _photoOrientation = PhotoPreviewOrientation.system;
 
   /// Bar atas/bawah mode preview tampil/tersembunyi (tap gambar).
   final ValueNotifier<bool> _barsVisible = ValueNotifier(true);
@@ -202,6 +216,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _assets = widget.assets;
     _index = widget.initialIndex;
     _pages = PageController(initialPage: widget.initialIndex);
@@ -221,12 +236,26 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
     if (!widget.isPrivateVault) {
       unawaited(_loadPlaybackExtras());
     }
+    unawaited(
+      PlayerPrefs.loadSlideshowIntervalSeconds().then((sec) {
+        if (mounted) _slideshowIntervalSeconds = sec;
+      }),
+    );
     _syncSystemUi();
     _adjust.init();
     AmbientPrefs.load().then((value) {
       if (mounted) _ambient.value = value;
     });
     _maybeLoadMore();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if ((state == AppLifecycleState.paused ||
+            state == AppLifecycleState.inactive) &&
+        _slideshowActive) {
+      _stopSlideshow();
+    }
   }
 
   Future<void> _loadAutoPlayPref() async {
@@ -411,6 +440,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopSlideshow(notify: false);
     _countdownTimer?.cancel();
     _savedThumbTimer?.cancel();
     _controlsVisible.removeListener(_syncSystemUi);
@@ -513,6 +544,7 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   /// ▶ di preview: masuk pemutar (kontrol tersembunyi dulu).
   void _enterPlayer() {
     if (!_isVideo || _playerMode) return;
+    _resetPhotoOrientationIfSet();
     _controlsVisible.value = false;
     setState(() => _playerMode = true);
     _syncSystemUi();
@@ -564,9 +596,311 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
       _inPipMode.value = false;
       unawaited(MediaPlaybackBridge.instance.stopBackgroundNotification());
     }
+    if (_assets[value].type == AssetType.video) {
+      _resetPhotoOrientationIfSet();
+    }
     if (wasPlayer && !_playerMode) _barsVisible.value = true;
     _syncSystemUi();
     _maybeLoadMore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // F13b-gpf: Tayangan Slide, Cetak / Simpan PDF, & Orientasi Preview Foto
+  // ---------------------------------------------------------------------------
+
+  void _resetPhotoOrientationIfSet() {
+    if (_photoOrientation == PhotoPreviewOrientation.system) return;
+    _photoOrientation = PhotoPreviewOrientation.system;
+    unawaited(SystemChrome.setPreferredOrientations(const []));
+  }
+
+  Future<void> _showOrientationSheet() async {
+    if (_isVideo) return;
+    final picked = await showModalBottomSheet<PhotoPreviewOrientation>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        final theme = Theme.of(sheetCtx);
+        final scheme = theme.colorScheme;
+        return SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 32,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: scheme.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                  ),
+                  child: Text(
+                    'Orientasi preview foto',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    0,
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                  ),
+                  child: Text(
+                    'Hanya berlaku sementara saat melihat foto tanpa mengubah file asli.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                for (final option in PhotoPreviewOrientation.values)
+                  ListTile(
+                    minTileHeight: 56,
+                    leading: Icon(
+                      switch (option) {
+                        PhotoPreviewOrientation.system =>
+                          Symbols.screen_rotation_rounded,
+                        PhotoPreviewOrientation.portrait =>
+                          Symbols.stay_current_portrait_rounded,
+                        PhotoPreviewOrientation.landscape =>
+                          Symbols.stay_current_landscape_rounded,
+                      },
+                      color: option == _photoOrientation
+                          ? scheme.primary
+                          : scheme.onSurface,
+                    ),
+                    title: Text(option.label),
+                    trailing: option == _photoOrientation
+                        ? Icon(Symbols.check_rounded, color: scheme.primary)
+                        : null,
+                    onTap: () => Navigator.of(sheetCtx).pop(option),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _photoOrientation = picked);
+    unawaited(SystemChrome.setPreferredOrientations(picked.deviceOrientations));
+  }
+
+  Future<void> _printCurrentPhoto() async {
+    if (!canPrintPhoto(
+      isVideo: _isVideo,
+      isPrivateVault: widget.isPrivateVault,
+    )) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final margin = _snackBarMargin();
+    File? file;
+    try {
+      file = await _current.file;
+    } catch (_) {}
+    if (!mounted) return;
+    if (file == null || !file.existsSync()) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('File foto tidak ditemukan.'),
+            behavior: SnackBarBehavior.floating,
+            margin: margin,
+          ),
+        );
+      return;
+    }
+    final res = await MediaPrint.printPhoto(
+      filePath: file.path,
+      jobName: _current.title ?? 'Galliera Foto',
+    );
+    if (!res.ok && mounted) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              res.errorMessage ?? 'Gagal mencetak atau menyimpan PDF.',
+            ),
+            behavior: SnackBarBehavior.floating,
+            margin: margin,
+          ),
+        );
+    }
+  }
+
+  Future<void> _startSlideshow() async {
+    final totalPhotos = countSlideshowPhotos(
+      _assets,
+      isPhoto: (a) => a.type == AssetType.image,
+    );
+    if (totalPhotos == 0) return;
+
+    final interval = await PlayerPrefs.loadSlideshowIntervalSeconds();
+    if (!mounted) return;
+    _slideshowIntervalSeconds = interval;
+
+    var startIdx = _index;
+    if (_assets[startIdx].type != AssetType.image) {
+      startIdx =
+          findNextSlideshowPhotoIndex(
+            _assets,
+            _index,
+            isPhoto: (a) => a.type == AssetType.image,
+            wrap: true,
+          ) ??
+          _index;
+    }
+
+    _photoZoomed = false;
+    _barsVisible.value = false;
+    setState(() {
+      _index = startIdx;
+      _slideshowActive = true;
+      _slideshowPaused = false;
+      _slideshowEnded = false;
+      _slideshowControlsVisible = false;
+    });
+    if (_pages.hasClients && _pages.page?.round() != startIdx) {
+      _pages.jumpToPage(startIdx);
+    }
+    unawaited(ScreenWakeLock.setKeepScreenOn(true));
+    _syncSystemUi();
+    _scheduleNextSlide();
+  }
+
+  void _scheduleNextSlide() {
+    _slideshowTimer?.cancel();
+    if (!_slideshowActive || _slideshowPaused || _slideshowEnded) return;
+    _slideshowTimer = Timer(
+      Duration(seconds: _slideshowIntervalSeconds),
+      _advanceSlideshow,
+    );
+  }
+
+  void _advanceSlideshow() {
+    if (!mounted || !_slideshowActive || _slideshowPaused) return;
+    _maybeLoadMore();
+    final nextIdx = findNextSlideshowPhotoIndex(
+      _assets,
+      _index,
+      isPhoto: (a) => a.type == AssetType.image,
+      wrap: false,
+    );
+    if (nextIdx == null) {
+      setState(() {
+        _slideshowEnded = true;
+        _slideshowPaused = true;
+        _slideshowControlsVisible = true;
+      });
+      _slideshowControlsTimer?.cancel();
+      return;
+    }
+    setState(() => _index = nextIdx);
+    if (_pages.hasClients) {
+      _pages.jumpToPage(nextIdx);
+    }
+    _scheduleNextSlide();
+  }
+
+  void _toggleSlideshowPause() {
+    if (!_slideshowActive) return;
+    if (_slideshowEnded) {
+      _restartSlideshow();
+      return;
+    }
+    setState(() {
+      _slideshowPaused = !_slideshowPaused;
+      _slideshowControlsVisible = true;
+    });
+    if (_slideshowPaused) {
+      _slideshowTimer?.cancel();
+      _slideshowControlsTimer?.cancel();
+    } else {
+      _scheduleNextSlide();
+      _autoHideSlideshowControls();
+    }
+  }
+
+  void _restartSlideshow() {
+    final firstPhoto = findNextSlideshowPhotoIndex(
+      _assets,
+      -1,
+      isPhoto: (a) => a.type == AssetType.image,
+    );
+    if (firstPhoto == null) {
+      _stopSlideshow();
+      return;
+    }
+    setState(() {
+      _index = firstPhoto;
+      _slideshowEnded = false;
+      _slideshowPaused = false;
+      _slideshowControlsVisible = false;
+    });
+    if (_pages.hasClients) {
+      _pages.jumpToPage(firstPhoto);
+    }
+    _scheduleNextSlide();
+  }
+
+  void _autoHideSlideshowControls() {
+    _slideshowControlsTimer?.cancel();
+    _slideshowControlsTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted &&
+          _slideshowActive &&
+          !_slideshowPaused &&
+          !_slideshowEnded) {
+        setState(() => _slideshowControlsVisible = false);
+      }
+    });
+  }
+
+  void _stopSlideshow({bool notify = true}) {
+    _slideshowTimer?.cancel();
+    _slideshowTimer = null;
+    _slideshowControlsTimer?.cancel();
+    _slideshowControlsTimer = null;
+    if (!_slideshowActive && !notify) return;
+    unawaited(ScreenWakeLock.setKeepScreenOn(false));
+    if (!notify) {
+      _slideshowActive = false;
+      _slideshowPaused = false;
+      _slideshowEnded = false;
+      _slideshowControlsVisible = false;
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _slideshowActive = false;
+      _slideshowPaused = false;
+      _slideshowEnded = false;
+      _slideshowControlsVisible = false;
+    });
+    _barsVisible.value = true;
+    _syncSystemUi();
   }
 
   /// Mendekati ujung daftar → minta halaman berikutnya dari daftar asal.
@@ -1059,10 +1393,15 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   Widget build(BuildContext context) {
     return PopScope(
       // Kembali dari pemutar = kembali ke preview, bukan keluar viewer.
+      // Kembali dari tayangan slide = hentikan tayangan slide dulu.
       // Saat terkunci, tombol kembali memunculkan tombol "Buka kunci".
-      canPop: !_playerMode,
+      canPop: !_playerMode && !_slideshowActive,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
+          if (_slideshowActive) {
+            _stopSlideshow();
+            return;
+          }
           if (_playerMode && _videoLocked.value) {
             HapticFeedback.lightImpact();
             _unlockPromptTrigger.value++;
@@ -1228,6 +1567,8 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                         _PreviewMoreMenu(
                           assetId: _current.id,
                           isVideo: _isVideo,
+                          isPrivateVault: widget.isPrivateVault,
+                          photoOrientation: _photoOrientation,
                           snackBarMargin: _snackBarMargin(),
                           onOpenWith: _openWith,
                           onCopyImage: _copyImage,
@@ -1235,47 +1576,84 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
                           onRestoreOriginal: _confirmRestoreOriginal,
                           onExtractAudio: _extractAudio,
                           onMoveToVault: _moveToVault,
+                          onStartSlideshow: _startSlideshow,
+                          onPrintPhoto: _printCurrentPhoto,
+                          onPickOrientation: _showOrientationSheet,
                         ),
                       ],
                     ),
-                    _PreviewBottomBar(
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          tooltip: 'Bagikan',
-                          icon: const Icon(Symbols.share_rounded),
-                          onPressed: _share,
-                        ),
-                        FavoriteButton(
-                          key: ValueKey(_current.id),
-                          favorites: widget.favorites,
-                          assetId: _current.id,
-                        ),
-                        IconButton(
-                          tooltip: 'Info',
-                          icon: const Icon(Symbols.info_rounded),
-                          onPressed: _openInfo,
-                        ),
-                        // Video → Potong klip (5b); foto → editor foto
-                        // (5a). GIF tidak bisa diedit.
-                        IconButton(
-                          tooltip: _isVideo ? 'Potong klip' : 'Edit',
-                          icon: const Icon(Symbols.edit_rounded),
-                          onPressed: _isVideo
-                              ? () => _openClipEditor()
-                              : _isEditablePhoto
-                              ? _openPhotoEditor
-                              : null,
-                        ),
-                        IconButton(
-                          tooltip: 'Hapus',
-                          icon: const Icon(Symbols.delete_rounded),
-                          onPressed: _delete,
+                        if (shouldShowPhotoFilmstrip(
+                          playerMode: _playerMode,
+                          barsVisible: chrome,
+                          photoZoomed: _photoZoomed,
+                          slideshowActive: _slideshowActive,
+                          itemCount: _assets.length,
+                        ))
+                          PhotoFilmstrip(
+                            assets: _assets,
+                            currentIndex: _index,
+                            onSelect: (target) {
+                              if (target == _index || !_pages.hasClients) {
+                                return;
+                              }
+                              _pages.jumpToPage(target);
+                            },
+                          ),
+                        _PreviewBottomBar(
+                          children: [
+                            IconButton(
+                              tooltip: 'Bagikan',
+                              icon: const Icon(Symbols.share_rounded),
+                              onPressed: _share,
+                            ),
+                            FavoriteButton(
+                              key: ValueKey(_current.id),
+                              favorites: widget.favorites,
+                              assetId: _current.id,
+                            ),
+                            IconButton(
+                              tooltip: 'Info',
+                              icon: const Icon(Symbols.info_rounded),
+                              onPressed: _openInfo,
+                            ),
+                            // Video → Potong klip (5b); foto → editor foto
+                            // (5a). GIF tidak bisa diedit.
+                            IconButton(
+                              tooltip: _isVideo ? 'Potong klip' : 'Edit',
+                              icon: const Icon(Symbols.edit_rounded),
+                              onPressed: _isVideo
+                                  ? () => _openClipEditor()
+                                  : _isEditablePhoto
+                                  ? _openPhotoEditor
+                                  : null,
+                            ),
+                            IconButton(
+                              tooltip: 'Hapus',
+                              icon: const Icon(Symbols.delete_rounded),
+                              onPressed: _delete,
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ],
                 ),
               ),
+            ),
+          // Overlay Tayangan Slide (F13b-gpf): transisi silang halus,
+          // lewati video, FLAG_KEEP_SCREEN_ON aktif selama berjalan.
+          if (_slideshowActive)
+            _SlideshowOverlay(
+              asset: _current,
+              paused: _slideshowPaused,
+              ended: _slideshowEnded,
+              controlsVisible: _slideshowControlsVisible,
+              onTogglePause: _toggleSlideshowPause,
+              onRestart: _restartSlideshow,
+              onStop: _stopSlideshow,
             ),
           // Overlay non-video (konfirmasi simpan, hitung mundur maraton,
           // indikator kecerahan/volume, & coach mark) disembunyikan selama PiP.
@@ -1392,6 +1770,8 @@ class _PreviewMoreMenu extends StatelessWidget {
   const _PreviewMoreMenu({
     required this.assetId,
     required this.isVideo,
+    required this.isPrivateVault,
+    required this.photoOrientation,
     required this.snackBarMargin,
     required this.onOpenWith,
     required this.onCopyImage,
@@ -1399,10 +1779,15 @@ class _PreviewMoreMenu extends StatelessWidget {
     required this.onRestoreOriginal,
     required this.onExtractAudio,
     required this.onMoveToVault,
+    required this.onStartSlideshow,
+    required this.onPrintPhoto,
+    required this.onPickOrientation,
   });
 
   final String assetId;
   final bool isVideo;
+  final bool isPrivateVault;
+  final PhotoPreviewOrientation photoOrientation;
   final EdgeInsets snackBarMargin;
 
   final VoidCallback onOpenWith;
@@ -1417,6 +1802,11 @@ class _PreviewMoreMenu extends StatelessWidget {
 
   /// "Pindahkan ke Brankas" (F10a-lib).
   final VoidCallback onMoveToVault;
+
+  /// Aksi preview foto `F13b-gpf`.
+  final VoidCallback onStartSlideshow;
+  final VoidCallback onPrintPhoto;
+  final VoidCallback onPickOrientation;
 
   @override
   Widget build(BuildContext context) {
@@ -1488,6 +1878,18 @@ class _PreviewMoreMenu extends StatelessWidget {
           'Pindahkan ke Brankas',
           false,
         ),
+        if (!isVideo) ...[
+          const PopupMenuDivider(),
+          item('slideshow', Symbols.slideshow_rounded, 'Tayangan slide', false),
+          if (canPrintPhoto(isVideo: isVideo, isPrivateVault: isPrivateVault))
+            item('print', Symbols.print_rounded, 'Cetak / Simpan PDF', false),
+          item(
+            'orientation',
+            Symbols.screen_rotation_rounded,
+            'Orientasi layar',
+            photoOrientation != PhotoPreviewOrientation.system,
+          ),
+        ],
         if (OriginalBackupScope.of(context).has(assetId)) ...[
           const PopupMenuDivider(),
           item(
@@ -1518,11 +1920,179 @@ class _PreviewMoreMenu extends StatelessWidget {
             onExtractAudio();
           case 'vault':
             onMoveToVault();
+          case 'slideshow':
+            onStartSlideshow();
+          case 'print':
+            onPrintPhoto();
+          case 'orientation':
+            onPickOrientation();
           case 'restore':
             onRestoreOriginal();
         }
       },
     );
+  }
+}
+
+/// Overlay **Tayangan Slide** (`F13b-gpf`): transisi silang halus, ketuk
+/// untuk jeda/lanjut, geser horizontal untuk berhenti.
+class _SlideshowOverlay extends StatelessWidget {
+  const _SlideshowOverlay({
+    required this.asset,
+    required this.paused,
+    required this.ended,
+    required this.controlsVisible,
+    required this.onTogglePause,
+    required this.onRestart,
+    required this.onStop,
+  });
+
+  final AssetEntity asset;
+  final bool paused;
+  final bool ended;
+  final bool controlsVisible;
+  final VoidCallback onTogglePause;
+  final VoidCallback onRestart;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: Colors.black,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTogglePause,
+        onHorizontalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0).abs() > 160) onStop();
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 450),
+              child: _SlideshowFrame(
+                key: ValueKey('${asset.id}@${asset.modifiedDateSecond}'),
+                asset: asset,
+              ),
+            ),
+            if (controlsVisible || paused || ended)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: MediaQuery.paddingOf(context).bottom + AppSpacing.xl,
+                child: Center(
+                  child: Material(
+                    color: scheme.surfaceContainerHigh.withValues(alpha: 0.90),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (ended)
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: onRestart,
+                              icon: const Icon(Symbols.replay_rounded),
+                              label: const Text('Ulangi'),
+                            )
+                          else
+                            IconButton(
+                              tooltip: paused ? 'Lanjutkan' : 'Jeda',
+                              constraints: const BoxConstraints.tightFor(
+                                width: 48,
+                                height: 48,
+                              ),
+                              icon: Icon(
+                                paused
+                                    ? Symbols.play_arrow_rounded
+                                    : Symbols.pause_rounded,
+                                fill: 1,
+                              ),
+                              onPressed: onTogglePause,
+                            ),
+                          IconButton(
+                            tooltip: 'Tutup tayangan slide',
+                            constraints: const BoxConstraints.tightFor(
+                              width: 48,
+                              height: 48,
+                            ),
+                            icon: const Icon(Symbols.close_rounded),
+                            onPressed: onStop,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SlideshowFrame extends StatefulWidget {
+  const _SlideshowFrame({super.key, required this.asset});
+
+  final AssetEntity asset;
+
+  @override
+  State<_SlideshowFrame> createState() => _SlideshowFrameState();
+}
+
+class _SlideshowFrameState extends State<_SlideshowFrame> {
+  File? _file;
+  Uint8List? _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _bytes = ThumbnailCache.get(ThumbnailCache.keyOf(widget.asset));
+    unawaited(_loadFile());
+  }
+
+  Future<void> _loadFile() async {
+    try {
+      final file = await widget.asset.file;
+      if (mounted && file != null && file.existsSync()) {
+        setState(() => _file = file);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final maxW = (size.width * dpr).round().clamp(480, 2048);
+    if (_file != null) {
+      return SizedBox.expand(
+        child: Image.file(
+          _file!,
+          fit: BoxFit.contain,
+          cacheWidth: maxW,
+          gaplessPlayback: true,
+        ),
+      );
+    }
+    if (_bytes != null) {
+      return SizedBox.expand(
+        child: Image.memory(
+          _bytes!,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+        ),
+      );
+    }
+    return const SizedBox.expand();
   }
 }
 

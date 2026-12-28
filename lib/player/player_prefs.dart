@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/cinematic_store.dart';
+import '../features/viewer/photo_preview_helper.dart';
 import 'widgets/video_coach_mark.dart';
 
 /// Preferensi pemutar video lokal yang dipakai bersama antara Pemutar dan
@@ -10,6 +11,7 @@ abstract final class PlayerPrefs {
   static const String autoPlayNextKey = 'auto_play_next_v1';
   static const String loopDefaultKey = 'video_loop_default_v1';
   static const String backgroundPlayKey = 'video_background_play_v1';
+  static const String slideshowIntervalKey = 'slideshow_interval_seconds_v1';
 
   static Future<bool> loadAutoPlayNext() async {
     try {
@@ -67,6 +69,29 @@ abstract final class PlayerPrefs {
       await prefs.setBool(backgroundPlayKey, value);
     } catch (e) {
       debugPrint('Simpan preferensi putar latar belakang gagal: $e');
+    }
+  }
+
+  /// Preferensi interval **Tayangan Slide** foto dalam detik (`F13b-gpf`).
+  static Future<int> loadSlideshowIntervalSeconds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getInt(slideshowIntervalKey);
+      if (raw == null) return kDefaultSlideshowIntervalSeconds;
+      return clampSlideshowIntervalSeconds(raw);
+    } catch (e) {
+      debugPrint('Baca interval tayangan slide gagal: $e');
+      return kDefaultSlideshowIntervalSeconds;
+    }
+  }
+
+  static Future<void> saveSlideshowIntervalSeconds(int seconds) async {
+    final safe = clampSlideshowIntervalSeconds(seconds);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(slideshowIntervalKey, safe);
+    } catch (e) {
+      debugPrint('Simpan interval tayangan slide gagal: $e');
     }
   }
 
