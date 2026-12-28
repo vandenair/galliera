@@ -30,6 +30,9 @@ class OriginalBackupStore extends ChangeNotifier {
 
   bool has(String assetId) => _paths.containsKey(assetId);
 
+  /// Daftar baca-saja id foto yang memiliki cadangan asli (`F13a-lib`).
+  Set<String> get assetIds => Set.unmodifiable(_paths.keys);
+
   Future<void> load() async {
     try {
       final db = await _db.database;
@@ -149,11 +152,14 @@ class OriginalBackupScope extends InheritedWidget {
   final OriginalBackupStore store;
 
   /// Tanpa dependensi: pemakai mendengarkan store sendiri bila perlu.
+  static OriginalBackupStore? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<OriginalBackupScope>()?.store;
+
+  /// Tanpa dependensi: pemakai mendengarkan store sendiri bila perlu.
   static OriginalBackupStore of(BuildContext context) {
-    final scope = context
-        .getInheritedWidgetOfExactType<OriginalBackupScope>();
+    final scope = maybeOf(context);
     assert(scope != null, 'OriginalBackupScope tidak ditemukan');
-    return scope!.store;
+    return scope!;
   }
 
   @override

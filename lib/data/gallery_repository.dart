@@ -22,6 +22,21 @@ class GalleryRepository {
   static bool _useTakenOrder = true;
   static bool _orderChecked = false;
 
+  /// Jika `true`, file `< 1 KB` (biasanya ikon kecil / sisa unduhan rusak)
+  /// disaring di kueri MediaStore (`_size >= 1024`).
+  bool _hideSmallFiles = true;
+
+  bool get hideSmallFiles => _hideSmallFiles;
+
+  /// Perbarui filter ukuran file `< 1 KB` dan bersihkan cache path kueri.
+  void setHideSmallFiles(bool value) {
+    if (_hideSmallFiles == value) return;
+    _hideSmallFiles = value;
+    _paths.clear();
+    _searchPathKey = null;
+    _searchPath = null;
+  }
+
   /// Syarat SQL per jenis media.
   ///
   /// `CustomFilter.sql` hanya menambahkan syarat jenis media (foto/video)
@@ -29,19 +44,19 @@ class GalleryRepository {
   /// file audio (mp3, nada dering) ikut terambil. Karena itu jenis media
   /// ditulis di sini (`media_type` 1 = foto, 3 = video).
   ///
-  /// File 0 byte disembunyikan: sisa unduhan gagal (mis. Huawei Browser)
-  /// meninggalkan baris MediaStore tanpa isi — video "0:00" yang tidak bisa
-  /// diputar, bahkan muncul sebagai folder sendiri. File yang masih ditulis
-  /// berstatus `is_pending` dan memang sudah tidak ikut kueri.
-  static String _where(RequestType type) {
+  /// File 0 byte selalu disembunyikan: sisa unduhan gagal meninggalkan baris
+  /// MediaStore tanpa isi. Saat [_hideSmallFiles] aktif, ambang dinaikkan ke
+  /// `>= 1024` byte (`F13a-lib`).
+  String _where(RequestType type) {
     final types = [
       if (type.containsImage()) 'media_type = 1',
       if (type.containsVideo()) 'media_type = 3',
     ].join(' OR ');
-    return '( $types ) AND _size > 0';
+    final sizeClause = _hideSmallFiles ? '_size >= 1024' : '_size > 0';
+    return '( $types ) AND $sizeClause';
   }
 
-  static PMFilter _filter(RequestType type) {
+  PMFilter _filter(RequestType type) {
     if (_useTakenOrder) {
       return CustomFilter.sql(
         where: _where(type),

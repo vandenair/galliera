@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../features/pictures/grid_filter_helper.dart';
 import '../models/date_section.dart';
 import 'album_memory_cache.dart';
 import 'album_sections.dart';
@@ -12,11 +13,22 @@ import 'media_edit.dart';
 import 'media_index_cache.dart';
 
 export 'album_sections.dart' show ImportantFolder;
+export '../features/pictures/grid_filter_helper.dart'
+    show GridAspectRatio, GridFilterKind, GridFilterOptions;
 
 enum GalleryStatus { unknown, denied, loading, ready, empty, error }
 
 /// Filter chip di halaman Gambar.
-enum GalleryFilter { all, photo, video, favorites, tag }
+enum GalleryFilter {
+  all,
+  photo,
+  video,
+  favorites,
+  screenshot,
+  uncategorized,
+  edited,
+  tag,
+}
 
 /// Satu sumber grid yang dipaging: Semua, Foto, atau Video.
 class _Feed {
@@ -97,10 +109,12 @@ class GalleryController extends ChangeNotifier {
       _feeds[type]?.seededFromCache ?? false;
 
   static RequestType _typeOf(GalleryFilter filter) => switch (filter) {
-    GalleryFilter.photo => RequestType.image,
+    GalleryFilter.photo || GalleryFilter.screenshot => RequestType.image,
     GalleryFilter.video => RequestType.video,
     GalleryFilter.all ||
     GalleryFilter.favorites ||
+    GalleryFilter.uncategorized ||
+    GalleryFilter.edited ||
     GalleryFilter.tag => RequestType.common,
   };
 
@@ -248,6 +262,31 @@ class GalleryController extends ChangeNotifier {
   /// rebuild tanpa mendengarkan seluruh [GalleryController] (ISU-011).
   final ValueNotifier<DateGrouping> albumGroupingNotifier =
       ValueNotifier<DateGrouping>(DateGrouping.day);
+
+  /// Rasio petak grid (`1:1` / `3:4` / `4:5`), diingat di `SharedPreferences`
+  /// (`F13a-lib`).
+  static const _gridAspectRatioKey = 'grid_aspect_ratio_v1';
+  GridAspectRatio gridAspectRatio = GridAspectRatio.square;
+  final ValueNotifier<GridAspectRatio> gridAspectRatioNotifier =
+      ValueNotifier<GridAspectRatio>(GridAspectRatio.square);
+
+  /// Preferensi filter & eksklusi harian Tab Gambar (`F13a-lib`).
+  static const _hideScreenshotsKey = 'hide_screenshots_pictures_v1';
+  static const _hideSmallFilesKey = 'hide_small_files_v1';
+  static const _excludedFoldersKey = 'excluded_folders_v1';
+  bool hideScreenshotsInPictures = false;
+  bool hideSmallFiles = true;
+  Set<String> excludedFolders = const {};
+
+  /// Naik tiap kali toggle Screenshot / `< 1 KB` / Exclude Folder berubah
+  /// agar hanya listener terkait yang rebuild (tanpa `notifyListeners()` global).
+  final ValueNotifier<int> gridFilterPrefsNotifier = ValueNotifier<int>(0);
+
+  GridFilterOptions get gridFilterOptions => GridFilterOptions(
+    hideScreenshotsInPictures: hideScreenshotsInPictures,
+    hideSmallFiles: hideSmallFiles,
+    excludedFolderKeys: excludedFolders,
+  );
 
   /// Naik setiap kali isi galeri dimuat ulang karena berubah (perubahan
   /// MediaStore yang di-debounce, atau kembali ke aplikasi). Didengar halaman
@@ -655,9 +694,122 @@ class GalleryController extends ChangeNotifier {
         orElse: () => DateGrouping.day,
       );
       albumGroupingNotifier.value = albumGrouping;
+
+      final savedRatio = prefs.getString(_gridAspectRatioKey);
+      gridAspectRatio = GridAspectRatio.fromName(savedRatio);
+      gridAspectRatioNotifier.value = gridAspectRatio;
+
+      hideScreenshotsInPictures = prefs.getBool(_hideScreenshotsKey) ?? false;
+      hideSmallFiles = prefs.getBool(_hideSmallFilesKey) ?? true;
+      _repository.setHideSmallFiles(hideSmallFiles);
+
+      final savedExcluded = prefs.getStringList(_excludedFoldersKey);
+      excludedFolders = savedExcluded == null
+          ? const {}
+          : Set.unmodifiable({
+              for (final raw in savedExcluded)
+                if (normalizeFolderKey(raw).isNotEmpty) normalizeFolderKey(raw),
+            });
+      gridFilterPrefsNotifier.value++;
     } catch (e) {
-      debugPrint('Baca jumlah kolom gagal: $e');
+      debugPrint('Baca preferensi tampilan grid gagal: $e');
     }
+  }
+
+  void setGridAspectRatio(GridAspectRatio value) {
+    if (value == gridAspectRatio) return;
+    gridAspectRatio = value;
+    gridAspectRatioNotifier.value = value;
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_gridAspectRatioKey, value.name);
+      } catch (e) {
+        debugPrint('Simpan rasio grid gagal: $e');
+      }
+    }());
+  }
+
+  void setHideScreenshotsInPictures(bool value) {
+    if (value == hideScreenshotsInPictures) return;
+    hideScreenshotsInPictures = value;
+    gridFilterPrefsNotifier.value++;
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_hideScreenshotsKey, value);
+      } catch (e) {
+        debugPrint('Simpan filter screenshot gagal: $e');
+      }
+    }());
+  }
+
+  void setHideSmallFiles(bool value) {
+    if (value == hideSmallFiles) return;
+    hideSmallFiles = value;
+    _repository.setHideSmallFiles(value);
+    gridFilterPrefsNotifier.value++;
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_hideSmallFilesKey, value);
+      } catch (e) {
+        debugPrint('Simpan filter file kecil gagal: $e');
+      }
+    }());
+    refreshNow();
+  }
+
+  bool isFolderKeyExcluded(String folderNameOrPath) {
+    final key = normalizeFolderKey(folderNameOrPath);
+    return key.isNotEmpty && excludedFolders.contains(key);
+  }
+
+  void setExcludedFolders(Set<String> keys) {
+    final normalized = <String>{
+      for (final raw in keys)
+        if (normalizeFolderKey(raw).isNotEmpty) normalizeFolderKey(raw),
+    };
+    if (setEquals(normalized, excludedFolders)) return;
+    excludedFolders = Set.unmodifiable(normalized);
+    gridFilterPrefsNotifier.value++;
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setStringList(
+          _excludedFoldersKey,
+          normalized.toList()..sort(),
+        );
+      } catch (e) {
+        debugPrint('Simpan folder tersembunyi gagal: $e');
+      }
+    }());
+  }
+
+  void toggleExcludedFolder(String folderNameOrPath) {
+    final key = normalizeFolderKey(folderNameOrPath);
+    if (key.isEmpty) return;
+    final next = Set<String>.from(excludedFolders);
+    if (!next.remove(key)) {
+      next.add(key);
+    }
+    setExcludedFolders(next);
+  }
+
+  void resetDisplayFilters() {
+    if (!hideScreenshotsInPictures && excludedFolders.isEmpty) return;
+    hideScreenshotsInPictures = false;
+    excludedFolders = const {};
+    gridFilterPrefsNotifier.value++;
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_hideScreenshotsKey, false);
+        await prefs.remove(_excludedFoldersKey);
+      } catch (e) {
+        debugPrint('Reset filter tampilan gagal: $e');
+      }
+    }());
   }
 
   void setAlbumGrouping(DateGrouping value) {
@@ -758,6 +910,8 @@ class GalleryController extends ChangeNotifier {
     libraryChanges.dispose();
     gridColumnsNotifier.dispose();
     albumGroupingNotifier.dispose();
+    gridAspectRatioNotifier.dispose();
+    gridFilterPrefsNotifier.dispose();
     albumCache.clear();
     _repository.dispose();
     super.dispose();

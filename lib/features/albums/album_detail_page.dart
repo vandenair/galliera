@@ -490,6 +490,11 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     final hasCustomCover =
         canPickCover && _coverStore!.customAssetIdOf(_albumKey) != null;
     final isVirtual = widget.virtualAlbumId != null;
+    final deviceFolder = isVirtual
+        ? null
+        : widget.controller.albums
+              .where((a) => !a.isAll && 'folder:${a.id}' == _albumKey)
+              .firstOrNull;
     final canConfigureMarathon =
         _marathonStore != null && (isVirtual || hasVideo);
 
@@ -500,6 +505,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         'pick_cover' => _pickAlbumCover(),
         'reset_cover' => _coverStore?.clearCover(_albumKey),
         'marathon_prefs' => _openMarathonPrefs(),
+        'toggle_exclude' =>
+          deviceFolder != null
+              ? widget.controller.toggleExcludedFolder(deviceFolder.name)
+              : null,
         'rename' => _rename(),
         'delete' => _delete(),
         _ => null,
@@ -522,6 +531,15 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
               _marathonStore!.hasCustomPrefs(_albumKey)
                   ? 'Pengaturan Maraton (aktif)'
                   : 'Pengaturan Maraton',
+            ),
+          ),
+        if (deviceFolder != null)
+          PopupMenuItem(
+            value: 'toggle_exclude',
+            child: Text(
+              widget.controller.isFolderKeyExcluded(deviceFolder.name)
+                  ? 'Tampilkan di tab Gambar'
+                  : 'Sembunyikan dari tab Gambar',
             ),
           ),
         if ((canPickCover || canConfigureMarathon) && isVirtual)
@@ -708,6 +726,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             ? ListenableBuilder(
                 listenable: Listenable.merge([
                   controller.gridColumnsNotifier,
+                  controller.gridAspectRatioNotifier,
                   ?_sortStore,
                 ]),
                 builder: (context, _) {
@@ -715,6 +734,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                       _sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
                   return _AlbumSkeletonGrid(
                     columns: controller.gridColumns,
+                    aspectRatio: controller.gridAspectRatio.ratio,
                     showDateHeader: sortMode == AlbumSortMode.date,
                   );
                 },
@@ -726,6 +746,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             : ListenableBuilder(
                 listenable: Listenable.merge([
                   controller.gridColumnsNotifier,
+                  controller.gridAspectRatioNotifier,
                   controller.albumGroupingNotifier,
                   ?_sortStore,
                 ]),
@@ -733,6 +754,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                   final sortStore = _sortStore;
                   final sortMode =
                       sortStore?.modeOf(_albumKey) ?? AlbumSortMode.date;
+                  final aspectRatio = controller.gridAspectRatio.ratio;
                   final flatMode = sortMode != AlbumSortMode.date;
                   final List<DateSection> sections;
                   final List<AssetEntity> ordered;
@@ -780,6 +802,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                 builder: (context, _) => _flatGrid(
                                   ordered,
                                   columns: controller.gridColumns,
+                                  aspectRatio: aspectRatio,
                                   reorderable:
                                       sortMode == AlbumSortMode.manual &&
                                       !selection.active,
@@ -830,6 +853,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                   sections[sIdx],
                                   localIndex: _memoSectionIndexMaps[sIdx],
                                   columns: controller.gridColumns,
+                                  aspectRatio: aspectRatio,
                                   onTap: (asset) {
                                     if (selection.active) {
                                       selection.toggle(asset.id);
@@ -876,12 +900,14 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   Widget _flatGrid(
     List<AssetEntity> items, {
     required int columns,
+    required double aspectRatio,
     required bool reorderable,
     required void Function(int from, int to) onReorder,
     required void Function(AssetEntity asset) onTap,
   }) {
     final gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: columns,
+      childAspectRatio: aspectRatio,
       mainAxisSpacing: AppSpacing.grid,
       crossAxisSpacing: AppSpacing.grid,
     );
@@ -949,6 +975,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     DateSection section, {
     required Map<String, int> localIndex,
     required int columns,
+    required double aspectRatio,
     required void Function(AssetEntity asset) onTap,
   }) {
     return SliverPadding(
@@ -956,6 +983,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
       sliver: SliverGrid(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
+          childAspectRatio: aspectRatio,
           mainAxisSpacing: AppSpacing.grid,
           crossAxisSpacing: AppSpacing.grid,
         ),
@@ -985,10 +1013,12 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 class _AlbumSkeletonGrid extends StatelessWidget {
   const _AlbumSkeletonGrid({
     required this.columns,
+    required this.aspectRatio,
     required this.showDateHeader,
   });
 
   final int columns;
+  final double aspectRatio;
   final bool showDateHeader;
 
   @override
@@ -998,7 +1028,7 @@ class _AlbumSkeletonGrid extends StatelessWidget {
     final gridWidth =
         (size.width - AppSpacing.lg * 2 - AppSpacing.grid * (columns - 1))
             .clamp(120.0, size.width);
-    final tileExtent = gridWidth / columns;
+    final tileExtent = (gridWidth / columns) / aspectRatio;
     final rows =
         ((size.height - kToolbarHeight) / (tileExtent + AppSpacing.grid))
             .ceil()
@@ -1038,6 +1068,7 @@ class _AlbumSkeletonGrid extends StatelessWidget {
             sliver: SliverGrid(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
+                childAspectRatio: aspectRatio,
                 mainAxisSpacing: AppSpacing.grid,
                 crossAxisSpacing: AppSpacing.grid,
               ),

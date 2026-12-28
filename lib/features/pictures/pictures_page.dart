@@ -4,10 +4,13 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/backup_service.dart';
+import '../../data/clip_origin_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/media_trash.dart';
+import '../../data/original_backup_store.dart';
 import '../../data/tag_store.dart';
+import '../../data/virtual_album_store.dart';
 import '../../models/date_section.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
@@ -20,6 +23,8 @@ import '../settings/backup_flow.dart';
 import '../settings/settings_page.dart';
 import '../tags/tag_sheet.dart';
 import '../viewer/media_viewer_page.dart';
+import '../virtual_albums/virtual_album_scope.dart';
+import 'grid_filter_helper.dart';
 
 class PicturesPage extends StatefulWidget {
   const PicturesPage({
@@ -58,27 +63,87 @@ class _PicturesPageState extends State<PicturesPage>
   final Map<String, int> _tagRequests = {};
   int _tagGeneration = 0;
   TagStore? _tagStore;
+  VirtualAlbumStore? _virtualAlbums;
+  OriginalBackupStore? _originalBackups;
+  ClipOriginStore? _clipOrigins;
+  int _valbumVersion = 0;
+  int _editedVersion = 0;
 
   /// Fade singkat isi grid saat ganti chip.
   late final AnimationController _fade;
   late final Animation<double> _fadeCurve;
 
-  // Memoize hasil pengelompokan grid agar tidak dihitung ulang tiap
-  // notifyListeners() ketika daftar `assets` tidak berubah (ISU-011).
-  List<AssetEntity>? _memoAssets;
+  // Memoize hasil filter + pengelompokan grid agar tidak dihitung ulang tiap
+  // notifyListeners() ketika daftar `assets` & opsi filter tidak berubah (ISU-011 / F13a-lib).
+  List<AssetEntity>? _memoRawAssets;
+  GalleryFilter? _memoFilter;
+  GridFilterOptions? _memoFilterOptions;
+  int _memoValbumVersion = -1;
+  int _memoEditedVersion = -1;
+  List<AssetEntity> _memoFilteredAssets = const [];
   List<DateSection> _memoSections = const [];
   Map<String, int> _memoAssetIndex = const {};
   List<String> _memoUniverse = const [];
   List<Map<String, int>> _memoSectionIndexMaps = const [];
 
-  void _syncMemo(List<AssetEntity> assets) {
-    if (identical(assets, _memoAssets)) return;
-    _memoAssets = assets;
+  static GridFilterKind _kindOf(GalleryFilter filter) => switch (filter) {
+    GalleryFilter.all => GridFilterKind.all,
+    GalleryFilter.photo => GridFilterKind.photo,
+    GalleryFilter.video => GridFilterKind.video,
+    GalleryFilter.favorites => GridFilterKind.favorites,
+    GalleryFilter.screenshot => GridFilterKind.screenshot,
+    GalleryFilter.uncategorized => GridFilterKind.uncategorized,
+    GalleryFilter.edited => GridFilterKind.edited,
+    GalleryFilter.tag => GridFilterKind.tag,
+  };
+
+  List<AssetEntity> _applyGridFilters(
+    List<AssetEntity> rawAssets,
+    GalleryFilter filter,
+    GridFilterOptions options,
+  ) {
+    final valbums = _virtualAlbums;
+    final backups = _originalBackups;
+    final clips = _clipOrigins;
+    return applyPicturesGridFilters<AssetEntity>(
+      items: rawAssets,
+      filterKind: _kindOf(filter),
+      options: options,
+      idOf: (a) => a.id,
+      relativePathOf: (a) => a.relativePath,
+      titleOf: (a) => a.title,
+      isInAnyVirtualAlbum: valbums?.inAnyAlbum,
+      originalBackupIds: backups?.assetIds ?? const {},
+      clipOriginIds: clips?.clipIds ?? const {},
+    );
+  }
+
+  void _syncMemo(
+    List<AssetEntity> rawAssets,
+    GalleryFilter filter,
+    GridFilterOptions options,
+  ) {
+    final valbumKey = filter == GalleryFilter.uncategorized
+        ? _valbumVersion
+        : 0;
+    final editedKey = filter == GalleryFilter.edited ? _editedVersion : 0;
+    if (identical(rawAssets, _memoRawAssets) &&
+        filter == _memoFilter &&
+        options == _memoFilterOptions &&
+        valbumKey == _memoValbumVersion &&
+        editedKey == _memoEditedVersion) {
+      return;
+    }
+    _memoRawAssets = rawAssets;
+    _memoFilter = filter;
+    _memoFilterOptions = options;
+    _memoValbumVersion = valbumKey;
+    _memoEditedVersion = editedKey;
+    final assets = _applyGridFilters(rawAssets, filter, options);
+    _memoFilteredAssets = assets;
     final sections = GalleryGrouping.byDay(assets);
     _memoSections = sections;
-    _memoAssetIndex = {
-      for (var i = 0; i < assets.length; i++) assets[i].id: i,
-    };
+    _memoAssetIndex = {for (var i = 0; i < assets.length; i++) assets[i].id: i};
     _memoUniverse = [for (final a in assets) a.id];
     _memoSectionIndexMaps = [
       for (final s in sections)
@@ -106,6 +171,38 @@ class _PicturesPageState extends State<PicturesPage>
     super.didChangeDependencies();
     // Kurung: listener hanya dipasang sekali (saat store pertama diambil).
     _tagStore ??= (TagScope.of(context)..addListener(_onTagsChanged));
+    if (_virtualAlbums == null) {
+      final store = VirtualAlbumScope.maybeOf(context);
+      if (store != null) {
+        _virtualAlbums = store..addListener(_onVirtualAlbumsChanged);
+      }
+    }
+    if (_originalBackups == null) {
+      final store = OriginalBackupScope.maybeOf(context);
+      if (store != null) {
+        _originalBackups = store..addListener(_onEditedSourcesChanged);
+      }
+    }
+    if (_clipOrigins == null) {
+      final store = ClipOriginScope.maybeOf(context);
+      if (store != null) {
+        _clipOrigins = store..addListener(_onEditedSourcesChanged);
+      }
+    }
+  }
+
+  void _onVirtualAlbumsChanged() {
+    _valbumVersion++;
+    if (mounted && widget.controller.filter == GalleryFilter.uncategorized) {
+      setState(() {});
+    }
+  }
+
+  void _onEditedSourcesChanged() {
+    _editedVersion++;
+    if (mounted && widget.controller.filter == GalleryFilter.edited) {
+      setState(() {});
+    }
   }
 
   TagStore get _tags => _tagStore!;
@@ -113,6 +210,9 @@ class _PicturesPageState extends State<PicturesPage>
   @override
   void dispose() {
     _tagStore?.removeListener(_onTagsChanged);
+    _virtualAlbums?.removeListener(_onVirtualAlbumsChanged);
+    _originalBackups?.removeListener(_onEditedSourcesChanged);
+    _clipOrigins?.removeListener(_onEditedSourcesChanged);
     widget.favorites.removeListener(_onFavoritesChanged);
     MediaTrash.changes.removeListener(_onTrashChanged);
     _fade.dispose();
@@ -242,14 +342,21 @@ class _PicturesPageState extends State<PicturesPage>
     widget.controller.setSearch('');
   }
 
-  /// Aksi lanjut status kosong grid: hapus pencarian, atau kembali ke chip
-  /// Semua dari filter yang kosong. null = tanpa aksi.
-  (String, VoidCallback)? _emptyAction(GalleryController controller) {
+  /// Aksi lanjut status kosong grid: hapus pencarian, reset chip filter, atau
+  /// reset filter tampilan (Screenshot / Folder tersembunyi). null = tanpa aksi.
+  (String, VoidCallback)? _emptyAction(
+    GalleryController controller, {
+    required bool hiddenByDisplayFilter,
+  }) {
     if (controller.searchQuery.trim().isNotEmpty) {
       return ('Hapus pencarian', _closeSearch);
     }
     if (controller.filter != GalleryFilter.all) {
-      return ('Lihat semua', () => _setFilter(GalleryFilter.all));
+      return ('Reset filter', () => _setFilter(GalleryFilter.all));
+    }
+    if (hiddenByDisplayFilter &&
+        controller.gridFilterOptions.hasActiveDisplayExclusions) {
+      return ('Reset filter', controller.resetDisplayFilters);
     }
     return null;
   }
@@ -276,7 +383,10 @@ class _PicturesPageState extends State<PicturesPage>
     _fade.forward(from: 0);
   }
 
-  String _emptyMessage(GalleryController controller) {
+  String _emptyMessage(
+    GalleryController controller, {
+    required bool hiddenByDisplayFilter,
+  }) {
     final query = controller.searchQuery.trim();
     if (query.isNotEmpty) {
       return 'Tidak ada yang cocok dengan “$query”';
@@ -284,11 +394,17 @@ class _PicturesPageState extends State<PicturesPage>
     if (controller.filter == GalleryFilter.tag) {
       return 'Belum ada item dengan #${controller.tagFilter}';
     }
+    if (hiddenByDisplayFilter && controller.filter == GalleryFilter.all) {
+      return 'Semua item disembunyikan oleh filter tampilan';
+    }
     return switch (controller.filter) {
       GalleryFilter.all => 'Belum ada foto atau video',
       GalleryFilter.photo => 'Belum ada foto',
       GalleryFilter.video => 'Belum ada video',
       GalleryFilter.favorites => AlbumsPage.favoritesEmptyMessage,
+      GalleryFilter.screenshot => 'Belum ada screenshot',
+      GalleryFilter.uncategorized => 'Semua item sudah masuk album virtual',
+      GalleryFilter.edited => 'Belum ada foto atau video yang diedit',
       GalleryFilter.tag => '',
     };
   }
@@ -325,7 +441,11 @@ class _PicturesPageState extends State<PicturesPage>
               ? null
               : () async {
                   await widget.controller.loadMore();
-                  return widget.controller.visibleRecents;
+                  return _applyGridFilters(
+                    widget.controller.visibleRecents,
+                    widget.controller.filter,
+                    widget.controller.gridFilterOptions,
+                  );
                 },
         ),
       ),
@@ -341,7 +461,12 @@ class _PicturesPageState extends State<PicturesPage>
     // Favorit tidak ikut di sini: ikon hati di tile mendengarkan store
     // sendiri, jadi toggle favorit tidak membangun ulang seluruh grid.
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, controller.gridColumnsNotifier]),
+      listenable: Listenable.merge([
+        controller,
+        controller.gridColumnsNotifier,
+        controller.gridAspectRatioNotifier,
+        controller.gridFilterPrefsNotifier,
+      ]),
       builder: (context, _) {
         if (controller.status == GalleryStatus.denied) {
           return PermissionView(
@@ -374,34 +499,37 @@ class _PicturesPageState extends State<PicturesPage>
         if (shownTag != null) _ensureTag(shownTag);
         // Mengetik `#` tanpa tag yang cocok persis -> daftar tag + jumlah.
         final tagList = controller.isTagSearch && shownTag == null;
-        final List<AssetEntity> assets;
+        final List<AssetEntity> rawAssets;
         final bool switching;
         if (tagList) {
-          assets = const [];
+          rawAssets = const [];
           switching = false;
         } else if (shownTag != null) {
           final list = _tagAssets[shownTag];
-          assets = controller.applySearch(list ?? const []);
+          rawAssets = controller.applySearch(list ?? const []);
           switching = list == null;
         } else if (favoritesFilter) {
-          assets = controller.applySearch(_favoriteAssets ?? const []);
+          rawAssets = controller.applySearch(_favoriteAssets ?? const []);
           switching = _favoriteAssets == null;
         } else {
-          assets = controller.visibleRecents;
+          rawAssets = controller.visibleRecents;
           // Saringan lokal kosong selagi kueri cari berjalan: tunggu hasil
           // (jangan sempat tampil "Tidak ada yang cocok").
           switching =
               controller.filterLoading ||
-              (assets.isEmpty && controller.searchPending);
+              (rawAssets.isEmpty && controller.searchPending);
         }
-        _syncMemo(assets);
+        _syncMemo(rawAssets, controller.filter, controller.gridFilterOptions);
+        final assets = _memoFilteredAssets;
         final sections = _memoSections;
         final limited = controller.permission?.isLimited ?? false;
+        final hiddenByDisplayFilter = rawAssets.isNotEmpty && assets.isEmpty;
 
         // Peta id -> index agar buka viewer tidak pakai indexOf O(n) tiap tap
         final assetIndex = _memoAssetIndex;
 
         final columns = controller.gridColumns;
+        final aspectRatio = controller.gridAspectRatio.ratio;
         selection.universe = _memoUniverse;
 
         return PinchGridColumns(
@@ -552,9 +680,16 @@ class _PicturesPageState extends State<PicturesPage>
                             hasScrollBody: false,
                             child: Builder(
                               builder: (context) {
-                                final action = _emptyAction(controller);
+                                final action = _emptyAction(
+                                  controller,
+                                  hiddenByDisplayFilter: hiddenByDisplayFilter,
+                                );
                                 return EmptyGalleryView(
-                                  message: _emptyMessage(controller),
+                                  message: _emptyMessage(
+                                    controller,
+                                    hiddenByDisplayFilter:
+                                        hiddenByDisplayFilter,
+                                  ),
                                   actionLabel: action?.$1,
                                   onAction: action?.$2,
                                 );
@@ -562,7 +697,11 @@ class _PicturesPageState extends State<PicturesPage>
                             ),
                           )
                         else
-                          for (var sIdx = 0; sIdx < sections.length; sIdx++) ...[
+                          for (
+                            var sIdx = 0;
+                            sIdx < sections.length;
+                            sIdx++
+                          ) ...[
                             SliverToBoxAdapter(
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -592,6 +731,7 @@ class _PicturesPageState extends State<PicturesPage>
                                 gridDelegate:
                                     SliverGridDelegateWithFixedCrossAxisCount(
                                       crossAxisCount: columns,
+                                      childAspectRatio: aspectRatio,
                                       mainAxisSpacing: AppSpacing.grid,
                                       crossAxisSpacing: AppSpacing.grid,
                                     ),
@@ -675,6 +815,9 @@ class _FilterChips extends StatelessWidget {
     GalleryFilter.photo: 'Foto',
     GalleryFilter.video: 'Video',
     GalleryFilter.favorites: 'Favorit',
+    GalleryFilter.screenshot: 'Screenshot',
+    GalleryFilter.uncategorized: 'Belum di album',
+    GalleryFilter.edited: 'Diedit',
   };
 
   @override

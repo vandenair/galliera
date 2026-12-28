@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/backup_codec.dart';
 import '../../data/backup_service.dart';
 import '../../data/cache_manager.dart';
+import '../../data/gallery_controller.dart';
 import '../../data/gallery_controller_scope.dart';
 import '../../data/local_db.dart';
 import '../../data/media_trash.dart';
@@ -195,6 +196,140 @@ class _SettingsPageState extends State<SettingsPage>
     }
   }
 
+  Future<void> _showExcludedFoldersSheet(
+    BuildContext context,
+    GalleryController controller,
+  ) {
+    final folders = controller.albums.where((a) => !a.isAll).toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+    return showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final scheme = theme.colorScheme;
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          minChildSize: 0.35,
+          maxChildSize: 0.9,
+          builder: (context, scrollController) => ValueListenableBuilder<int>(
+            valueListenable: controller.gridFilterPrefsNotifier,
+            builder: (context, _, _) {
+              final hasExcluded = controller.excludedFolders.isNotEmpty;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 32,
+                      height: 4,
+                      margin: const EdgeInsets.only(top: AppSpacing.md),
+                      decoration: BoxDecoration(
+                        color: scheme.outlineVariant,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      AppSpacing.md,
+                      AppSpacing.sm,
+                      AppSpacing.xs,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Folder tersembunyi',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                'Centang folder yang disembunyikan dari tab Gambar.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (hasExcluded)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: () =>
+                                controller.setExcludedFolders(const {}),
+                            child: const Text('Tampilkan semua'),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: folders.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(AppSpacing.xl),
+                              child: Text(
+                                'Belum ada folder perangkat yang termuat.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            controller: scrollController,
+                            itemCount: folders.length,
+                            itemBuilder: (context, index) {
+                              final album = folders[index];
+                              final excluded = controller.isFolderKeyExcluded(
+                                album.name,
+                              );
+                              final count =
+                                  controller.albumSummaries[album.id]?.count;
+                              return CheckboxListTile(
+                                secondary: Icon(
+                                  excluded
+                                      ? Symbols.folder_off_rounded
+                                      : Symbols.folder_rounded,
+                                ),
+                                title: Text(album.name),
+                                subtitle: count == null
+                                    ? null
+                                    : Text('$count item'),
+                                value: excluded,
+                                controlAffinity:
+                                    ListTileControlAffinity.trailing,
+                                onChanged: (_) =>
+                                    controller.toggleExcludedFolder(album.name),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
   String _cacheSubtitle() {
     if (_clearingCache) return 'Membersihkan cache thumbnail…';
     if (_loadingCache || _cacheStats == null) return 'Menghitung ukuran cache…';
@@ -300,6 +435,52 @@ class _SettingsPageState extends State<SettingsPage>
                         AppSpacing.lg,
                         AppSpacing.md,
                         AppSpacing.lg,
+                        AppSpacing.md,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Symbols.aspect_ratio_rounded),
+                              const SizedBox(width: AppSpacing.md),
+                              Expanded(
+                                child: Text(
+                                  'Rasio petak grid',
+                                  style: theme.textTheme.bodyLarge,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          ValueListenableBuilder<GridAspectRatio>(
+                            valueListenable: controller.gridAspectRatioNotifier,
+                            builder: (context, ratio, _) => SizedBox(
+                              width: double.infinity,
+                              child: SegmentedButton<GridAspectRatio>(
+                                showSelectedIcon: false,
+                                segments: [
+                                  for (final r in GridAspectRatio.values)
+                                    ButtonSegment(
+                                      value: r,
+                                      label: Text(r.shortLabel),
+                                    ),
+                                ],
+                                selected: {ratio},
+                                onSelectionChanged: (s) =>
+                                    controller.setGridAspectRatio(s.first),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const _SettingsDivider(),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.md,
+                        AppSpacing.lg,
                         AppSpacing.lg,
                       ),
                       child: Column(
@@ -339,6 +520,60 @@ class _SettingsPageState extends State<SettingsPage>
                           ),
                         ],
                       ),
+                    ),
+                    const _SettingsDivider(),
+                    ValueListenableBuilder<int>(
+                      valueListenable: controller.gridFilterPrefsNotifier,
+                      builder: (context, _, _) {
+                        final excludedCount = controller.excludedFolders.length;
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SwitchListTile(
+                              secondary: const Icon(Symbols.screenshot_rounded),
+                              title: const Text(
+                                'Sembunyikan Screenshot di tab Gambar',
+                              ),
+                              subtitle: const Text(
+                                'Tetap tampil di album Screenshots & chip filter Screenshot',
+                              ),
+                              value: controller.hideScreenshotsInPictures,
+                              onChanged:
+                                  controller.setHideScreenshotsInPictures,
+                            ),
+                            const _SettingsDivider(),
+                            SwitchListTile(
+                              secondary: const Icon(Symbols.filter_alt_rounded),
+                              title: const Text(
+                                'Sembunyikan file sangat kecil (< 1 KB)',
+                              ),
+                              subtitle: const Text(
+                                'Menyaring file rusak atau ikon kecil secara aman',
+                              ),
+                              value: controller.hideSmallFiles,
+                              onChanged: controller.setHideSmallFiles,
+                            ),
+                            const _SettingsDivider(),
+                            ListTile(
+                              leading: const Icon(Symbols.folder_off_rounded),
+                              title: const Text('Folder tersembunyi'),
+                              subtitle: Text(
+                                excludedCount == 0
+                                    ? 'Semua folder perangkat tampil di tab Gambar'
+                                    : '$excludedCount folder disembunyikan dari tab Gambar',
+                              ),
+                              trailing: const Icon(
+                                Symbols.chevron_right_rounded,
+                              ),
+                              minTileHeight: 64,
+                              onTap: () => _showExcludedFoldersSheet(
+                                context,
+                                controller,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),

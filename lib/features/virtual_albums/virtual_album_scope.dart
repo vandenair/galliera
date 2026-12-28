@@ -17,10 +17,13 @@ class VirtualAlbumScope extends InheritedWidget {
 
   final VirtualAlbumStore store;
 
+  static VirtualAlbumStore? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<VirtualAlbumScope>()?.store;
+
   static VirtualAlbumStore of(BuildContext context) {
-    final scope = context.getInheritedWidgetOfExactType<VirtualAlbumScope>();
-    assert(scope != null, 'VirtualAlbumScope tidak ditemukan');
-    return scope!.store;
+    final store = maybeOf(context);
+    assert(store != null, 'VirtualAlbumScope tidak ditemukan');
+    return store!;
   }
 
   @override

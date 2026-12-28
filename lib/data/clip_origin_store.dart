@@ -28,6 +28,9 @@ class ClipOriginStore extends ChangeNotifier {
 
   bool isClip(String assetId) => _origins.containsKey(assetId);
 
+  /// Daftar baca-saja id klip buatan Galliera (`F13a-lib`).
+  Set<String> get clipIds => Set.unmodifiable(_origins.keys);
+
   ClipOrigin? originOf(String assetId) => _origins[assetId];
 
   Future<void> load() async {
