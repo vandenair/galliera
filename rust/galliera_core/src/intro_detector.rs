@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use rayon::prelude::*;
 use rayon::ThreadPoolBuilder;
 
-const FFT_SIZE: usize = 256;
+pub(crate) const FFT_SIZE: usize = 256;
 const NUM_BANDS: usize = 16;
 const SUB_WINDOWS_PER_HOP: usize = 6;
 const HOP_DURATION_MS: usize = 200; // 5 frame/detik
@@ -54,7 +54,7 @@ struct EpisodeFingerprint {
 }
 
 /// Iterative radix-2 Cooley-Tukey FFT in-place untuk `FFT_SIZE = 256`.
-fn fft_256(re: &mut [f32; FFT_SIZE], im: &mut [f32; FFT_SIZE]) {
+pub(crate) fn fft_256(re: &mut [f32; FFT_SIZE], im: &mut [f32; FFT_SIZE]) {
     // Bit-reversal permutation.
     let mut j = 0usize;
     for i in 1..FFT_SIZE {
@@ -126,7 +126,7 @@ fn build_log_band_edges(sample_rate: u32) -> [(usize, usize); NUM_BANDS] {
     edges
 }
 
-fn hann_window() -> [f32; FFT_SIZE] {
+pub(crate) fn hann_window() -> [f32; FFT_SIZE] {
     let mut win = [0.0f32; FFT_SIZE];
     let denom = (FFT_SIZE - 1) as f32;
     for i in 0..FFT_SIZE {

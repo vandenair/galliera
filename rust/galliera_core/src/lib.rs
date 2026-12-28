@@ -24,7 +24,7 @@ use rayon::ThreadPoolBuilder;
 /// Versi ABI publik `galliera_core` untuk verifikasi kompatibilitas FFI.
 #[no_mangle]
 pub extern "C" fn galliera_core_abi_version() -> u32 {
-    6
+    7
 }
 
 /// Fungsi smoke test FFI untuk memastikan jembatan Dart -> Rust berjalan.
@@ -584,6 +584,64 @@ pub extern "C" fn galliera_core_detect_moments(
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Versi ABI `v7`: deteksi momen dengan dukungan `frame_channels`
+/// (`1` = grayscale `gray`, `3` = `rgb24` untuk skor **HSV/Chroma + Luma**
+/// dan **flash rejection** 1 frame).
+#[no_mangle]
+pub extern "C" fn galliera_core_detect_moments_v2(
+    job_id: u32,
+    pcm_path_utf8: *const c_char,
+    sample_rate: u32,
+    frame_path_utf8: *const c_char,
+    frame_w: u32,
+    frame_h: u32,
+    frame_channels: u32,
+    frame_fps: f32,
+    mode: u32,
+    min_cooldown_ms: u32,
+    sensitivity: f32,
+) -> *mut c_char {
+    catch_unwind(|| {
+        let pcm_path = if pcm_path_utf8.is_null() {
+            ""
+        } else {
+            match unsafe { CStr::from_ptr(pcm_path_utf8) }.to_str() {
+                Ok(s) => s,
+                Err(_) => return std::ptr::null_mut(),
+            }
+        };
+        let frame_path = if frame_path_utf8.is_null() {
+            ""
+        } else {
+            match unsafe { CStr::from_ptr(frame_path_utf8) }.to_str() {
+                Ok(s) => s,
+                Err(_) => return std::ptr::null_mut(),
+            }
+        };
+        let tsv = match moment_detector::detect_moments_v2_inner(
+            job_id,
+            pcm_path,
+            sample_rate,
+            frame_path,
+            frame_w,
+            frame_h,
+            frame_channels,
+            frame_fps,
+            mode,
+            min_cooldown_ms as u64,
+            sensitivity,
+        ) {
+            Some(s) => s,
+            None => return std::ptr::null_mut(),
+        };
+        match CString::new(tsv) {
+            Ok(c) => c.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// Progres job deteksi momen (`0..=1000`).
 #[no_mangle]
 pub extern "C" fn galliera_core_moment_get_progress(job_id: u32) -> i32 {
@@ -743,8 +801,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn abi_version_is_six() {
-        assert_eq!(galliera_core_abi_version(), 6);
+    fn abi_version_is_seven() {
+        assert_eq!(galliera_core_abi_version(), 7);
     }
 
     #[test]

@@ -181,6 +181,35 @@ typedef _DetectMomentsDart =
       double,
     );
 
+typedef _DetectMomentsV2Native =
+    ffi.Pointer<Utf8> Function(
+      ffi.Uint32,
+      ffi.Pointer<Utf8>,
+      ffi.Uint32,
+      ffi.Pointer<Utf8>,
+      ffi.Uint32,
+      ffi.Uint32,
+      ffi.Uint32,
+      ffi.Float,
+      ffi.Uint32,
+      ffi.Uint32,
+      ffi.Float,
+    );
+typedef _DetectMomentsV2Dart =
+    ffi.Pointer<Utf8> Function(
+      int,
+      ffi.Pointer<Utf8>,
+      int,
+      ffi.Pointer<Utf8>,
+      int,
+      int,
+      int,
+      double,
+      int,
+      int,
+      double,
+    );
+
 typedef _MomentGetProgressNative = ffi.Int32 Function(ffi.Uint32);
 typedef _MomentGetProgressDart = int Function(int);
 
@@ -789,15 +818,14 @@ String? _runDetectMomentsInIsolate(
   String lumaPath,
   int frameW,
   int frameH,
+  int frameChannels,
   double lumaFps,
   int mode,
   int minCooldownMs,
   double sensitivity,
+  bool useV2,
 ) {
   final lib = ffi.DynamicLibrary.open(RustBridge.libraryName);
-  final fn = lib.lookupFunction<_DetectMomentsNative, _DetectMomentsDart>(
-    'galliera_core_detect_moments',
-  );
   final freeFn = lib.lookupFunction<_FreeStringNative, _FreeStringDart>(
     'galliera_core_free_string',
   );
@@ -805,18 +833,41 @@ String? _runDetectMomentsInIsolate(
   final lumaPtr = lumaPath.isEmpty ? ffi.nullptr : lumaPath.toNativeUtf8();
   ffi.Pointer<Utf8> outPtr = ffi.nullptr;
   try {
-    outPtr = fn(
-      jobId,
-      pcmPtr,
-      sampleRate,
-      lumaPtr,
-      frameW,
-      frameH,
-      lumaFps,
-      mode,
-      minCooldownMs,
-      sensitivity,
-    );
+    if (useV2) {
+      final fnV2 = lib
+          .lookupFunction<_DetectMomentsV2Native, _DetectMomentsV2Dart>(
+            'galliera_core_detect_moments_v2',
+          );
+      outPtr = fnV2(
+        jobId,
+        pcmPtr,
+        sampleRate,
+        lumaPtr,
+        frameW,
+        frameH,
+        frameChannels,
+        lumaFps,
+        mode,
+        minCooldownMs,
+        sensitivity,
+      );
+    } else {
+      final fn = lib.lookupFunction<_DetectMomentsNative, _DetectMomentsDart>(
+        'galliera_core_detect_moments',
+      );
+      outPtr = fn(
+        jobId,
+        pcmPtr,
+        sampleRate,
+        lumaPtr,
+        frameW,
+        frameH,
+        lumaFps,
+        mode,
+        minCooldownMs,
+        sensitivity,
+      );
+    }
     if (outPtr == ffi.nullptr) return null;
     return outPtr.toDartString();
   } finally {
@@ -833,10 +884,12 @@ Future<String?> _spawnDetectMomentsIsolate(
   String lumaPath,
   int frameW,
   int frameH,
+  int frameChannels,
   double lumaFps,
   int mode,
   int minCooldownMs,
   double sensitivity,
+  bool useV2,
 ) => Isolate.run(
   () => _runDetectMomentsInIsolate(
     jobId,
@@ -845,10 +898,12 @@ Future<String?> _spawnDetectMomentsIsolate(
     lumaPath,
     frameW,
     frameH,
+    frameChannels,
     lumaFps,
     mode,
     minCooldownMs,
     sensitivity,
+    useV2,
   ),
 );
 
@@ -1026,6 +1081,13 @@ class RustBridge {
     return ver != null && ver >= 6 && _momentCancelFn != null;
   }
 
+  /// True jika engine deteksi momen **v2** (FFT `specflux+HFC` + `rgb24`
+  /// HSV/Chroma & flash rejection, ABI >= 7) tersedia.
+  bool get supportsMomentDetectionV2 {
+    final ver = abiVersion();
+    return ver != null && ver >= 7 && _momentCancelFn != null;
+  }
+
   /// Versi ABI `galliera_core`, atau `null` bila library native tidak tersedia.
   int? abiVersion() {
     _ensureLoaded();
@@ -1116,7 +1178,7 @@ class RustBridge {
   }
 
   /// Deteksi puncak audio (*beat*) dan/atau perubahan adegan (*scene cut*)
-  /// dari file PCM mono `i16` dan/atau raw luma grayscale (`u8`) di Isolate terpisah.
+  /// dari file PCM mono `i16` dan/atau raw frame (`gray` / `rgb24`) di Isolate terpisah.
   Future<List<MomentMarker>?> detectMoments({
     required int jobId,
     String pcmPath = '',
@@ -1124,6 +1186,7 @@ class RustBridge {
     String lumaPath = '',
     int frameW = 64,
     int frameH = 36,
+    int frameChannels = 1,
     double lumaFps = 3.0,
     MomentDetectionMode mode = MomentDetectionMode.all,
     int minCooldownMs = 1500,
@@ -1136,6 +1199,7 @@ class RustBridge {
       return const [];
     }
 
+    final useV2 = supportsMomentDetectionV2;
     Timer? progressTimer;
     if (onProgress != null) {
       progressTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
@@ -1150,10 +1214,12 @@ class RustBridge {
         lumaPath,
         frameW,
         frameH,
+        frameChannels,
         lumaFps,
         mode.nativeCode,
         minCooldownMs,
         sensitivity,
+        useV2,
       );
       if (raw == null) return null;
       onProgress?.call(1.0);

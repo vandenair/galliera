@@ -14,6 +14,8 @@ import '../../data/clip_basket_store.dart';
 import '../../data/media_playback_bridge.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
+import '../../data/moment_detector_service.dart';
+import '../../data/rust_bridge.dart';
 import '../../data/video_export_effects.dart';
 import '../../data/video_thumbs.dart';
 import '../../editor/photo_edit_state.dart';
@@ -21,6 +23,7 @@ import '../../features/clip/clip_checkout_page.dart';
 import '../../features/gif/gif_editor_page.dart';
 import '../../features/gif/gif_trimmer.dart';
 import '../intro_skip_helper.dart';
+import '../moment_marker_helper.dart';
 import '../playback_rate.dart';
 import '../player_playback_controls_helper.dart';
 import '../video_tracks_helper.dart';
@@ -129,6 +132,23 @@ class CustomVideoControls extends StatefulWidget {
   /// Callback toggle **Putar di latar belakang** (`F11c-gvf`).
   final VoidCallback? onToggleBackgroundPlay;
 
+  /// Penanda **Auto-Beat & Scene Marker** aktif pada video ini (`F12a-gvf`).
+  final ValueListenable<List<MomentMarker>>? momentMarkers;
+
+  /// Progres pemindaian momen non-blokir (`null` = tidak sedang memindai).
+  final ValueListenable<MomentDetectionProgress?>? momentProgress;
+
+  /// True bila hitungan mundur *Putar Otomatis* (`F8`) sedang tampil.
+  final bool autoPlayCountdownActive;
+
+  /// Callback menu ⋮ "Deteksi Momen", batal, sembunyi, lompat, & `+ Klip`.
+  final VoidCallback? onOpenMomentDetection;
+  final VoidCallback? onCancelMomentScan;
+  final VoidCallback? onHideMomentMarkers;
+  final VoidCallback? onJumpPrevMoment;
+  final VoidCallback? onJumpNextMoment;
+  final ClipBasketItem? Function()? onAddMomentClip;
+
   const CustomVideoControls({
     super.key,
     required this.assetId,
@@ -169,6 +189,15 @@ class CustomVideoControls extends StatefulWidget {
     this.onEnterPip,
     this.onOpenCtd,
     this.onToggleBackgroundPlay,
+    this.momentMarkers,
+    this.momentProgress,
+    this.autoPlayCountdownActive = false,
+    this.onOpenMomentDetection,
+    this.onCancelMomentScan,
+    this.onHideMomentMarkers,
+    this.onJumpPrevMoment,
+    this.onJumpNextMoment,
+    this.onAddMomentClip,
   });
 
   @override
@@ -1039,6 +1068,11 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                                 Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    if (!widget.autoPlayCountdownActive &&
+                                        widget.momentMarkers != null)
+                                      _buildMomentNavBar(
+                                        compact: cState.active,
+                                      ),
                                     _buildBottomActionRow(
                                       compact: cState.active,
                                     ),
@@ -1055,6 +1089,30 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                 ),
               ),
             ),
+
+            // Pill progres non-blokir saat pemindaian Deteksi Momen (`F12a-gvf`).
+            if (!locked &&
+                !widget.autoPlayCountdownActive &&
+                widget.momentProgress != null)
+              ValueListenableBuilder<MomentDetectionProgress?>(
+                valueListenable: widget.momentProgress!,
+                builder: (context, prog, _) {
+                  if (prog == null) return const SizedBox.shrink();
+                  final topOffset = (showControls ? 62.0 : 14.0) + safe.top;
+                  return Positioned(
+                    top: topOffset,
+                    left: 16 + safe.left,
+                    right: 16 + safe.right,
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: _MomentScanProgressPill(
+                        progress: prog,
+                        onCancel: widget.onCancelMomentScan,
+                      ),
+                    ),
+                  );
+                },
+              ),
 
             // R5 poin 1: judul video tampil sesaat di awal saat kontrol
             // tersembunyi (tidak mengganggu sentuhan), lalu memudar hilang.
@@ -1559,169 +1617,195 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
       CinematicButtonState.auto => 'Mode sinematik (otomatis)',
       _ => 'Mode sinematik',
     };
-    return StreamBuilder<Track>(
-      stream: widget.player.stream.track,
-      initialData: widget.player.state.track,
-      builder: (context, trackSnap) {
-        final activeTrack = trackSnap.data ?? widget.player.state.track;
-        final subActive = isSubtitleIndicatorActive(
-          activeTrack.subtitle,
-          visibleLines: widget.player.state.subtitle,
-        );
-        final showDot = subActive || bgActive;
-        return PopupMenuButton<String>(
-          tooltip: 'Lainnya',
-          icon: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              const Icon(Symbols.more_vert_rounded),
-              if (showDot)
-                Positioned(
-                  right: -1,
-                  top: -1,
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primary,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.black54, width: 1),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        if (widget.momentMarkers != null) widget.momentMarkers!,
+        if (widget.momentProgress != null) widget.momentProgress!,
+      ]),
+      builder: (context, _) {
+        final momentCount = widget.momentMarkers?.value.length ?? 0;
+        final momentScanning = widget.momentProgress?.value != null;
+        return StreamBuilder<Track>(
+          stream: widget.player.stream.track,
+          initialData: widget.player.state.track,
+          builder: (context, trackSnap) {
+            final activeTrack = trackSnap.data ?? widget.player.state.track;
+            final subActive = isSubtitleIndicatorActive(
+              activeTrack.subtitle,
+              visibleLines: widget.player.state.subtitle,
+            );
+            final showDot =
+                subActive || bgActive || momentCount > 0 || momentScanning;
+            return PopupMenuButton<String>(
+              tooltip: 'Lainnya',
+              icon: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Icon(Symbols.more_vert_rounded),
+                  if (showDot)
+                    Positioned(
+                      right: -1,
+                      top: -1,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.black54, width: 1),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              // Kontrol tidak disembunyikan selama menu terbuka.
+              onOpened: () => _hideTimer?.cancel(),
+              onCanceled: _scheduleAutoHide,
+              onSelected: (value) async {
+                if (value == 'loop') {
+                  await widget.player.setPlaylistMode(
+                    loop ? PlaylistMode.none : PlaylistMode.single,
+                  );
+                  if (mounted) setState(() {});
+                } else if (value == 'auto_next') {
+                  widget.onToggleAutoPlayNext?.call();
+                } else if (value == 'background_play') {
+                  widget.onToggleBackgroundPlay?.call();
+                } else if (value == 'cinematic') {
+                  _toggleCinematic();
+                  return;
+                } else if (value == 'color_filter') {
+                  _openColorFilterPanel();
+                  return;
+                } else if (value == 'pip') {
+                  widget.onEnterPip?.call();
+                  return;
+                } else if (value == 'ctd') {
+                  widget.onOpenCtd?.call();
+                  return;
+                } else if (value == 'audio_subtitle') {
+                  widget.onOpenAudioSubtitle?.call();
+                  if (mounted) _scheduleAutoHide();
+                  return;
+                } else if (value == 'moment_detection') {
+                  widget.onOpenMomentDetection?.call();
+                  if (mounted) _scheduleAutoHide();
+                  return;
+                } else if (value == 'lock_orientation') {
+                  widget.onToggleOrientationLock();
+                } else if (value == 'trim') {
+                  await widget.player.pause();
+                  widget.onTrimFrom?.call(widget.player.state.position);
+                  return;
+                } else if (value == 'edit_cinematic') {
+                  await widget.player.pause();
+                  widget.onEditCinematic?.call(widget.player.state.position);
+                  return;
+                } else if (value == 'pick_cover') {
+                  await widget.player.pause();
+                  await widget.onPickCover?.call(widget.player.state.position);
+                  if (mounted) _scheduleAutoHide();
+                  return;
+                }
+                _scheduleAutoHide();
+              },
+              itemBuilder: (_) => [
+                CheckedPopupMenuItem(
+                  value: 'loop',
+                  checked: loop,
+                  child: const Text('Putar ulang'),
+                ),
+                if (widget.autoPlayNext != null &&
+                    widget.onToggleAutoPlayNext != null)
+                  CheckedPopupMenuItem(
+                    value: 'auto_next',
+                    checked: widget.autoPlayNext!,
+                    child: const Text('Putar otomatis berikutnya'),
+                  ),
+                if (canBackgroundPlay)
+                  CheckedPopupMenuItem(
+                    value: 'background_play',
+                    checked: widget.backgroundPlayEnabled,
+                    child: const Text('Putar di latar belakang'),
+                  ),
+                if (widget.onOpenAudioSubtitle != null)
+                  PopupMenuItem(
+                    value: 'audio_subtitle',
+                    child: Text(
+                      subActive
+                          ? 'Audio & Subtitle (sub aktif)'
+                          : 'Audio & Subtitle',
                     ),
                   ),
-                ),
-            ],
-          ),
-          // Kontrol tidak disembunyikan selama menu terbuka.
-          onOpened: () => _hideTimer?.cancel(),
-          onCanceled: _scheduleAutoHide,
-          onSelected: (value) async {
-            if (value == 'loop') {
-              await widget.player.setPlaylistMode(
-                loop ? PlaylistMode.none : PlaylistMode.single,
-              );
-              if (mounted) setState(() {});
-            } else if (value == 'auto_next') {
-              widget.onToggleAutoPlayNext?.call();
-            } else if (value == 'background_play') {
-              widget.onToggleBackgroundPlay?.call();
-            } else if (value == 'cinematic') {
-              _toggleCinematic();
-              return;
-            } else if (value == 'color_filter') {
-              _openColorFilterPanel();
-              return;
-            } else if (value == 'pip') {
-              widget.onEnterPip?.call();
-              return;
-            } else if (value == 'ctd') {
-              widget.onOpenCtd?.call();
-              return;
-            } else if (value == 'audio_subtitle') {
-              widget.onOpenAudioSubtitle?.call();
-              if (mounted) _scheduleAutoHide();
-              return;
-            } else if (value == 'lock_orientation') {
-              widget.onToggleOrientationLock();
-            } else if (value == 'trim') {
-              await widget.player.pause();
-              widget.onTrimFrom?.call(widget.player.state.position);
-              return;
-            } else if (value == 'edit_cinematic') {
-              await widget.player.pause();
-              widget.onEditCinematic?.call(widget.player.state.position);
-              return;
-            } else if (value == 'pick_cover') {
-              await widget.player.pause();
-              await widget.onPickCover?.call(widget.player.state.position);
-              if (mounted) _scheduleAutoHide();
-              return;
-            }
-            _scheduleAutoHide();
-          },
-          itemBuilder: (_) => [
-            CheckedPopupMenuItem(
-              value: 'loop',
-              checked: loop,
-              child: const Text('Putar ulang'),
-            ),
-            if (widget.autoPlayNext != null &&
-                widget.onToggleAutoPlayNext != null)
-              CheckedPopupMenuItem(
-                value: 'auto_next',
-                checked: widget.autoPlayNext!,
-                child: const Text('Putar otomatis berikutnya'),
-              ),
-            if (canBackgroundPlay)
-              CheckedPopupMenuItem(
-                value: 'background_play',
-                checked: widget.backgroundPlayEnabled,
-                child: const Text('Putar di latar belakang'),
-              ),
-            if (widget.onOpenAudioSubtitle != null)
-              PopupMenuItem(
-                value: 'audio_subtitle',
-                child: Text(
-                  subActive
-                      ? 'Audio & Subtitle (sub aktif)'
-                      : 'Audio & Subtitle',
-                ),
-              ),
-            if (topLeft.showCinematicInMenu)
-              CheckedPopupMenuItem(
-                value: 'cinematic',
-                checked: cState.active,
-                child: Text(cinematicLabel),
-              ),
-            if (topLeft.showColorFilterInMenu && widget.colorEdit != null)
-              CheckedPopupMenuItem(
-                value: 'color_filter',
-                checked: widget.colorEdit!.value.hasColor,
-                child: Text(
-                  widget.colorEdit!.value.hasColor
-                      ? 'Filter warna (aktif)'
-                      : 'Filter warna',
-                ),
-              ),
-            if (topLeft.showPipInMenu)
-              const PopupMenuItem(
-                value: 'pip',
-                child: Text('Picture-in-Picture'),
-              ),
-            if (topLeft.showCtdInMenu)
-              const PopupMenuItem(
-                value: 'ctd',
-                child: Text('Hubungkan ke perangkat'),
-              ),
-            CheckedPopupMenuItem(
-              value: 'lock_orientation',
-              checked: widget.orientationLocked,
-              child: const Text('Kunci orientasi'),
-            ),
-            if (widget.onTrimFrom != null ||
-                widget.onEditCinematic != null ||
-                widget.onPickCover != null) ...[
-              const PopupMenuDivider(),
-              if (widget.onPickCover != null)
-                PopupMenuItem(
-                  value: 'pick_cover',
-                  child: Text(
-                    VideoThumbs.instance.hasCustomCover(widget.assetId)
-                        ? 'Pilih sampul video (kustom)'
-                        : 'Pilih sampul video',
+                if (widget.onOpenMomentDetection != null)
+                  PopupMenuItem(
+                    value: 'moment_detection',
+                    child: Text(
+                      momentScanning
+                          ? 'Deteksi Momen (memindai…)'
+                          : momentCount > 0
+                          ? 'Deteksi Momen ($momentCount aktif)'
+                          : 'Deteksi Momen',
+                    ),
                   ),
+                if (topLeft.showCinematicInMenu)
+                  CheckedPopupMenuItem(
+                    value: 'cinematic',
+                    checked: cState.active,
+                    child: Text(cinematicLabel),
+                  ),
+                if (topLeft.showColorFilterInMenu && widget.colorEdit != null)
+                  CheckedPopupMenuItem(
+                    value: 'color_filter',
+                    checked: widget.colorEdit!.value.hasColor,
+                    child: Text(
+                      widget.colorEdit!.value.hasColor
+                          ? 'Filter warna (aktif)'
+                          : 'Filter warna',
+                    ),
+                  ),
+                if (topLeft.showPipInMenu)
+                  const PopupMenuItem(
+                    value: 'pip',
+                    child: Text('Picture-in-Picture'),
+                  ),
+                if (topLeft.showCtdInMenu)
+                  const PopupMenuItem(
+                    value: 'ctd',
+                    child: Text('Hubungkan ke perangkat'),
+                  ),
+                CheckedPopupMenuItem(
+                  value: 'lock_orientation',
+                  checked: widget.orientationLocked,
+                  child: const Text('Kunci orientasi'),
                 ),
-              if (widget.onEditCinematic != null)
-                const PopupMenuItem(
-                  value: 'edit_cinematic',
-                  child: Text('Atur momen sinematik'),
-                ),
-              if (widget.onTrimFrom != null)
-                const PopupMenuItem(
-                  value: 'trim',
-                  child: Text('Potong dari sini'),
-                ),
-            ],
-          ],
+                if (widget.onTrimFrom != null ||
+                    widget.onEditCinematic != null ||
+                    widget.onPickCover != null) ...[
+                  const PopupMenuDivider(),
+                  if (widget.onPickCover != null)
+                    PopupMenuItem(
+                      value: 'pick_cover',
+                      child: Text(
+                        VideoThumbs.instance.hasCustomCover(widget.assetId)
+                            ? 'Pilih sampul video (kustom)'
+                            : 'Pilih sampul video',
+                      ),
+                    ),
+                  if (widget.onEditCinematic != null)
+                    const PopupMenuItem(
+                      value: 'edit_cinematic',
+                      child: Text('Atur momen sinematik'),
+                    ),
+                  if (widget.onTrimFrom != null)
+                    const PopupMenuItem(
+                      value: 'trim',
+                      child: Text('Potong dari sini'),
+                    ),
+                ],
+              ],
+            );
+          },
         );
       },
     );
@@ -1785,6 +1869,217 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
           },
         ),
       ],
+    );
+  }
+
+  Widget _buildMomentNavBar({bool compact = false}) {
+    final notifier = widget.momentMarkers;
+    if (notifier == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<List<MomentMarker>>(
+      valueListenable: notifier,
+      builder: (context, markers, _) {
+        if (markers.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            bottom: compact ? 4 : 6,
+          ),
+          child: StreamBuilder<Duration>(
+            stream: widget.player.stream.position,
+            initialData: widget.player.state.position,
+            builder: (context, posSnap) {
+              final posMs =
+                  (posSnap.data ?? widget.player.state.position).inMilliseconds;
+              final hasPrev = findPreviousMoment(markers, posMs) != null;
+              final hasNext = findNextMoment(markers, posMs) != null;
+              final primary = Theme.of(context).colorScheme.primary;
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Material(
+                    color: Colors.black.withValues(alpha: 0.65),
+                    shape: const StadiumBorder(
+                      side: BorderSide(color: Colors.white24),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Semantics(
+                          button: true,
+                          enabled: hasPrev,
+                          label: 'Lompat ke momen sebelumnya',
+                          child: InkWell(
+                            onTap: hasPrev
+                                ? () {
+                                    HapticFeedback.selectionClick();
+                                    widget.onJumpPrevMoment?.call();
+                                    _scheduleAutoHide();
+                                  }
+                                : null,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Symbols.chevron_left_rounded,
+                                      size: 20,
+                                      color: hasPrev
+                                          ? Colors.white
+                                          : Colors.white38,
+                                    ),
+                                    Text(
+                                      'Momen',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            color: hasPrev
+                                                ? Colors.white
+                                                : Colors.white38,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Container(width: 1, height: 22, color: Colors.white24),
+                        if (widget.onAddMomentClip != null) ...[
+                          Semantics(
+                            button: true,
+                            label: 'Tambah rentang momen ke keranjang klip',
+                            child: InkWell(
+                              onTap: () {
+                                final added = widget.onAddMomentClip!.call();
+                                if (added != null) {
+                                  HapticFeedback.mediumImpact();
+                                  _showModeToast(
+                                    Symbols.content_cut_rounded,
+                                    'Masuk keranjang · ${formatGifLength(added.duration)}',
+                                  );
+                                }
+                                _scheduleAutoHide();
+                              },
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 48,
+                                  minHeight: 48,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Symbols.add_rounded,
+                                        size: 18,
+                                        color: primary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Klip',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(color: Colors.white),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 22,
+                            color: Colors.white24,
+                          ),
+                        ],
+                        Semantics(
+                          button: true,
+                          enabled: hasNext,
+                          label: 'Lompat ke momen berikutnya',
+                          child: InkWell(
+                            onTap: hasNext
+                                ? () {
+                                    HapticFeedback.selectionClick();
+                                    widget.onJumpNextMoment?.call();
+                                    _scheduleAutoHide();
+                                  }
+                                : null,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Momen',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            color: hasNext
+                                                ? Colors.white
+                                                : Colors.white38,
+                                          ),
+                                    ),
+                                    Icon(
+                                      Symbols.chevron_right_rounded,
+                                      size: 20,
+                                      color: hasNext
+                                          ? Colors.white
+                                          : Colors.white38,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Sembunyikan penanda momen',
+                          constraints: const BoxConstraints.tightFor(
+                            width: 48,
+                            height: 48,
+                          ),
+                          iconSize: 18,
+                          color: Colors.white70,
+                          icon: const Icon(Symbols.close_rounded),
+                          onPressed: () {
+                            widget.onHideMomentMarkers?.call();
+                            _scheduleAutoHide();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -2099,6 +2394,25 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
                             ),
                           ),
                         ),
+                      ),
+                    if (maxMs > 0 &&
+                        !widget.autoPlayCountdownActive &&
+                        widget.momentMarkers != null)
+                      ValueListenableBuilder<List<MomentMarker>>(
+                        valueListenable: widget.momentMarkers!,
+                        builder: (context, markers, _) {
+                          if (markers.isEmpty) return const SizedBox.shrink();
+                          return Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                painter: _SeekMomentMarkersPainter(
+                                  durationMs: maxMs,
+                                  markers: markers,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     SliderTheme(
                       data: SliderThemeData(
@@ -2670,4 +2984,118 @@ class _SeekClipMarkersPainter extends CustomPainter {
       currentMs != oldDelegate.currentMs ||
       markerColor != oldDelegate.markerColor ||
       !listEquals(clips, oldDelegate.clips);
+}
+
+class _MomentScanProgressPill extends StatelessWidget {
+  const _MomentScanProgressPill({required this.progress, this.onCancel});
+
+  final MomentDetectionProgress progress;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (progress.fraction.clamp(0.0, 1.0) * 100).round();
+    final primary = Theme.of(context).colorScheme.primary;
+    return Material(
+      color: Colors.black.withValues(alpha: 0.78),
+      shape: const StadiumBorder(side: BorderSide(color: Colors.white24)),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 14, right: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                value: progress.fraction > 0 ? progress.fraction : null,
+                strokeWidth: 2.2,
+                color: primary,
+                backgroundColor: Colors.white24,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                pct > 0 ? '${progress.stageLabel} $pct%' : progress.stageLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Colors.white,
+                  fontFeatures: const [ui.FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            if (onCancel != null)
+              TextButton(
+                onPressed: onCancel,
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: const Text('Batal'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SeekMomentMarkersPainter extends CustomPainter {
+  const _SeekMomentMarkersPainter({
+    required this.durationMs,
+    required this.markers,
+  });
+
+  final int durationMs;
+  final List<MomentMarker> markers;
+
+  static const double _trackInset = 24.0;
+  static const Color _beatColor = Color(0xFFFFCA28);
+  static const Color _sceneColor = Color(0xFF4DD0E1);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (durationMs <= 0 || markers.isEmpty) return;
+    final trackWidth = size.width - _trackInset * 2;
+    if (trackWidth <= 0) return;
+    final centerY = size.height / 2;
+
+    final beatPaint = Paint()
+      ..color = _beatColor.withValues(alpha: 0.9)
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    final scenePaint = Paint()
+      ..color = _sceneColor.withValues(alpha: 0.95)
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+
+    for (final m in markers) {
+      final x =
+          _trackInset +
+          (m.timestampMs / durationMs).clamp(0.0, 1.0) * trackWidth;
+      if (m.kind == MomentKind.scene) {
+        canvas.drawLine(
+          Offset(x, centerY - 11),
+          Offset(x, centerY - 2),
+          scenePaint,
+        );
+      } else {
+        canvas.drawLine(
+          Offset(x, centerY + 3),
+          Offset(x, centerY + 10),
+          beatPaint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SeekMomentMarkersPainter oldDelegate) =>
+      durationMs != oldDelegate.durationMs ||
+      !listEquals(markers, oldDelegate.markers);
 }

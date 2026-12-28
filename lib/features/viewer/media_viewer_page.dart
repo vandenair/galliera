@@ -18,9 +18,12 @@ import '../../data/media_share.dart';
 import '../../data/media_tools.dart';
 import '../../data/original_backup_store.dart';
 import '../../data/cinematic_store.dart';
+import '../../data/clip_basket_store.dart';
 import '../../data/episode_intro_store.dart';
 import '../../data/favorites_store.dart';
 import '../../data/marathon_prefs_store.dart';
+import '../../data/moment_detector_service.dart';
+import '../../data/rust_bridge.dart';
 import '../../data/subtitle_picker.dart';
 import '../../data/video_export_effects.dart';
 import '../../data/video_thumbs.dart';
@@ -28,6 +31,7 @@ import '../../data/watch_progress_store.dart';
 import '../../editor/photo_edit_state.dart';
 import '../../player/intro_skip_helper.dart';
 import '../../player/mini_player_controller.dart';
+import '../../player/moment_marker_helper.dart';
 import '../../player/player_playback_controls_helper.dart';
 import '../../player/player_prefs.dart';
 import '../../player/video_tracks_helper.dart';
@@ -36,6 +40,7 @@ import '../../player/widgets/audio_subtitle_sheet.dart';
 import '../../player/widgets/cinematic_bars.dart';
 import '../../player/widgets/ctd_sheet.dart';
 import '../../player/widgets/custom_video_control.dart';
+import '../../player/widgets/moment_detection_sheet.dart';
 import '../../player/widgets/video_coach_mark.dart';
 import '../../player/widgets/video_cover_picker_sheet.dart';
 import '../albums/add_to_album_flow.dart';
@@ -2009,6 +2014,14 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
   AppLifecycleState? _lastLifecycleState;
   DateTime? _lastNotifSyncAt;
 
+  // --- Deteksi Momen Auto-Beat & Scene (`F12a-gvf`) ---
+  final ValueNotifier<List<MomentMarker>> _momentMarkers =
+      ValueNotifier<List<MomentMarker>>(const []);
+  final ValueNotifier<MomentDetectionProgress?> _momentProgress =
+      ValueNotifier<MomentDetectionProgress?>(null);
+  MomentDetectionMode _lastMomentMode = MomentDetectionMode.all;
+  MomentDetectionHandle? _momentHandle;
+
   /// Gambar diam untuk preview (sebelum pemutar pernah dibuka).
   Future<Uint8List?>? _poster;
   late final Widget? _thumb = _cachedThumb(widget.asset);
@@ -2560,6 +2573,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
       _openTimeout?.cancel();
       _trackRefreshTimer?.cancel();
       _resumeBannerTimer?.cancel();
+      _cancelMomentScan(clearMarkers: true);
       _stopBackgroundNotificationAndRestoreVideo();
       unawaited(_errorSub?.cancel());
       unawaited(_positionSub?.cancel());
@@ -2629,6 +2643,139 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
             MediaPlaybackBridge.instance.openAudioOutputSwitcher(),
         onOpenCast: () => MediaPlaybackBridge.instance.openCastSettings(),
       ),
+    );
+  }
+
+  void _cancelMomentScan({bool clearMarkers = false}) {
+    final handle = _momentHandle;
+    _momentHandle = null;
+    handle?.cancel();
+    if (_momentProgress.value != null) _momentProgress.value = null;
+    if (clearMarkers && _momentMarkers.value.isNotEmpty) {
+      _momentMarkers.value = const [];
+    }
+  }
+
+  Future<void> _openMomentDetectionSheet() async {
+    if (!mounted || !_ready) return;
+    final action = await showMomentDetectionSheet(
+      context,
+      hasMarkers: _momentMarkers.value.isNotEmpty,
+      currentMode: _lastMomentMode,
+      markerCount: _momentMarkers.value.length,
+      isScanning: _momentProgress.value != null,
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case HideMomentMarkers():
+        _cancelMomentScan(clearMarkers: true);
+      case StartMomentScan(:final mode, :final forceRefresh):
+        unawaited(_startMomentScan(mode, forceRefresh: forceRefresh));
+    }
+  }
+
+  Future<void> _startMomentScan(
+    MomentDetectionMode mode, {
+    bool forceRefresh = false,
+  }) async {
+    final path = _videoPath;
+    if (path == null || path.isEmpty || !mounted) return;
+    _cancelMomentScan();
+    final handle = MomentDetectionHandle();
+    _momentHandle = handle;
+    _lastMomentMode = mode;
+    _momentProgress.value = const MomentDetectionProgress(
+      fraction: 0.0,
+      stageLabel: 'Menyiapkan…',
+    );
+    final player = _player;
+    final durMs = (player != null && player.state.duration.inMilliseconds > 0)
+        ? player.state.duration.inMilliseconds
+        : widget.asset.duration * 1000;
+    final result = await detectVideoMoments(
+      videoPath: path,
+      mode: mode,
+      totalDurationMs: durMs,
+      isPrivateVault: widget.isPrivateVault,
+      forceRefresh: forceRefresh,
+      handle: handle,
+      onProgress: (p) {
+        if (!mounted || _momentHandle != handle) return;
+        _momentProgress.value = p;
+      },
+    );
+    if (!mounted || _momentHandle != handle) return;
+    if (result.status == MomentDetectionStatus.completed) {
+      _momentProgress.value = const MomentDetectionProgress(
+        fraction: 1.0,
+        stageLabel: 'Selesai',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (!mounted || _momentHandle != handle) return;
+    }
+    _momentHandle = null;
+    _momentProgress.value = null;
+
+    switch (result.status) {
+      case MomentDetectionStatus.completed:
+        _momentMarkers.value = result.markers;
+        if (result.markers.isEmpty) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                behavior: SnackBarBehavior.floating,
+                content: Text(
+                  'Tidak ada beat atau perubahan adegan yang terdeteksi.',
+                ),
+              ),
+            );
+        }
+      case MomentDetectionStatus.cancelled:
+        break;
+      case MomentDetectionStatus.engineUnavailable ||
+          MomentDetectionStatus.fileMissing ||
+          MomentDetectionStatus.failed:
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(result.errorMessage ?? 'Deteksi momen gagal.'),
+            ),
+          );
+    }
+  }
+
+  void _jumpToMoment(int delta) {
+    final player = _player;
+    final markers = _momentMarkers.value;
+    if (player == null || markers.isEmpty) return;
+    final posMs = player.state.position.inMilliseconds;
+    final target = delta < 0
+        ? findPreviousMoment(markers, posMs)
+        : findNextMoment(markers, posMs);
+    if (target == null) return;
+    unawaited(player.seek(Duration(milliseconds: target.timestampMs)));
+  }
+
+  ClipBasketItem? _addMomentClipToBasket() {
+    final player = _player;
+    final basket = ClipBasketScope.maybeOf(context);
+    if (player == null || basket == null || !mounted) return null;
+    final durMs = player.state.duration.inMilliseconds > 0
+        ? player.state.duration.inMilliseconds
+        : widget.asset.duration * 1000;
+    final range = computeQuickMomentClipRange(
+      markers: _momentMarkers.value,
+      positionMs: player.state.position.inMilliseconds,
+      durationMs: durMs,
+    );
+    if (range == null) return null;
+    return basket.add(
+      sourceAssetId: widget.asset.id,
+      startMs: range.startMs,
+      endMs: range.endMs,
     );
   }
 
@@ -2745,6 +2892,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     if (!widget.playing && oldWidget.playing) {
       _saveWatchProgress(force: true);
       _hideResumeBanner();
+      _cancelMomentScan(clearMarkers: true);
       _stopBackgroundNotificationAndRestoreVideo();
       _player?.pause();
       if (_player != null && _player!.state.rate != 1.0) {
@@ -3011,6 +3159,9 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
     );
     _episodeIntroStore?.removeListener(_onEpisodeIntrosChanged);
     _saveWatchProgress(force: true);
+    _cancelMomentScan();
+    _momentMarkers.dispose();
+    _momentProgress.dispose();
     _stopBackgroundNotificationAndRestoreVideo();
     _playbackEventSub?.cancel();
     _pipEventSub?.cancel();
@@ -3591,6 +3742,8 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
             cinematic: widget.cinematic,
             controlsVisible: widget.controlsVisible,
             inPipMode: widget.inPipMode,
+            momentMarkers: _momentMarkers,
+            autoPlayCountdownActive: widget.autoPlayCountdownActive,
             safePadding: widget.safePadding,
             resolveVideoSize: () => _videoSize(player, controller.rect.value),
           ),
@@ -3643,6 +3796,18 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
                   onEnterPip: widget.isPrivateVault ? null : _enterPip,
                   onOpenCtd: _openCtd,
                   onToggleBackgroundPlay: widget.onToggleBackgroundPlay,
+                  momentMarkers: _momentMarkers,
+                  momentProgress: _momentProgress,
+                  autoPlayCountdownActive: widget.autoPlayCountdownActive,
+                  onOpenMomentDetection: _openMomentDetectionSheet,
+                  onCancelMomentScan: _cancelMomentScan,
+                  onHideMomentMarkers: () =>
+                      _cancelMomentScan(clearMarkers: true),
+                  onJumpPrevMoment: () => _jumpToMoment(-1),
+                  onJumpNextMoment: () => _jumpToMoment(1),
+                  onAddMomentClip: ClipBasketScope.maybeOf(context) != null
+                      ? _addMomentClipToBasket
+                      : null,
                 ),
               );
             },
@@ -3690,6 +3855,8 @@ class _VideoSubtitleOverlay extends StatelessWidget {
     required this.cinematic,
     required this.controlsVisible,
     required this.inPipMode,
+    required this.momentMarkers,
+    required this.autoPlayCountdownActive,
     required this.safePadding,
     required this.resolveVideoSize,
   });
@@ -3700,6 +3867,8 @@ class _VideoSubtitleOverlay extends StatelessWidget {
   final ValueListenable<CinematicVisualState> cinematic;
   final ValueNotifier<bool> controlsVisible;
   final ValueListenable<bool> inPipMode;
+  final ValueListenable<List<MomentMarker>> momentMarkers;
+  final bool autoPlayCountdownActive;
   final EdgeInsets safePadding;
   final Size Function() resolveVideoSize;
 
@@ -3727,10 +3896,15 @@ class _VideoSubtitleOverlay extends StatelessWidget {
                   videoRect,
                   controlsVisible,
                   inPipMode,
+                  momentMarkers,
                 ]),
                 builder: (context, _) {
                   final inPip = inPipMode.value;
                   final cState = cinematic.value;
+                  final hasMomentBar =
+                      !inPip &&
+                      !autoPlayCountdownActive &&
+                      momentMarkers.value.isNotEmpty;
                   final metrics = computeSubtitleLayout(
                     viewport: viewport,
                     videoSize: resolveVideoSize(),
@@ -3746,6 +3920,7 @@ class _VideoSubtitleOverlay extends StatelessWidget {
                                   : safePadding.right),
                     controlsVisible: !inPip && controlsVisible.value,
                     frameMargin: inPip ? 4.0 : 12.0,
+                    controlsBottomClearance: hasMomentBar ? 162.0 : 108.0,
                   );
                   final fontSize = inPip
                       ? (viewport.width * 0.045).clamp(9.0, 13.0)

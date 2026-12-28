@@ -184,6 +184,44 @@ invalid\tline
     );
   });
 
+  group('mapMomentStageProgress', () {
+    test('memetakan progres tahap secara monoton dan tidak pernah mundur', () {
+      var last = 0.0;
+      last = mapMomentStageProgress(
+        stageFraction: 0.5,
+        rangeStart: 0.0,
+        rangeEnd: 0.38,
+        lastFraction: last,
+      );
+      expect(last, closeTo(0.19, 1e-6));
+
+      // Even if a noisy callback reports a lower fraction, it stays monotonic.
+      last = mapMomentStageProgress(
+        stageFraction: 0.2,
+        rangeStart: 0.0,
+        rangeEnd: 0.38,
+        lastFraction: last,
+      );
+      expect(last, closeTo(0.19, 1e-6));
+
+      last = mapMomentStageProgress(
+        stageFraction: 1.0,
+        rangeStart: 0.38,
+        rangeEnd: 0.85,
+        lastFraction: last,
+      );
+      expect(last, closeTo(0.85, 1e-6));
+
+      last = mapMomentStageProgress(
+        stageFraction: 1.0,
+        rangeStart: 0.85,
+        rangeEnd: 1.0,
+        lastFraction: last,
+      );
+      expect(last, closeTo(1.0, 1e-6));
+    });
+  });
+
   group('RustBridge fallback non-Android ABI v6', () {
     test(
       'supportsMomentDetection false & detectMoments aman di host',

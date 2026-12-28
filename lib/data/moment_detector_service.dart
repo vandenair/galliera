@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/statistics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -13,9 +14,12 @@ import 'rust_bridge.dart';
 const int kMomentAudioSampleRate = 8000;
 const int kMomentLumaWidth = 64;
 const int kMomentLumaHeight = 36;
+const int kMomentRgbWidth = 48;
+const int kMomentRgbHeight = 27;
 const int kMomentLumaFps = 3;
 const int kMomentDefaultCooldownMs = 1500;
 const int kMomentDefaultMaxMarkers = 60;
+const String kMomentAlgoVersion = 'v3';
 
 enum MomentDetectionStatus {
   completed,
@@ -121,7 +125,7 @@ String buildMomentCacheKey({
   required int maxMarkers,
 }) {
   final sens = sensitivity.toStringAsFixed(2);
-  return '$path|$fileSize|$modifiedMs|${mode.name}|$cooldownMs|$sens|$maxMarkers';
+  return '$kMomentAlgoVersion|$path|$fileSize|$modifiedMs|${mode.name}|$cooldownMs|$sens|$maxMarkers';
 }
 
 /// Hash FNV-1a 64-bit hex untuk nama file cache disk yang aman lintas OS.
@@ -241,9 +245,66 @@ class MomentCache {
   }
 }
 
+/// Memetakan progres lokal suatu tahap `[0..1]` ke rentang global
+/// `[rangeStart..rangeEnd]` secara monoton terhadap [lastFraction].
+double mapMomentStageProgress({
+  required double stageFraction,
+  required double rangeStart,
+  required double rangeEnd,
+  required double lastFraction,
+}) {
+  final raw =
+      rangeStart + stageFraction.clamp(0.0, 1.0) * (rangeEnd - rangeStart);
+  final clamped = raw.clamp(0.0, 1.0);
+  return clamped < lastFraction ? lastFraction : clamped;
+}
+
+Future<bool> _runFfmpegWithProgress({
+  required List<String> args,
+  required String outputPath,
+  required int totalDurationMs,
+  MomentDetectionHandle? handle,
+  void Function(double stageFraction)? onStageProgress,
+}) async {
+  if (handle?.isCancelled ?? false) return false;
+  final completer = Completer<bool>();
+  var lastStage = 0.0;
+  final session = await FFmpegKit.executeWithArgumentsAsync(
+    args,
+    (finishedSession) async {
+      final rc = await finishedSession.getReturnCode();
+      if (!completer.isCompleted) {
+        completer.complete(
+          !(handle?.isCancelled ?? false) && ReturnCode.isSuccess(rc),
+        );
+      }
+    },
+    null,
+    (Statistics stats) {
+      if (onStageProgress == null || totalDurationMs <= 0) return;
+      final t = stats.getTime();
+      if (t <= 0) return;
+      final frac = (t / totalDurationMs).clamp(0.0, 0.99);
+      if (frac > lastStage) {
+        lastStage = frac;
+        onStageProgress(frac);
+      }
+    },
+  );
+  handle?._attachFfmpeg(session.getSessionId());
+  if (handle?.isCancelled ?? false) {
+    await FFmpegKit.cancel(session.getSessionId());
+  }
+  final ok = await completer.future;
+  handle?._attachFfmpeg(null);
+  if (!ok || (handle?.isCancelled ?? false)) return false;
+  final outFile = File(outputPath);
+  return await outFile.exists() && await outFile.length() > 0;
+}
+
 /// Orkestrasi deteksi **Auto-Beat & Scene Marker** secara offline (`I3d-core`):
 /// 1. Ekstrak audio PCM mono 8 kHz &/atau frame raw luma `64×36 @ 3 fps` ke
-///    `<appCache>/moments_tmp/` via FFmpeg (`min-gpl`).
+///    `<appCache>/moments_tmp/` via FFmpeg (`min-gpl`) dengan progres live.
 /// 2. Analisis DSP/histogram paralel di Rust `galliera_core` ABI `v6`.
 /// 3. Batasi & urutkan penanda, simpan ke [MomentCache], dan selalu bersihkan
 ///    direktori sementara di blok `finally`.
@@ -253,6 +314,7 @@ class MomentCache {
 Future<MomentDetectionResult> detectVideoMoments({
   required String videoPath,
   MomentDetectionMode mode = MomentDetectionMode.all,
+  int totalDurationMs = 0,
   int minCooldownMs = kMomentDefaultCooldownMs,
   double sensitivity = 1.0,
   int maxMarkers = kMomentDefaultMaxMarkers,
@@ -319,6 +381,44 @@ Future<MomentDetectionResult> detectVideoMoments({
         mode == MomentDetectionMode.all ||
         mode == MomentDetectionMode.sceneOnly;
 
+    final audioRange = switch (mode) {
+      MomentDetectionMode.all => (0.0, 0.40),
+      MomentDetectionMode.beatOnly => (0.0, 0.95),
+      MomentDetectionMode.sceneOnly => (0.0, 0.0),
+    };
+    final sceneRange = switch (mode) {
+      MomentDetectionMode.all => (0.40, 0.96),
+      MomentDetectionMode.sceneOnly => (0.0, 0.96),
+      MomentDetectionMode.beatOnly => (0.0, 0.0),
+    };
+    final rustStart = wantScene ? 0.96 : 0.95;
+
+    final useRgbV2 = RustBridge.instance.supportsMomentDetectionV2;
+    final frameW = useRgbV2 ? kMomentRgbWidth : kMomentLumaWidth;
+    final frameH = useRgbV2 ? kMomentRgbHeight : kMomentLumaHeight;
+    final frameChannels = useRgbV2 ? 3 : 1;
+    final pixFmt = useRgbV2 ? 'rgb24' : 'gray';
+
+    var lastFraction = 0.0;
+    void emit(double stageFraction, (double, double) range, String label) {
+      if (handle?.isCancelled ?? false) return;
+      if (totalDurationMs <= 0 && range.$2 <= rustStart) {
+        onProgress?.call(
+          MomentDetectionProgress(fraction: 0.0, stageLabel: label),
+        );
+        return;
+      }
+      lastFraction = mapMomentStageProgress(
+        stageFraction: stageFraction,
+        rangeStart: range.$1,
+        rangeEnd: range.$2,
+        lastFraction: lastFraction,
+      );
+      onProgress?.call(
+        MomentDetectionProgress(fraction: lastFraction, stageLabel: label),
+      );
+    }
+
     var pcmPath = '';
     var lumaPath = '';
 
@@ -328,40 +428,36 @@ Future<MomentDetectionResult> detectVideoMoments({
           status: MomentDetectionStatus.cancelled,
         );
       }
-      onProgress?.call(
-        const MomentDetectionProgress(
-          fraction: 0.05,
-          stageLabel: 'Mengekstrak audio…',
-        ),
-      );
+      emit(0.0, audioRange, 'Mengekstrak audio…');
       final candidatePcm = '${workDir.path}${Platform.pathSeparator}audio.pcm';
-      final session = await FFmpegKit.executeWithArguments([
-        '-y',
-        '-i',
-        videoPath,
-        '-vn',
-        '-ac',
-        '1',
-        '-ar',
-        '$kMomentAudioSampleRate',
-        '-f',
-        's16le',
-        candidatePcm,
-      ]);
-      handle?._attachFfmpeg(session.getSessionId());
+      final ok = await _runFfmpegWithProgress(
+        args: [
+          '-y',
+          '-i',
+          videoPath,
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          '$kMomentAudioSampleRate',
+          '-f',
+          's16le',
+          candidatePcm,
+        ],
+        outputPath: candidatePcm,
+        totalDurationMs: totalDurationMs,
+        handle: handle,
+        onStageProgress: (f) => emit(f, audioRange, 'Mengekstrak audio…'),
+      );
       if (handle?.isCancelled ?? false) {
         return const MomentDetectionResult(
           status: MomentDetectionStatus.cancelled,
         );
       }
-      handle?._attachFfmpeg(null);
-      final rc = await session.getReturnCode();
-      final pcmFile = File(candidatePcm);
-      if (ReturnCode.isSuccess(rc) &&
-          await pcmFile.exists() &&
-          await pcmFile.length() > 0) {
+      if (ok) {
         pcmPath = candidatePcm;
       }
+      emit(1.0, audioRange, 'Mengekstrak audio…');
     }
 
     if (wantScene) {
@@ -370,40 +466,38 @@ Future<MomentDetectionResult> detectVideoMoments({
           status: MomentDetectionStatus.cancelled,
         );
       }
-      onProgress?.call(
-        MomentDetectionProgress(
-          fraction: wantAudio ? 0.35 : 0.1,
-          stageLabel: 'Mengekstrak frame adegan…',
-        ),
+      emit(0.0, sceneRange, 'Mengekstrak frame adegan…');
+      final candidateLuma =
+          '${workDir.path}${Platform.pathSeparator}frames.raw';
+      final ok = await _runFfmpegWithProgress(
+        args: [
+          '-y',
+          '-i',
+          videoPath,
+          '-an',
+          '-vf',
+          'fps=$kMomentLumaFps,scale=$frameW:$frameH',
+          '-pix_fmt',
+          pixFmt,
+          '-f',
+          'rawvideo',
+          candidateLuma,
+        ],
+        outputPath: candidateLuma,
+        totalDurationMs: totalDurationMs,
+        handle: handle,
+        onStageProgress: (f) =>
+            emit(f, sceneRange, 'Mengekstrak frame adegan…'),
       );
-      final candidateLuma = '${workDir.path}${Platform.pathSeparator}luma.raw';
-      final session = await FFmpegKit.executeWithArguments([
-        '-y',
-        '-i',
-        videoPath,
-        '-an',
-        '-vf',
-        'fps=$kMomentLumaFps,scale=$kMomentLumaWidth:$kMomentLumaHeight',
-        '-pix_fmt',
-        'gray',
-        '-f',
-        'rawvideo',
-        candidateLuma,
-      ]);
-      handle?._attachFfmpeg(session.getSessionId());
       if (handle?.isCancelled ?? false) {
         return const MomentDetectionResult(
           status: MomentDetectionStatus.cancelled,
         );
       }
-      handle?._attachFfmpeg(null);
-      final rc = await session.getReturnCode();
-      final lumaFile = File(candidateLuma);
-      if (ReturnCode.isSuccess(rc) &&
-          await lumaFile.exists() &&
-          await lumaFile.length() > 0) {
+      if (ok) {
         lumaPath = candidateLuma;
       }
+      emit(1.0, sceneRange, 'Mengekstrak frame adegan…');
     }
 
     if (pcmPath.isEmpty && lumaPath.isEmpty) {
@@ -421,33 +515,22 @@ Future<MomentDetectionResult> detectVideoMoments({
 
     final rustJobId = RustBridge.instance.nextMomentJobId();
     handle?._attachRust(rustJobId);
-    onProgress?.call(
-      const MomentDetectionProgress(
-        fraction: 0.65,
-        stageLabel: 'Menganalisis beat & adegan…',
-      ),
-    );
+    final rustRange = (rustStart, 1.0);
+    emit(0.0, rustRange, 'Menganalisis beat & adegan…');
 
     final rawMarkers = await RustBridge.instance.detectMoments(
       jobId: rustJobId,
       pcmPath: pcmPath,
       sampleRate: kMomentAudioSampleRate,
       lumaPath: lumaPath,
-      frameW: kMomentLumaWidth,
-      frameH: kMomentLumaHeight,
+      frameW: frameW,
+      frameH: frameH,
+      frameChannels: frameChannels,
       lumaFps: kMomentLumaFps.toDouble(),
       mode: effectiveMode,
       minCooldownMs: minCooldownMs,
       sensitivity: sensitivity,
-      onProgress: (p) {
-        if (handle?.isCancelled ?? false) return;
-        onProgress?.call(
-          MomentDetectionProgress(
-            fraction: 0.65 + p.clamp(0.0, 1.0) * 0.35,
-            stageLabel: 'Menganalisis beat & adegan…',
-          ),
-        );
-      },
+      onProgress: (p) => emit(p, rustRange, 'Menganalisis beat & adegan…'),
     );
 
     if ((handle?.isCancelled ?? false) || rawMarkers == null) {
