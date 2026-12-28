@@ -109,9 +109,58 @@ List<MomentMarker> limitAndSortMarkers(
     final cmp = a.timestampMs.compareTo(b.timestampMs);
     if (cmp != 0) return cmp;
     if (a.kind == b.kind) return 0;
-    return a.kind == MomentKind.scene ? -1 : 1;
+    return _momentKindOrder(a.kind).compareTo(_momentKindOrder(b.kind));
   });
   return list;
+}
+
+int _momentKindOrder(MomentKind kind) => switch (kind) {
+  MomentKind.scene => 0,
+  MomentKind.beat => 1,
+  MomentKind.manual => 2,
+};
+
+/// Cek **MomentCache (`v3`)** secara instan untuk mode deteksi apa pun yang
+/// pernah dijalankan pada [videoPath] (urutan prioritas: `all` → `beatOnly` →
+/// `sceneOnly`) agar hasil pindai dari Pemutar (`F12a-gvf`) langsung terbaca
+/// di Editor Klip (`F12b-tsf`) tanpa memindai ulang.
+Future<
+  ({String cacheKey, MomentDetectionMode mode, List<MomentMarker> markers})?
+>
+readCachedMomentsAnyMode({
+  required String videoPath,
+  int minCooldownMs = kMomentDefaultCooldownMs,
+  double sensitivity = 1.0,
+  int maxMarkers = kMomentDefaultMaxMarkers,
+  bool allowDisk = true,
+  MomentCache? cache,
+}) async {
+  if (videoPath.isEmpty) return null;
+  final file = File(videoPath);
+  if (!await file.exists()) return null;
+  final stat = await file.stat();
+  final activeCache = cache ?? MomentCache.instance;
+  const order = [
+    MomentDetectionMode.all,
+    MomentDetectionMode.beatOnly,
+    MomentDetectionMode.sceneOnly,
+  ];
+  for (final mode in order) {
+    final key = buildMomentCacheKey(
+      path: videoPath,
+      fileSize: stat.size,
+      modifiedMs: stat.modified.millisecondsSinceEpoch,
+      mode: mode,
+      cooldownMs: minCooldownMs,
+      sensitivity: sensitivity,
+      maxMarkers: maxMarkers,
+    );
+    final hit = await activeCache.read(key, allowDisk: allowDisk);
+    if (hit != null) {
+      return (cacheKey: key, mode: mode, markers: hit);
+    }
+  }
+  return null;
 }
 
 /// Bangun kunci cache deterministik dari metadata file & parameter deteksi.

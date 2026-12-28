@@ -266,14 +266,17 @@ typedef ThumbBatchPair = ({String inputPath, String outputPath});
 /// sinematik atas/bawah dalam rasio `0.0..0.45`).
 typedef GifFrameSpec = ({String path, double barPct});
 
-/// Jenis penanda momen otomatis dari engine Rust `galliera_core` (ABI >= 6).
+/// Jenis penanda momen (`beat`/`scene` otomatis dari Rust ABI >= 6, atau
+/// `manual` buatan pengguna di Editor Klip `F12b-tsf`).
 enum MomentKind {
   beat,
-  scene;
+  scene,
+  manual;
 
   static MomentKind? fromWire(String raw) => switch (raw.trim().toLowerCase()) {
     'beat' => MomentKind.beat,
     'scene' => MomentKind.scene,
+    'manual' => MomentKind.manual,
     _ => null,
   };
 
