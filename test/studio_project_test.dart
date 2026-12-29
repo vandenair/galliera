@@ -319,4 +319,247 @@ void main() {
       expect(sanitizeStudioFileTitle('///::  ...'), 'Studio_Galliera');
     });
   });
+
+  group('F13e-2-tsf transitions & speed curve', () {
+    test('constant speed effectiveDurationMs and global <-> local mapping', () {
+      final project = StudioProject(
+        id: 'p_spd',
+        name: 'Speed',
+        updatedAtMs: 0,
+        clips: [
+          _clip(id: 'c1', srcDur: 4000).copyWith(speed: 2.0), // eff 2000 ms
+          _clip(id: 'c2', srcDur: 1000).copyWith(speed: 0.25), // eff 4000 ms
+          _clip(id: 'c3', srcDur: 4000).copyWith(speed: 4.0), // eff 1000 ms
+        ],
+      );
+
+      expect(project.clips[0].effectiveDurationMs, 2000);
+      expect(project.clips[1].effectiveDurationMs, 4000);
+      expect(project.clips[2].effectiveDurationMs, 1000);
+      expect(project.totalDurationMs, 7000);
+      expect(project.hasAnySpeedEffect, isTrue);
+
+      expect(project.mapGlobalToClip(1000), (clipIndex: 0, localMs: 2000));
+      expect(project.mapGlobalToClip(4000), (clipIndex: 1, localMs: 500));
+      expect(project.mapGlobalToClip(6500), (clipIndex: 2, localMs: 2000));
+
+      expect(project.mapClipToGlobal(0, 2000), 1000);
+      expect(project.mapClipToGlobal(1, 500), 4000);
+      expect(project.mapClipToGlobal(2, 2000), 6500);
+    });
+
+    test('speed curve analytic integration and bidirectional inverse', () {
+      final clip = _clip(id: 'c_curve', srcDur: 5000).copyWith(
+        speedMode: StudioSpeedMode.curve,
+        speedCurve: StudioSpeedPreset.hero.points,
+      );
+
+      expect(clip.hasCustomSpeed, isTrue);
+      expect(clip.sourceOffsetToEffectiveMs(0), 0);
+      expect(clip.effectiveOffsetToSourceMs(0), 0);
+      expect(
+        clip.sourceOffsetToEffectiveMs(clip.trimmedDurationMs),
+        clip.effectiveDurationMs,
+      );
+      expect(
+        clip.effectiveOffsetToSourceMs(clip.effectiveDurationMs),
+        clip.trimmedDurationMs,
+      );
+
+      // Linear 1.0 -> 2.0 over 1000 ms has exact output 1000 * ln(2) ≈ 693 ms.
+      final ramp = _clip(id: 'ramp', srcDur: 1000).copyWith(
+        speedMode: StudioSpeedMode.curve,
+        speedCurve: const [
+          StudioSpeedPoint(0.0, 1.0),
+          StudioSpeedPoint(1.0, 2.0),
+        ],
+      );
+      expect(ramp.effectiveDurationMs, 693);
+
+      // Round-trip across interior samples.
+      for (final srcMs in [500, 1250, 2500, 3750, 4600]) {
+        final eff = clip.sourceOffsetToEffectiveMs(srcMs);
+        final back = clip.effectiveOffsetToSourceMs(eff);
+        expect((back - srcMs).abs(), lessThanOrEqualTo(6));
+      }
+    });
+
+    test('transition clamping and overlap duration math', () {
+      final project =
+          StudioProject(
+                id: 'p_tr',
+                name: 'Transisi',
+                updatedAtMs: 0,
+                clips: [
+                  _clip(id: 'c1', srcDur: 3000),
+                  _clip(id: 'c2', srcDur: 1000), // shortest = 1000 -> max 400
+                  _clip(id: 'c3', srcDur: 4000),
+                ],
+              )
+              .withClipTransition(
+                0,
+                type: StudioTransitionType.crossfade,
+                durationMs: 900,
+              )
+              .withClipTransition(
+                1,
+                type: StudioTransitionType.fadeBlack,
+                durationMs: 500,
+              );
+
+      expect(project.hasAnyTransition, isTrue);
+      expect(project.maxTransitionMs(0), 400);
+      expect(project.effectiveTransitionMs(0), 400); // clamped from 900
+      expect(project.maxTransitionMs(1), 400);
+      expect(project.effectiveTransitionMs(1), 400); // clamped from 500
+      expect(project.clipStartGlobalMs(0), 0);
+      expect(project.clipStartGlobalMs(1), 2600);
+      expect(project.clipStartGlobalMs(2), 3200);
+      expect(project.totalDurationMs, 7200);
+
+      final appliedAll = project.withAllTransitions(
+        type: StudioTransitionType.fadeWhite,
+        durationMs: 600,
+      );
+      expect(appliedAll.clips[0].transition, StudioTransitionType.fadeWhite);
+      expect(appliedAll.clips[1].transition, StudioTransitionType.fadeWhite);
+      expect(appliedAll.clips[2].transition, StudioTransitionType.none);
+    });
+
+    test('split inherits speed/curve and preserves outgoing transition', () {
+      final curveClip = _clip(id: 'c1', srcDur: 4000).copyWith(
+        speedMode: StudioSpeedMode.curve,
+        speedCurve: StudioSpeedPreset.flashIn.points,
+        transitionType: StudioTransitionType.fadeBlack.name,
+        transitionDurationMs: 500,
+      );
+      final project = StudioProject(
+        id: 'p_split',
+        name: 'Split',
+        updatedAtMs: 0,
+        clips: [
+          curveClip,
+          _clip(id: 'c2', srcDur: 3000),
+        ],
+      );
+
+      final midEff = curveClip.sourceOffsetToEffectiveMs(2000);
+      final split = project.splitAtGlobalMs(midEff, newClipId: 'c1_b');
+      expect(split, isNotNull);
+      expect(split!.clips.length, 3);
+      expect(split.clips[0].speedMode, StudioSpeedMode.curve);
+      expect(split.clips[1].speedMode, StudioSpeedMode.curve);
+      expect(split.clips[0].transition, StudioTransitionType.none);
+      expect(split.clips[1].transition, StudioTransitionType.fadeBlack);
+      expect(split.clips[1].transitionDurationMs, 500);
+      expect(split.clips[0].normalizedCurve.first.tNorm, 0.0);
+      expect(split.clips[0].normalizedCurve.last.tNorm, 1.0);
+      expect(split.clips[1].normalizedCurve.first.tNorm, 0.0);
+      expect(split.clips[1].normalizedCurve.last.tNorm, 1.0);
+      // Curve continuity at split boundary.
+      expect(
+        (split.clips[0].normalizedCurve.last.speed -
+                split.clips[1].normalizedCurve.first.speed)
+            .abs(),
+        lessThan(0.05),
+      );
+    });
+
+    test('legacy F13e-1 JSON defaults speedMode/speedCurve cleanly', () {
+      const v1Json = '''
+      {
+        "version": 1,
+        "id": "p_old",
+        "name": "Lama",
+        "aspectRatio": "original",
+        "updatedAtMs": 1,
+        "clips": [
+          {
+            "id": "c1",
+            "assetId": "a1",
+            "path": "/tmp/a.mp4",
+            "sourceDurationMs": 3000,
+            "trimStartMs": 0,
+            "trimEndMs": 3000,
+            "hasAudio": true,
+            "speed": 1.0,
+            "transitionType": "none",
+            "transitionDurationMs": 0,
+            "volume": 1.0
+          }
+        ]
+      }
+      ''';
+      final decoded = StudioProject.decodeJson(v1Json);
+      expect(decoded, isNotNull);
+      expect(decoded!.clips.first.speedMode, StudioSpeedMode.constant);
+      expect(decoded.clips.first.speedCurve, isEmpty);
+      expect(decoded.hasAnySpeedEffect, isFalse);
+      expect(decoded.hasAnyTransition, isFalse);
+
+      // Undo/redo on transition & speed mutations.
+      final history = StudioProjectHistory(decoded);
+      history.commit(
+        history.current.withClipSpeed(
+          0,
+          mode: StudioSpeedMode.curve,
+          curve: StudioSpeedPreset.montage.points,
+        ),
+      );
+      expect(history.current.clips.first.speedMode, StudioSpeedMode.curve);
+      history.undo();
+      expect(history.current.clips.first.speedMode, StudioSpeedMode.constant);
+      history.redo();
+      expect(history.current.clips.first.speedMode, StudioSpeedMode.curve);
+    });
+
+    test(
+      'buildAtempoChain and buildStudioFfmpegArgs for curve + xfade + mute',
+      () {
+        expect(buildAtempoChain(0.25), 'atempo=0.5000,atempo=0.5000');
+        expect(buildAtempoChain(1.5), 'atempo=1.5000');
+        expect(buildAtempoChain(4.0), 'atempo=2.0000,atempo=2.0000');
+
+        final c1 = _clip(id: 'c1', srcDur: 4000, hasAudio: true).copyWith(
+          speedMode: StudioSpeedMode.curve,
+          speedCurve: StudioSpeedPreset.montage.points,
+          transitionType: StudioTransitionType.crossfade.name,
+          transitionDurationMs: 500,
+        );
+        final c2 = _clip(
+          id: 'c2',
+          srcDur: 3000,
+          hasAudio: false,
+        ).copyWith(speed: 0.25);
+
+        final project = StudioProject(
+          id: 'p_ff',
+          name: 'FFmpeg',
+          aspectRatio: StudioAspectRatio.r9x16,
+          updatedAtMs: 0,
+          clips: [c1, c2],
+        );
+
+        final args = buildStudioFfmpegArgs(
+          project: project,
+          clips: project.clips,
+          outputPath: '/tmp/out.mp4',
+          dims: (width: 720, height: 1280),
+        );
+        final filterIdx = args.indexOf('-filter_complex');
+        expect(filterIdx, greaterThan(-1));
+        final graph = args[filterIdx + 1];
+
+        expect(graph, contains('split='));
+        expect(graph, contains('asplit='));
+        expect(graph, contains('trim=start='));
+        expect(graph, contains('atempo='));
+        expect(graph, contains('anullsrc=r=44100:cl=stereo:d='));
+        expect(graph, contains('settb=AVTB'));
+        expect(graph, contains('xfade=transition=fade:duration=0.500:offset='));
+        expect(graph, contains('acrossfade=d=0.500:c1=tri:c2=tri'));
+        expect(args.last, '/tmp/out.mp4');
+      },
+    );
+  });
 }

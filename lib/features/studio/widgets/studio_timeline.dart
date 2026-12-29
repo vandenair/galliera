@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../../data/clip_cutter.dart';
 import '../../../data/thumb_disk_cache.dart';
 import '../../clip/zoomable_timeline.dart' show formatRulerTime;
+import 'studio_transition_sheet.dart';
 import '../studio_project_models.dart';
 
 /// Timeline horizontal multi-klip untuk **Studio Multi-Klip (`F13e-1-tsf`)**.
@@ -31,6 +32,7 @@ class StudioTimeline extends StatefulWidget {
     required this.onTrimPreview,
     required this.onTrimCommit,
     required this.onTrimCancel,
+    this.onTapTransition,
   });
 
   final StudioProject project;
@@ -43,6 +45,7 @@ class StudioTimeline extends StatefulWidget {
   final void Function(int clipIndex, {int? startMs, int? endMs}) onTrimPreview;
   final void Function(int clipIndex, {int? startMs, int? endMs}) onTrimCommit;
   final VoidCallback onTrimCancel;
+  final ValueChanged<int>? onTapTransition;
 
   @override
   State<StudioTimeline> createState() => _StudioTimelineState();
@@ -71,25 +74,27 @@ class _StudioTimelineState extends State<StudioTimeline> {
       (_kBasePxPerSec * widget.zoom.clamp(1.0, 4.0)) / 1000.0;
 
   double _clipWidth(StudioClipItem clip) =>
-      math.max(_kMinClipWidth, clip.trimmedDurationMs * _pxPerMs);
+      math.max(_kMinClipWidth, clip.effectiveDurationMs * _pxPerMs);
 
   double _globalMsToX(int globalMs) {
     final clips = widget.project.clips;
     if (clips.isEmpty) return 0;
-    final clamped = globalMs.clamp(0, widget.project.totalDurationMs);
+    final total = widget.project.totalDurationMs;
+    final clamped = globalMs.clamp(0, total);
     var x = 0.0;
-    var cursor = 0;
-    for (final clip in clips) {
-      final dur = clip.trimmedDurationMs;
-      final w = _clipWidth(clip);
-      if (clamped <= cursor + dur || clip == clips.last) {
-        final frac = dur <= 0
+    for (var i = 0; i < clips.length; i++) {
+      final w = _clipWidth(clips[i]);
+      final startMs = widget.project.clipStartGlobalMs(i);
+      final isLast = i == clips.length - 1;
+      final endMs = isLast ? total : widget.project.clipStartGlobalMs(i + 1);
+      final spanMs = endMs - startMs;
+      if (clamped <= endMs || isLast) {
+        final frac = spanMs <= 0
             ? 0.0
-            : ((clamped - cursor) / dur).clamp(0.0, 1.0);
+            : ((clamped - startMs) / spanMs).clamp(0.0, 1.0);
         return x + frac * w;
       }
       x += w;
-      cursor += dur;
     }
     return x;
   }
@@ -97,23 +102,22 @@ class _StudioTimelineState extends State<StudioTimeline> {
   int _xToGlobalMs(double x) {
     final clips = widget.project.clips;
     if (clips.isEmpty) return 0;
+    final total = widget.project.totalDurationMs;
     final targetX = math.max(0.0, x);
     var curX = 0.0;
-    var cursorMs = 0;
-    for (final clip in clips) {
-      final w = _clipWidth(clip);
-      final dur = clip.trimmedDurationMs;
-      if (targetX <= curX + w || clip == clips.last) {
+    for (var i = 0; i < clips.length; i++) {
+      final w = _clipWidth(clips[i]);
+      final startMs = widget.project.clipStartGlobalMs(i);
+      final isLast = i == clips.length - 1;
+      final endMs = isLast ? total : widget.project.clipStartGlobalMs(i + 1);
+      final spanMs = endMs - startMs;
+      if (targetX <= curX + w || isLast) {
         final frac = w <= 0 ? 0.0 : ((targetX - curX) / w).clamp(0.0, 1.0);
-        return (cursorMs + (frac * dur).round()).clamp(
-          0,
-          widget.project.totalDurationMs,
-        );
+        return (startMs + (frac * spanMs).round()).clamp(0, total);
       }
       curX += w;
-      cursorMs += dur;
     }
-    return widget.project.totalDurationMs;
+    return total;
   }
 
   String _thumbKey(StudioClipItem clip) =>
@@ -402,6 +406,67 @@ class _StudioTimelineState extends State<StudioTimeline> {
                 ),
               ],
 
+              // Penanda / tombol sambungan transisi antar blok klip.
+              if (widget.onTapTransition != null)
+                for (var i = 0; i < clips.length - 1; i++)
+                  Builder(
+                    builder: (context) {
+                      final seamX = _kSidePad + clipOffsets[i] + clipWidths[i];
+                      final effMs = widget.project.effectiveTransitionMs(i);
+                      final active = effMs > 0;
+                      final transType = clips[i].transition;
+                      return Positioned(
+                        left: seamX - 18,
+                        width: 36,
+                        top: _kRulerHeight + 6 + (_kTrackHeight - 36) / 2,
+                        height: 36,
+                        child: Semantics(
+                          button: true,
+                          label: active
+                              ? 'Transisi ${transType.label} antara klip ${i + 1} dan ${i + 2}'
+                              : 'Tambah transisi antara klip ${i + 1} dan ${i + 2}',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => widget.onTapTransition!(i),
+                            child: Center(
+                              child: Container(
+                                width: 24,
+                                height: 24,
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? scheme.primary
+                                      : scheme.surfaceContainerHigh,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: active
+                                        ? Colors.white
+                                        : scheme.outline,
+                                    width: 1.5,
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x88000000),
+                                      blurRadius: 3,
+                                    ),
+                                  ],
+                                ),
+                                child: Icon(
+                                  active
+                                      ? studioTransitionIcon(transType)
+                                      : Symbols.add_rounded,
+                                  size: 14,
+                                  color: active
+                                      ? scheme.onPrimary
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+
               // Garis playhead global putih.
               Positioned(
                 left: playheadX - 1.5,
@@ -468,7 +533,7 @@ class _ClipBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final durSec = (clip.trimmedDurationMs / 1000.0).toStringAsFixed(1);
+    final durSec = (clip.effectiveDurationMs / 1000.0).toStringAsFixed(1);
     final diskHit = ThumbDiskCache.instance.cachedFileSync('${clip.assetId}_0');
 
     Widget bg;
@@ -550,6 +615,38 @@ class _ClipBlock extends StatelessWidget {
                   ),
                 ),
               ),
+              if (clip.hasCustomSpeed)
+                Positioned(
+                  left: 6,
+                  top: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: clip.speedMode == StudioSpeedMode.curve
+                        ? Icon(
+                            Symbols.show_chart_rounded,
+                            size: 12,
+                            color: scheme.onPrimary,
+                          )
+                        : Text(
+                            '${clip.speed.toStringAsFixed(clip.speed == clip.speed.roundToDouble() ? 0 : 1)}×',
+                            style: TextStyle(
+                              color: scheme.onPrimary,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                  ),
+                ),
               if (!clip.hasAudio)
                 const Positioned(
                   right: 6,

@@ -23,7 +23,9 @@ import '../viewer/media_viewer_page.dart';
 import 'studio_exporter.dart';
 import 'studio_project_models.dart';
 import 'studio_project_store.dart';
+import 'widgets/studio_speed_sheet.dart';
 import 'widgets/studio_timeline.dart';
+import 'widgets/studio_transition_sheet.dart';
 
 int _studioSeq = 0;
 
@@ -123,6 +125,8 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
   bool _switchingClip = false;
   bool _isTrimPreviewing = false;
   bool _isPlaying = false;
+  double _lastAppliedRate = 1.0;
+  int _lastRateUpdateMs = 0;
   Set<String> _missingClipIds = const {};
   Size? _firstClipSize;
 
@@ -279,11 +283,17 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     _activePlayerClipId = clip.id;
     _activePlayerClipPath = clip.path;
     final clampedStart = localMs.clamp(clip.trimStartMs, clip.trimEndMs);
+    final initialRate = clip
+        .speedAtSourceMs(clampedStart)
+        .clamp(kStudioMinSpeed, kStudioMaxSpeed);
     try {
       await _player.open(
         Media(clip.path, start: Duration(milliseconds: clampedStart)),
         play: autoPlay,
       );
+      _lastAppliedRate = initialRate;
+      _lastRateUpdateMs = DateTime.now().millisecondsSinceEpoch;
+      unawaited(_player.setRate(initialRate));
     } catch (e) {
       debugPrint('[Studio] buka klip gagal: $e');
     } finally {
@@ -332,6 +342,20 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     if (localMs >= clip.trimEndMs && _player.state.playing) {
       _advanceToNextClipOrStop(idx);
       return;
+    }
+
+    // Perbarui rate pemutaran mengikuti speed curve (throttled agar mulus).
+    if (_player.state.playing && clip.speedMode == StudioSpeedMode.curve) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final targetRate = clip
+          .speedAtSourceMs(localMs)
+          .clamp(kStudioMinSpeed, kStudioMaxSpeed);
+      if ((targetRate - _lastAppliedRate).abs() >= 0.05 &&
+          nowMs - _lastRateUpdateMs >= 80) {
+        _lastAppliedRate = targetRate;
+        _lastRateUpdateMs = nowMs;
+        unawaited(_player.setRate(targetRate));
+      }
     }
 
     final global = _project.mapClipToGlobal(idx, localMs);
@@ -650,6 +674,77 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
         },
       ),
     );
+  }
+
+  Future<void> _openTransitionSheet(int index) async {
+    if (index < 0 || index >= _project.clips.length - 1) return;
+    final clip = _project.clips[index];
+    final result = await showStudioTransitionSheet(
+      context,
+      initialType: clip.transition,
+      initialDurationMs: clip.transitionDurationMs,
+      maxAllowedMs: _project.maxTransitionMs(index),
+      canApplyAll: _project.clips.length > 2,
+    );
+    if (result == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    final next = result.applyAll
+        ? _project.withAllTransitions(
+            type: result.type,
+            durationMs: result.durationMs,
+          )
+        : _project.withClipTransition(
+            index,
+            type: result.type,
+            durationMs: result.durationMs,
+          );
+    _history.commit(next);
+  }
+
+  Future<void> _openSpeedSheet() async {
+    final clip = _selectedClip;
+    if (clip == null) return;
+    final idx = _selectedClipIndex.clamp(0, _project.clips.length - 1);
+    final result = await showStudioSpeedSheet(context, clip: clip);
+    if (result == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    final next = _project.withClipSpeed(
+      idx,
+      mode: result.mode,
+      speed: result.speed,
+      curve: result.curve,
+    );
+    _history.commit(next);
+    if (_activePlayerClipIndex == idx && _activePlayerClipId == clip.id) {
+      final updated = _project.clips[idx];
+      final rate = updated
+          .speedAtSourceMs(_player.state.position.inMilliseconds)
+          .clamp(kStudioMinSpeed, kStudioMaxSpeed);
+      _lastAppliedRate = rate;
+      unawaited(_player.setRate(rate));
+    }
+  }
+
+  /// Hitung overlay transisi visual ringan untuk pratinjau sekuensial.
+  ({StudioTransitionType type, double progress, bool isOutgoing})?
+  _computeTransitionPreview() {
+    final clips = _project.clips;
+    if (clips.length < 2) return null;
+    for (var i = 0; i < clips.length - 1; i++) {
+      final dur = _project.effectiveTransitionMs(i);
+      if (dur <= 0) continue;
+      final boundary = _project.clipStartGlobalMs(i + 1);
+      final half = dur / 2.0;
+      if (_playheadMs >= boundary - half && _playheadMs < boundary) {
+        final p = ((_playheadMs - (boundary - half)) / half).clamp(0.0, 1.0);
+        return (type: clips[i].transition, progress: p, isOutgoing: true);
+      }
+      if (_playheadMs >= boundary && _playheadMs <= boundary + half) {
+        final p = (1.0 - ((_playheadMs - boundary) / half)).clamp(0.0, 1.0);
+        return (type: clips[i].transition, progress: p, isOutgoing: false);
+      }
+    }
+    return null;
   }
 
   Future<void> _openAspectRatioSheet() async {
@@ -1107,37 +1202,92 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                                         )
                                       : GestureDetector(
                                           onTap: _togglePlay,
-                                          child: Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              Video(
-                                                controller: _videoController,
-                                                controls: NoVideoControls,
-                                                fill: Colors.black,
-                                              ),
-                                              if (!_isPlaying)
-                                                Center(
-                                                  child: Container(
-                                                    width: 56,
-                                                    height: 56,
-                                                    decoration:
-                                                        const BoxDecoration(
-                                                          color: Color(
-                                                            0x88000000,
-                                                          ),
-                                                          shape:
-                                                              BoxShape.circle,
+                                          child: Builder(
+                                            builder: (context) {
+                                              final tp =
+                                                  _computeTransitionPreview();
+                                              final videoOpacity =
+                                                  tp != null &&
+                                                      tp.type ==
+                                                          StudioTransitionType
+                                                              .crossfade
+                                                  ? (1.0 - tp.progress * 0.65)
+                                                        .clamp(0.2, 1.0)
+                                                  : 1.0;
+                                              final slideDx =
+                                                  tp != null &&
+                                                      tp.type ==
+                                                          StudioTransitionType
+                                                              .slideLeft
+                                                  ? (tp.isOutgoing
+                                                        ? -tp.progress * 0.18
+                                                        : tp.progress * 0.18)
+                                                  : 0.0;
+                                              final scrimColor = tp == null
+                                                  ? null
+                                                  : switch (tp.type) {
+                                                      StudioTransitionType
+                                                          .fadeBlack =>
+                                                        Colors.black.withValues(
+                                                          alpha: tp.progress,
                                                         ),
-                                                    child: const Icon(
-                                                      Symbols
-                                                          .play_arrow_rounded,
-                                                      fill: 1,
-                                                      size: 34,
-                                                      color: Colors.white,
+                                                      StudioTransitionType
+                                                          .fadeWhite =>
+                                                        Colors.white.withValues(
+                                                          alpha: tp.progress,
+                                                        ),
+                                                      _ => null,
+                                                    };
+                                              return Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  Opacity(
+                                                    opacity: videoOpacity,
+                                                    child: FractionalTranslation(
+                                                      translation: Offset(
+                                                        slideDx,
+                                                        0,
+                                                      ),
+                                                      child: Video(
+                                                        controller:
+                                                            _videoController,
+                                                        controls:
+                                                            NoVideoControls,
+                                                        fill: Colors.black,
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
-                                            ],
+                                                  if (scrimColor != null)
+                                                    IgnorePointer(
+                                                      child: ColoredBox(
+                                                        color: scrimColor,
+                                                      ),
+                                                    ),
+                                                  if (!_isPlaying)
+                                                    Center(
+                                                      child: Container(
+                                                        width: 56,
+                                                        height: 56,
+                                                        decoration:
+                                                            const BoxDecoration(
+                                                              color: Color(
+                                                                0x88000000,
+                                                              ),
+                                                              shape: BoxShape
+                                                                  .circle,
+                                                            ),
+                                                        child: const Icon(
+                                                          Symbols
+                                                              .play_arrow_rounded,
+                                                          fill: 1,
+                                                          size: 34,
+                                                          color: Colors.white,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
+                                              );
+                                            },
                                           ),
                                         ),
                                 ),
@@ -1228,6 +1378,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                       onTrimPreview: _onTrimPreview,
                       onTrimCommit: _onTrimCommit,
                       onTrimCancel: _onTrimCancel,
+                      onTapTransition: _openTransitionSheet,
                     ),
                   ),
                   // Bar alat klip bawah (scrollable, ≥ 48 dp).
@@ -1258,6 +1409,25 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                               onTap: _project.clips.isEmpty
                                   ? null
                                   : _splitAtPlayhead,
+                            ),
+                            _StudioToolButton(
+                              icon: Symbols.speed_rounded,
+                              label: 'Kecepatan',
+                              onTap: _project.clips.isEmpty
+                                  ? null
+                                  : _openSpeedSheet,
+                            ),
+                            _StudioToolButton(
+                              icon: Symbols.auto_awesome_motion_rounded,
+                              label: 'Transisi',
+                              onTap:
+                                  _project.clips.length < 2 ||
+                                      _selectedClipIndex >=
+                                          _project.clips.length - 1
+                                  ? null
+                                  : () => _openTransitionSheet(
+                                      _selectedClipIndex,
+                                    ),
                             ),
                             _StudioToolButton(
                               icon: Symbols.content_copy_rounded,

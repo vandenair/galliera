@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
@@ -132,12 +133,192 @@ class StudioExportJob {
   }
 }
 
-/// Mesin ekspor gabungan multi-klip (`F13e-1-tsf`):
+/// Pecah faktor kecepatan `[0.25..4.0]` menjadi rantai filter `atempo`
+/// FFmpeg yang valid (tiap tahap berada dalam rentang `[0.5..2.0]`).
+String buildAtempoChain(double speed) {
+  var remaining = speed.clamp(kStudioMinSpeed, kStudioMaxSpeed).toDouble();
+  final parts = <String>[];
+  while (remaining > 2.0 + 1e-4) {
+    parts.add('atempo=2.0000');
+    remaining /= 2.0;
+  }
+  while (remaining < 0.5 - 1e-4) {
+    parts.add('atempo=0.5000');
+    remaining /= 0.5;
+  }
+  parts.add('atempo=${remaining.toStringAsFixed(4)}');
+  return parts.join(',');
+}
+
+/// Susun argumen FFmpegKit untuk menggabungkan [clips] beserta kecepatan
+/// konstan, *speed curve*, transisi `xfade`/`acrossfade`, dan audio senyap
+/// (`anullsrc`) untuk klip bisu (`F13e-2-tsf`).
+List<String> buildStudioFfmpegArgs({
+  required StudioProject project,
+  required List<StudioClipItem> clips,
+  required String outputPath,
+  required ({int width, int height}) dims,
+}) {
+  final args = <String>['-y', '-v', 'error'];
+  final filterParts = <String>[];
+
+  for (var i = 0; i < clips.length; i++) {
+    final c = clips[i];
+    final startSec = (c.trimStartMs / 1000.0).toStringAsFixed(3);
+    final srcDurSec = (c.trimmedDurationMs / 1000.0).toStringAsFixed(3);
+    final effDurSec = (c.effectiveDurationMs / 1000.0).toStringAsFixed(3);
+    args.addAll(['-ss', startSec, '-t', srcDurSec, '-i', c.path]);
+
+    if (c.speedMode == StudioSpeedMode.curve && c.hasCustomSpeed) {
+      final segCount = (c.trimmedDurationMs / 400).round().clamp(6, 12);
+      final segDurMs = c.trimmedDurationMs / segCount;
+      final vLabels = [for (var k = 0; k < segCount; k++) '[v${i}_s$k]'];
+      filterParts.add('[$i:v]split=$segCount${vLabels.join()}');
+      if (c.hasAudio) {
+        final aLabels = [for (var k = 0; k < segCount; k++) '[a${i}_s$k]'];
+        filterParts.add('[$i:a]asplit=$segCount${aLabels.join()}');
+      }
+
+      final concatBuf = StringBuffer();
+      for (var k = 0; k < segCount; k++) {
+        final s0 = (k * segDurMs / 1000.0).toStringAsFixed(3);
+        final s1 = ((k + 1) * segDurMs / 1000.0).toStringAsFixed(3);
+        final midLocalMs = (c.trimStartMs + (k + 0.5) * segDurMs).round();
+        final vk = c
+            .speedAtSourceMs(midLocalMs)
+            .clamp(kStudioMinSpeed, kStudioMaxSpeed);
+        final vkStr = vk.toStringAsFixed(4);
+        filterParts.add(
+          '[v${i}_s$k]trim=start=$s0:end=$s1,setpts=(PTS-STARTPTS)/$vkStr[v${i}_p$k]',
+        );
+        if (c.hasAudio) {
+          final atempo = buildAtempoChain(vk);
+          filterParts.add(
+            '[a${i}_s$k]atrim=start=$s0:end=$s1,asetpts=PTS-STARTPTS,$atempo[a${i}_p$k]',
+          );
+          concatBuf.write('[v${i}_p$k][a${i}_p$k]');
+        } else {
+          concatBuf.write('[v${i}_p$k]');
+        }
+      }
+
+      if (c.hasAudio) {
+        filterParts.add(
+          '${concatBuf}concat=n=$segCount:v=1:a=1[v${i}_c][a${i}_c]',
+        );
+        filterParts.add(
+          '[v${i}_c]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease,'
+          'pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:black,'
+          'setsar=1,fps=30,format=yuv420p,settb=AVTB[v$i]',
+        );
+        filterParts.add(
+          '[a${i}_c]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,'
+          'apad=whole_dur=$effDurSec,atrim=0:$effDurSec,asetpts=PTS-STARTPTS[a$i]',
+        );
+      } else {
+        filterParts.add('${concatBuf}concat=n=$segCount:v=1:a=0[v${i}_c]');
+        filterParts.add(
+          '[v${i}_c]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease,'
+          'pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:black,'
+          'setsar=1,fps=30,format=yuv420p,settb=AVTB[v$i]',
+        );
+        filterParts.add('anullsrc=r=44100:cl=stereo:d=$effDurSec[a$i]');
+      }
+    } else {
+      final safeSpeed = c.speed
+          .clamp(kStudioMinSpeed, kStudioMaxSpeed)
+          .toDouble();
+      final speedActive = (safeSpeed - 1.0).abs() > 1e-3;
+      final vPtsPrefix = speedActive
+          ? 'setpts=(PTS-STARTPTS)/${safeSpeed.toStringAsFixed(4)},'
+          : '';
+      filterParts.add(
+        '[$i:v]${vPtsPrefix}scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease,'
+        'pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:black,'
+        'setsar=1,fps=30,format=yuv420p,settb=AVTB[v$i]',
+      );
+      if (c.hasAudio) {
+        final atempoPart = speedActive ? '${buildAtempoChain(safeSpeed)},' : '';
+        filterParts.add(
+          '[$i:a]${atempoPart}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,'
+          'apad=whole_dur=$effDurSec,atrim=0:$effDurSec,asetpts=PTS-STARTPTS[a$i]',
+        );
+      } else {
+        filterParts.add('anullsrc=r=44100:cl=stereo:d=$effDurSec[a$i]');
+      }
+    }
+  }
+
+  final validProject = StudioProject(
+    id: project.id,
+    name: project.name,
+    aspectRatio: project.aspectRatio,
+    updatedAtMs: project.updatedAtMs,
+    clips: List.unmodifiable(clips),
+  );
+
+  var vCur = 'v0';
+  var aCur = 'a0';
+  var runningSec = clips.first.effectiveDurationMs / 1000.0;
+  for (var i = 1; i < clips.length; i++) {
+    final prevClip = clips[i - 1];
+    final clipEffSec = clips[i].effectiveDurationMs / 1000.0;
+    final transMs = validProject.effectiveTransitionMs(i - 1);
+    final xfadeName = prevClip.transition.ffmpegXfadeName;
+    final nextV = 'vj$i';
+    final nextA = 'aj$i';
+
+    if (transMs > 0 && xfadeName != null) {
+      final dSec = transMs / 1000.0;
+      final offsetSec = math.max(0.0, runningSec - dSec);
+      final dStr = dSec.toStringAsFixed(3);
+      final oStr = offsetSec.toStringAsFixed(3);
+      filterParts.add(
+        '[$vCur][v$i]xfade=transition=$xfadeName:duration=$dStr:offset=$oStr[$nextV]',
+      );
+      filterParts.add('[$aCur][a$i]acrossfade=d=$dStr:c1=tri:c2=tri[$nextA]');
+      runningSec = offsetSec + clipEffSec;
+    } else {
+      filterParts.add(
+        '[$vCur][$aCur][v$i][a$i]concat=n=2:v=1:a=1[$nextV][$nextA]',
+      );
+      runningSec += clipEffSec;
+    }
+    vCur = nextV;
+    aCur = nextA;
+  }
+
+  args.addAll([
+    '-filter_complex',
+    filterParts.join(';'),
+    '-map',
+    '[$vCur]',
+    '-map',
+    '[$aCur]',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '22',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    '-movflags',
+    '+faststart',
+    outputPath,
+  ]);
+  return args;
+}
+
+/// Mesin ekspor gabungan multi-klip (`F13e-1-tsf` / `F13e-2-tsf`):
 /// 1. **Jalur cepat (Media3 Transformer `EditedMediaItemSequence`)** saat
-///    rasio proyek `Asli` dan semua klip memiliki status audio seragam.
-/// 2. **Fallback universal (FFmpegKit `filter_complex` concat)** saat rasio
-///    kustom, campuran klip ber-audio & bisu (otomatis sisipkan `anullsrc`),
-///    atau bila Media3 gagal.
+///    rasio proyek `Asli`, semua klip memiliki status audio seragam, tanpa
+///    transisi, dan tanpa perubahan kecepatan.
+/// 2. **Fallback universal (FFmpegKit `filter_complex`)** untuk rasio kustom,
+///    campuran klip ber-audio & bisu (`anullsrc`), transisi (`xfade`), serta
+///    kecepatan konstan / *speed curve*.
 abstract final class StudioExporter {
   static const _channel = MethodChannel('galliera/studio_export');
 
@@ -194,8 +375,18 @@ abstract final class StudioExporter {
       final allSameAudio = validClips.every(
         (c) => c.hasAudio == validClips.first.hasAudio,
       );
+      final validProject = StudioProject(
+        id: project.id,
+        name: project.name,
+        aspectRatio: project.aspectRatio,
+        updatedAtMs: project.updatedAtMs,
+        clips: List.unmodifiable(validClips),
+      );
       final canTryMedia3 =
-          project.aspectRatio == StudioAspectRatio.original && allSameAudio;
+          project.aspectRatio == StudioAspectRatio.original &&
+          allSameAudio &&
+          !validProject.hasAnyTransition &&
+          !validProject.hasAnySpeedEffect;
 
       String? engineUsed;
       var ok = false;
@@ -225,7 +416,13 @@ abstract final class StudioExporter {
         if (await outFile.exists()) await outFile.delete();
         job.progress.value = 0.0;
         job.stageLabel.value = 'Menyelaraskan klip & mengekspor…';
-        ok = await _runFfmpegConcat(job, validClips, outputPath, dims);
+        ok = await _runFfmpegConcat(
+          job,
+          validProject,
+          validClips,
+          outputPath,
+          dims,
+        );
         if (job.isCancelled) {
           return const StudioExportOutcome(
             status: StudioExportStatus.cancelled,
@@ -318,66 +515,18 @@ abstract final class StudioExporter {
 
   static Future<bool> _runFfmpegConcat(
     StudioExportJob job,
+    StudioProject project,
     List<StudioClipItem> clips,
     String outputPath,
     ({int width, int height}) dims,
   ) async {
-    var totalMs = 0;
-    for (final c in clips) {
-      totalMs += c.trimmedDurationMs;
-    }
-
-    final args = <String>['-y', '-v', 'error'];
-    final filterParts = <String>[];
-    final concatInputs = StringBuffer();
-
-    for (var i = 0; i < clips.length; i++) {
-      final c = clips[i];
-      final startSec = (c.trimStartMs / 1000.0).toStringAsFixed(3);
-      final durSec = (c.trimmedDurationMs / 1000.0).toStringAsFixed(3);
-      args.addAll(['-ss', startSec, '-t', durSec, '-i', c.path]);
-
-      filterParts.add(
-        '[$i:v]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease,'
-        'pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:black,'
-        'setsar=1,fps=30,format=yuv420p[v$i]',
-      );
-      if (c.hasAudio) {
-        filterParts.add(
-          '[$i:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,'
-          'apad=whole_dur=$durSec[a$i]',
-        );
-      } else {
-        filterParts.add('anullsrc=r=44100:cl=stereo:d=$durSec[a$i]');
-      }
-      concatInputs.write('[v$i][a$i]');
-    }
-
-    filterParts.add(
-      '${concatInputs}concat=n=${clips.length}:v=1:a=1[outv][outa]',
+    final totalMs = project.totalDurationMs;
+    final args = buildStudioFfmpegArgs(
+      project: project,
+      clips: clips,
+      outputPath: outputPath,
+      dims: dims,
     );
-
-    args.addAll([
-      '-filter_complex',
-      filterParts.join(';'),
-      '-map',
-      '[outv]',
-      '-map',
-      '[outa]',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '22',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '128k',
-      '-movflags',
-      '+faststart',
-      outputPath,
-    ]);
 
     final completer = Completer<bool>();
     final session = await FFmpegKit.executeWithArgumentsAsync(
