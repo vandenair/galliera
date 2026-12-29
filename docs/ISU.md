@@ -160,6 +160,27 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **Usulan:** rancang ulang bersama review R (mis. trimmer bisa di-zoom
   untuk video panjang, scrub langsung di preview, alur simpan → kirim).
 
+### ISU-023 — Pratinjau slider Bayangan & Ketajaman di Editor Foto tampak tidak berefek
+
+- **Jenis:** Fungsi / Alur · **Status:** Terbuka (target: QA & UI/UX Polish pra-refaktor Editor Foto/Video) · **Prioritas:** sedang
+- **Gejala (uji HP 29 Des 2026, `F13c-tsf`):** menggeser slider **Bayangan** dan **Ketajaman** di tab *Atur* Editor Foto terasa tidak menghasilkan perubahan yang jelas pada pratinjau layar.
+- **Penyebab (dugaan):** pratinjau piksel saat ini mengandalkan decode ulang `ui.instantiateImageCodec(..., targetWidth: 720)` + `Isolate.run` dengan throttle `90 ms`, serta bobot *unsharp mask* 3×3 di resolusi kecil 720 px terlalu halus dibanding hasil ekspor penuh (`PhotoRenderHandler.kt`).
+- **Usulan:** selaraskan pemetaan pratinjau *real-time* (atau *shader*/LUT ringan & kalibrasi *sharpen radius/amount* untuk skala preview) sekaligus evaluasi ulang alur tab *Atur* bersama referensi editor foto pemilik.
+
+### ISU-024 — Pratinjau Mosaik di Editor Foto masih tampak seperti overlay kuas/kotak pola
+
+- **Jenis:** Alur / Tampilan · **Status:** Terbuka (target: QA & UI/UX Polish pra-refaktor Editor Foto/Video) · **Prioritas:** sedang
+- **Gejala (uji HP 29 Des 2026, `F13c-tsf`):** pada mode **Mosaik**, pratinjau di layar terasa seperti menggambar kuas/kotak pola di atas gambar alih-alih memburamkan/mem-pikselasi piksel asli foto.
+- **Penyebab:** lapisan pratinjau `PhotoAdvancedOverlay` masih memakai `BackdropFilter` blur + `_PixelGridOverlayPainter` semi-transparan sebagai aproksimasi, belum memakai *true pixelate* dari piksel foto asli seperti yang sudah diterapkan di ekspor native `PhotoRenderHandler.kt`.
+- **Usulan:** render bitmap *pixelate* asli (downscale + nearest-neighbor upscale sekali per kekuatan) pada pratinjau lalu *clip* ke path goresan/kotak sehingga tampilan layar 1:1 dengan hasil ekspor.
+
+### ISU-025 — Coretan di Editor Foto: sentuhan pertama jadi titik, sentuhan kedua baru mulus
+
+- **Jenis:** Fungsi / Alur · **Status:** Terbuka (target: QA & UI/UX Polish pra-refaktor Editor Foto/Video) · **Prioritas:** sedang
+- **Gejala (uji HP 29 Des 2026, `F13c-tsf`):** saat menggambar **Coretan**, sentuhan pertama hanya menghasilkan titik meski jari digerakkan; baru pada sentuhan kedua garis tergambar mulus.
+- **Penyebab (dugaan):** bentrok *gesture arena* / *rebuild* pada sentuhan pertama saat `GestureDetector` menggambar aktif di dalam `PhotoAdvancedOverlay`, sehingga `onPanCancel` sempat memutus goresan pertama sebelum `onPanUpdate` berjalan.
+- **Usulan:** isolasi state goresan aktif ke `ValueNotifier` / `Listener` pointer mentah (bebas arena & tanpa *rebuild* parent `PhotoEditorPage` di awal drag) agar goresan pertama langsung mulus 100%.
+
 ## Selesai
 
 ### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori

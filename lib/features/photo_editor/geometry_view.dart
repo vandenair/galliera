@@ -18,6 +18,7 @@ class GeometryFrame extends StatelessWidget {
     required this.geometry,
     required this.scale,
     this.matrix,
+    this.imageOverride,
   });
 
   final ImageProvider image;
@@ -27,17 +28,20 @@ class GeometryFrame extends StatelessWidget {
   final PhotoGeometry geometry;
   final double scale;
   final List<double>? matrix;
+  final Widget? imageOverride;
 
   @override
   Widget build(BuildContext context) {
     final frame = geometry.frameOf(base);
     final cover = PhotoGeometry.coverScale(frame, geometry.angle);
-    Widget photo = Image(
-      image: image,
-      fit: BoxFit.fill,
-      gaplessPlayback: true,
-      filterQuality: FilterQuality.medium,
-    );
+    Widget photo =
+        imageOverride ??
+        Image(
+          image: image,
+          fit: BoxFit.fill,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+        );
     final m = matrix;
     if (m != null && !ColorMatrixMath.isIdentity(m)) {
       photo = ColorFiltered(colorFilter: ColorFilter.matrix(m), child: photo);
@@ -79,12 +83,14 @@ class CroppedPhoto extends StatelessWidget {
     required this.base,
     required this.geometry,
     this.matrix,
+    this.imageOverride,
   });
 
   final ImageProvider image;
   final Size base;
   final PhotoGeometry geometry;
   final List<double>? matrix;
+  final Widget? imageOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +119,7 @@ class CroppedPhoto extends StatelessWidget {
                     geometry: geometry,
                     scale: k,
                     matrix: matrix,
+                    imageOverride: imageOverride,
                   ),
                 ),
               ],

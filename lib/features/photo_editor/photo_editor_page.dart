@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,9 +14,34 @@ import '../../data/media_edit.dart';
 import '../../data/media_saver.dart';
 import '../../data/original_backup_store.dart';
 import '../../editor/color_filters.dart';
+import '../../editor/photo_advanced_models.dart';
 import '../../editor/photo_edit_state.dart';
+import '../../editor/photo_pixel_ops.dart';
 import '../../editor/services/photo_renderer.dart';
 import 'geometry_view.dart';
+import 'widgets/photo_advanced_overlay.dart';
+
+/// Fungsi *top-level* untuk `Isolate.run` (pratinjau cepat Sorotan/Bayangan/Ketajaman).
+Uint8List _processPreviewPixelsIsolate(
+  ({
+    Uint8List rgba,
+    int width,
+    int height,
+    double highlights,
+    double shadows,
+    double sharpen,
+  })
+  args,
+) {
+  return applyAdvancedPixelsRgba(
+    args.rgba,
+    args.width,
+    args.height,
+    highlights: args.highlights,
+    shadows: args.shadows,
+    sharpen: args.sharpen,
+  );
+}
 
 /// Hasil editor foto.
 sealed class PhotoEditorResult {
@@ -33,8 +60,8 @@ class PhotoOverwritten extends PhotoEditorResult {
   const PhotoOverwritten();
 }
 
-/// Tab alat editor foto.
-enum _EditorTab { crop, filter, adjust }
+/// Tab alat editor foto (`F5a` + `F13c-tsf`).
+enum _EditorTab { crop, filter, adjust, mosaic, doodle, text, frame }
 
 /// Editor foto (Fase 5a) — ruang kerja inti: pratinjau di atas, panel alat,
 /// tab alat di bawah: Potong & Putar, Filter, Atur. Simpan = salinan.
@@ -65,6 +92,27 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
 
   _EditorTab _tab = _EditorTab.filter;
   AdjustTool _tool = AdjustTool.brightness;
+
+  // --- F13c-tsf: State alat lanjutan & pratinjau piksel throttled ---
+  MosaicStyle _mosaicStyle = MosaicStyle.pixelate;
+  MosaicShape _mosaicShape = MosaicShape.brush;
+  double _mosaicRadiusNorm = 0.045;
+  double _mosaicStrength = 0.65;
+
+  int _doodleColor = kEditorPaletteColors[2]; // Merah kontras default
+  double _doodleWidthNorm = 0.012;
+
+  String? _selectedTextId;
+  int _nextTextSeq = 1;
+
+  Uint8List? _basePreviewRgba;
+  int _basePreviewW = 0;
+  int _basePreviewH = 0;
+  ui.Image? _advPreviewImage;
+  Timer? _advPreviewTimer;
+  int _advPreviewGen = 0;
+  String? _lastAdvPixelKey;
+  bool _loadingBaseRgba = false;
 
   /// Tekan lama pratinjau / tombol bandingkan = lihat foto asli.
   bool _comparing = false;
@@ -113,7 +161,104 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   @override
   void initState() {
     super.initState();
+    _history.addListener(_onHistoryForAdvancedPreview);
     unawaited(_resolveAssetFile());
+  }
+
+  void _onHistoryForAdvancedPreview() {
+    final edit = _edit;
+    if (!edit.hasAdvancedPixels) {
+      _advPreviewTimer?.cancel();
+      _lastAdvPixelKey = null;
+      if (_advPreviewImage != null) {
+        final old = _advPreviewImage;
+        _advPreviewImage = null;
+        old?.dispose();
+        if (mounted) setState(() {});
+      }
+      return;
+    }
+    final h = edit.valueOf(AdjustTool.highlights);
+    final s = edit.valueOf(AdjustTool.shadows);
+    final sh = edit.valueOf(AdjustTool.sharpen);
+    final key = '${h.round()}|${s.round()}|${sh.round()}';
+    if (key == _lastAdvPixelKey) return;
+    _lastAdvPixelKey = key;
+    _advPreviewTimer?.cancel();
+    _advPreviewTimer = Timer(
+      const Duration(milliseconds: 90),
+      () => unawaited(_renderAdvancedPreview(h, s, sh)),
+    );
+  }
+
+  Future<bool> _ensureBasePreviewRgba() async {
+    if (_basePreviewRgba != null) return true;
+    if (_loadingBaseRgba) return false;
+    final file = _resolvedFile;
+    if (file == null || !file.existsSync()) return false;
+    _loadingBaseRgba = true;
+    try {
+      final bytes = await file.readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 720);
+      final frameInfo = await codec.getNextFrame();
+      final img = frameInfo.image;
+      final byteData = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (byteData == null) {
+        img.dispose();
+        return false;
+      }
+      _basePreviewRgba = byteData.buffer.asUint8List();
+      _basePreviewW = img.width;
+      _basePreviewH = img.height;
+      img.dispose();
+      codec.dispose();
+      return true;
+    } catch (e) {
+      debugPrint('[Editor foto] decode RGBA preview gagal: $e');
+      return false;
+    } finally {
+      _loadingBaseRgba = false;
+    }
+  }
+
+  Future<void> _renderAdvancedPreview(
+    double highlights,
+    double shadows,
+    double sharpen,
+  ) async {
+    final gen = ++_advPreviewGen;
+    final ready = await _ensureBasePreviewRgba();
+    if (!ready || !mounted || gen != _advPreviewGen) return;
+    final base = _basePreviewRgba!;
+    final w = _basePreviewW;
+    final h = _basePreviewH;
+    final out = await Isolate.run(
+      () => _processPreviewPixelsIsolate((
+        rgba: base,
+        width: w,
+        height: h,
+        highlights: highlights,
+        shadows: shadows,
+        sharpen: sharpen,
+      )),
+    );
+    if (!mounted || gen != _advPreviewGen) return;
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      out,
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    final decoded = await completer.future;
+    if (!mounted || gen != _advPreviewGen) {
+      decoded.dispose();
+      return;
+    }
+    final old = _advPreviewImage;
+    setState(() => _advPreviewImage = decoded);
+    old?.dispose();
   }
 
   Future<void> _resolveAssetFile() async {
@@ -168,6 +313,10 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
 
   @override
   void dispose() {
+    _history.removeListener(_onHistoryForAdvancedPreview);
+    _advPreviewTimer?.cancel();
+    _advPreviewImage?.dispose();
+    _advPreviewImage = null;
     final activeJob = _job;
     _job = null;
     if (activeJob != null) {
@@ -195,6 +344,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       assetId: widget.asset.id,
       matrix: _edit.matrix,
       geometry: _edit.geometry.isIdentity ? null : _edit.geometry.toArgs(),
+      advanced: _edit.advancedRenderArgs(),
     );
     setState(() => _job = job);
 
@@ -267,6 +417,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       assetId: asset.id,
       matrix: _edit.matrix,
       geometry: _edit.geometry.isIdentity ? null : _edit.geometry.toArgs(),
+      advanced: _edit.advancedRenderArgs(),
       format: format,
     );
     setState(() => _job = job);
@@ -480,12 +631,16 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                   IconButton(
                     tooltip: 'Urungkan',
                     icon: const Icon(Symbols.undo_rounded),
-                    onPressed: _busy || !_history.canUndo ? null : _history.undo,
+                    onPressed: _busy || !_history.canUndo
+                        ? null
+                        : _history.undo,
                   ),
                   IconButton(
                     tooltip: 'Ulangi',
                     icon: const Icon(Symbols.redo_rounded),
-                    onPressed: _busy || !_history.canRedo ? null : _history.redo,
+                    onPressed: _busy || !_history.canRedo
+                        ? null
+                        : _history.redo,
                   ),
                   PopupMenuButton<String>(
                     tooltip: 'Lainnya',
@@ -599,12 +754,26 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       );
     }
 
-    final cropping = _tab == _EditorTab.crop && !_busy;
     return RepaintBoundary(
       child: ListenableBuilder(
         listenable: _history,
         builder: (context, _) {
           final edit = _edit;
+          final cropping = _tab == _EditorTab.crop && !_busy;
+          final canvasMode = switch (_tab) {
+            _EditorTab.mosaic => AdvancedCanvasMode.mosaic,
+            _EditorTab.doodle => AdvancedCanvasMode.doodle,
+            _EditorTab.text => AdvancedCanvasMode.text,
+            _ => AdvancedCanvasMode.none,
+          };
+          final advOverride =
+              (edit.hasAdvancedPixels && _advPreviewImage != null)
+              ? RawImage(
+                  image: _advPreviewImage,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.medium,
+                )
+              : null;
           final Widget photo;
           if (_comparing) {
             photo = Image(
@@ -622,12 +791,56 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
               onChangeEnd: (g) => _history.commit(_edit.withGeometry(g)),
             );
           } else {
-            photo = CroppedPhoto(
+            final frameSize = edit.geometry.frameOf(_baseSize);
+            final cropW = frameSize.width * edit.geometry.crop.width;
+            final cropH = frameSize.height * edit.geometry.crop.height;
+            final croppedAspect = cropH > 0 ? cropW / cropH : 1.0;
+            final croppedWidget = CroppedPhoto(
               image: image,
               base: _baseSize,
               geometry: edit.geometry,
               matrix: edit.matrix,
+              imageOverride: advOverride,
             );
+            photo =
+                (edit.hasOverlaysOrFrame ||
+                    canvasMode != AdvancedCanvasMode.none)
+                ? PhotoAdvancedOverlay(
+                    mode: canvasMode,
+                    photoChild: croppedWidget,
+                    mosaicStrokes: edit.mosaicStrokes,
+                    doodleStrokes: edit.doodleStrokes,
+                    textLayers: edit.textLayers,
+                    frame: edit.frame,
+                    photoAspectRatio: croppedAspect,
+                    mosaicStyle: _mosaicStyle,
+                    mosaicShape: _mosaicShape,
+                    mosaicRadiusNorm: _mosaicRadiusNorm,
+                    mosaicStrength: _mosaicStrength,
+                    doodleColorValue: _doodleColor,
+                    doodleWidthNorm: _doodleWidthNorm,
+                    selectedTextId: _selectedTextId,
+                    onMosaicCommit: (s) {
+                      HapticFeedback.selectionClick();
+                      _history.commit(_edit.withMosaicAdded(s));
+                    },
+                    onDoodleCommit: (s) {
+                      _history.commit(_edit.withDoodleAdded(s));
+                    },
+                    onSelectText: (id) => setState(() => _selectedTextId = id),
+                    onEditText: _showTextEditorDialog,
+                    onUpdateText: (updated) {
+                      _history.commit(_edit.withTextUpdated(updated));
+                    },
+                    onDeleteText: (id) {
+                      HapticFeedback.lightImpact();
+                      setState(() {
+                        if (_selectedTextId == id) _selectedTextId = null;
+                      });
+                      _history.commit(_edit.withTextRemoved(id));
+                    },
+                  )
+                : croppedWidget;
           }
 
           return Semantics(
@@ -635,17 +848,20 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                 ? 'Kotak potong. Geser sudut untuk mengubah ukuran'
                 : 'Pratinjau. Tekan lama untuk melihat foto asli',
             child: GestureDetector(
-              // Di tab Potong, geser = kotak potong (tanpa bandingkan).
-              onLongPressStart: cropping
+              // Nonaktifkan tahan-bandingkan saat menggambar / potong / atur teks.
+              onLongPressStart:
+                  (cropping || canvasMode != AdvancedCanvasMode.none)
                   ? null
                   : (_) {
                       HapticFeedback.lightImpact();
                       setState(() => _comparing = true);
                     },
-              onLongPressEnd: cropping
+              onLongPressEnd:
+                  (cropping || canvasMode != AdvancedCanvasMode.none)
                   ? null
                   : (_) => setState(() => _comparing = false),
-              onLongPressCancel: cropping
+              onLongPressCancel:
+                  (cropping || canvasMode != AdvancedCanvasMode.none)
                   ? null
                   : () => setState(() => _comparing = false),
               child: Stack(
@@ -726,40 +942,97 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   }
 
   Widget _buildTabs(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return NavigationBar(
-      backgroundColor: scheme.surfaceContainerLow,
-      height: 64,
-      selectedIndex: _tab.index,
-      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      onDestinationSelected: _busy
-          ? null
-          : (i) => setState(() => _tab = _EditorTab.values[i]),
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Symbols.crop_rotate_rounded, weight: 500),
-          selectedIcon: Icon(
-            Symbols.crop_rotate_rounded,
-            fill: 1,
-            weight: 600,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    const items = [
+      (_EditorTab.crop, Symbols.crop_rotate_rounded, 'Potong'),
+      (_EditorTab.filter, Symbols.photo_filter_rounded, 'Filter'),
+      (_EditorTab.adjust, Symbols.tune_rounded, 'Atur'),
+      (_EditorTab.mosaic, Symbols.blur_on_rounded, 'Mosaik'),
+      (_EditorTab.doodle, Symbols.draw_rounded, 'Coretan'),
+      (_EditorTab.text, Symbols.title_rounded, 'Teks'),
+      (_EditorTab.frame, Symbols.filter_frames_rounded, 'Bingkai'),
+    ];
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: SizedBox(
+        height: 64,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          child: Row(
+            children: [
+              for (final entry in items)
+                Builder(
+                  builder: (context) {
+                    final selected = _tab == entry.$1;
+                    final fg = selected
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant;
+                    return Semantics(
+                      button: true,
+                      selected: selected,
+                      label: entry.$3,
+                      excludeSemantics: true,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: _busy
+                            ? null
+                            : () => setState(() {
+                                _tab = entry.$1;
+                                if (_tab != _EditorTab.text) {
+                                  _selectedTextId = null;
+                                }
+                              }),
+                        child: SizedBox(
+                          width: 68,
+                          height: 60,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? scheme.primaryContainer
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Icon(
+                                  entry.$2,
+                                  size: 21,
+                                  fill: selected ? 1 : 0,
+                                  weight: selected ? 600 : 500,
+                                  color: selected
+                                      ? scheme.onPrimaryContainer
+                                      : fg,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                entry.$3,
+                                maxLines: 1,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: fg,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+            ],
           ),
-          label: 'Potong & Putar',
         ),
-        NavigationDestination(
-          icon: Icon(Symbols.photo_filter_rounded, weight: 500),
-          selectedIcon: Icon(
-            Symbols.photo_filter_rounded,
-            fill: 1,
-            weight: 600,
-          ),
-          label: 'Filter',
-        ),
-        NavigationDestination(
-          icon: Icon(Symbols.tune_rounded, weight: 500),
-          selectedIcon: Icon(Symbols.tune_rounded, fill: 1, weight: 600),
-          label: 'Atur',
-        ),
-      ],
+      ),
     );
   }
 
@@ -771,6 +1044,10 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
         _EditorTab.filter => _buildFilterPanel(context),
         _EditorTab.adjust => _buildAdjustPanel(context),
         _EditorTab.crop => _buildCropPanel(context),
+        _EditorTab.mosaic => _buildMosaicPanel(context),
+        _EditorTab.doodle => _buildDoodlePanel(context),
+        _EditorTab.text => _buildTextPanel(context),
+        _EditorTab.frame => _buildFramePanel(context),
       },
     );
   }
@@ -969,6 +1246,10 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
     AdjustTool.contrast => Symbols.contrast_rounded,
     AdjustTool.saturation => Symbols.water_drop_rounded,
     AdjustTool.warmth => Symbols.thermostat_rounded,
+    AdjustTool.highlights => Symbols.wb_sunny_rounded,
+    AdjustTool.shadows => Symbols.dark_mode_rounded,
+    AdjustTool.sharpen => Symbols.details_rounded,
+    AdjustTool.tint => Symbols.palette_rounded,
   };
 
   Widget _buildAdjustPanel(BuildContext context) {
@@ -1086,10 +1367,10 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                   // Ketuk dua kali slider = kembali ke 0.
                   onDoubleTap: () => _resetTool(_tool),
                   child: Slider(
-                    value: value,
-                    min: -100,
-                    max: 100,
-                    divisions: 200,
+                    value: value.clamp(_tool.min, _tool.max),
+                    min: _tool.min,
+                    max: _tool.max,
+                    divisions: (_tool.max - _tool.min).round(),
                     label: _signed(value),
                     semanticFormatterCallback: (v) =>
                         '${_tool.label} ${_signed(v)}',
@@ -1151,6 +1432,555 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   static String _signed(double v) {
     final n = v.round();
     return n > 0 ? '+$n' : '$n';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Panel Alat Lanjutan (`F13c-tsf`): Mosaik, Coretan, Teks, Bingkai
+  // ---------------------------------------------------------------------------
+
+  Widget _buildMosaicPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final edit = _edit;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      child: Column(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final st in MosaicStyle.values) ...[
+                  ChoiceChip(
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    label: Text(st.label),
+                    selected: _mosaicStyle == st,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _mosaicStyle = st),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                const SizedBox(width: 4),
+                for (final sh in MosaicShape.values) ...[
+                  ChoiceChip(
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    label: Text(sh.label),
+                    selected: _mosaicShape == sh,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _mosaicShape = sh),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                IconButton(
+                  tooltip: 'Hapus goresan terakhir',
+                  constraints: const BoxConstraints.tightFor(
+                    width: 48,
+                    height: 48,
+                  ),
+                  icon: const Icon(Symbols.undo_rounded, size: 20),
+                  onPressed: edit.mosaicStrokes.isEmpty
+                      ? null
+                      : () => _history.commit(edit.withLastMosaicRemoved()),
+                ),
+                IconButton(
+                  tooltip: 'Bersihkan semua sensor',
+                  constraints: const BoxConstraints.tightFor(
+                    width: 48,
+                    height: 48,
+                  ),
+                  icon: const Icon(Symbols.delete_sweep_rounded, size: 20),
+                  onPressed: edit.mosaicStrokes.isEmpty
+                      ? null
+                      : () => _history.commit(edit.withMosaicsCleared()),
+                ),
+              ],
+            ),
+          ),
+          if (_mosaicShape == MosaicShape.brush)
+            Row(
+              children: [
+                SizedBox(
+                  width: 64,
+                  child: Text('Ukuran', style: theme.textTheme.labelMedium),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _mosaicRadiusNorm,
+                    min: 0.018,
+                    max: 0.11,
+                    onChanged: (v) => setState(() => _mosaicRadiusNorm = v),
+                  ),
+                ),
+              ],
+            ),
+          Row(
+            children: [
+              SizedBox(
+                width: 64,
+                child: Text('Kuat', style: theme.textTheme.labelMedium),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _mosaicStrength,
+                  min: 0.25,
+                  max: 1.0,
+                  onChanged: (v) => setState(() => _mosaicStrength = v),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDoodlePanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final edit = _edit;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final c in kEditorPaletteColors)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Semantics(
+                            button: true,
+                            selected: _doodleColor == c,
+                            label: 'Pilih warna coretan',
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => setState(() => _doodleColor = c),
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: _doodleColor == c
+                                        ? theme.colorScheme.primary
+                                        : Colors.white24,
+                                    width: _doodleColor == c ? 2.5 : 1,
+                                  ),
+                                ),
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: Color(c),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Hapus goresan terakhir',
+                constraints: const BoxConstraints.tightFor(
+                  width: 48,
+                  height: 48,
+                ),
+                icon: const Icon(Symbols.undo_rounded, size: 20),
+                onPressed: edit.doodleStrokes.isEmpty
+                    ? null
+                    : () => _history.commit(edit.withLastDoodleRemoved()),
+              ),
+              IconButton(
+                tooltip: 'Bersihkan coretan',
+                constraints: const BoxConstraints.tightFor(
+                  width: 48,
+                  height: 48,
+                ),
+                icon: const Icon(Symbols.delete_sweep_rounded, size: 20),
+                onPressed: edit.doodleStrokes.isEmpty
+                    ? null
+                    : () => _history.commit(edit.withDoodlesCleared()),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              SizedBox(
+                width: 64,
+                child: Text('Tebal', style: theme.textTheme.labelMedium),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _doodleWidthNorm,
+                  min: 0.005,
+                  max: 0.036,
+                  onChanged: (v) => setState(() => _doodleWidthNorm = v),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTextPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final edit = _edit;
+    final selected = _selectedTextId == null
+        ? null
+        : edit.textLayers.where((l) => l.id == _selectedTextId).firstOrNull;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () => _showTextEditorDialog(null),
+                icon: const Icon(Symbols.add_rounded, size: 18),
+                label: const Text('Tambah teks'),
+              ),
+              const SizedBox(width: 8),
+              if (selected != null) ...[
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () => _showTextEditorDialog(selected),
+                  icon: const Icon(Symbols.edit_rounded, size: 18),
+                  label: const Text('Edit'),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Hapus teks',
+                  constraints: const BoxConstraints.tightFor(
+                    width: 48,
+                    height: 48,
+                  ),
+                  icon: Icon(
+                    Symbols.delete_rounded,
+                    color: theme.colorScheme.error,
+                  ),
+                  onPressed: () {
+                    setState(() => _selectedTextId = null);
+                    _history.commit(edit.withTextRemoved(selected.id));
+                  },
+                ),
+              ] else
+                Expanded(
+                  child: Text(
+                    edit.textLayers.isEmpty
+                        ? 'Ketuk "Tambah teks" lalu geser & cubit di foto'
+                        : 'Ketuk teks di foto untuk menggeser atau mengedit',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (selected != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                SizedBox(
+                  width: 54,
+                  child: Text('Skala', style: theme.textTheme.labelMedium),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: selected.scale,
+                    min: 0.4,
+                    max: 3.5,
+                    onChanged: (v) => _history.preview(
+                      edit.withTextUpdated(selected.copyWith(scale: v)),
+                    ),
+                    onChangeEnd: (v) => _history.commit(
+                      edit.withTextUpdated(selected.copyWith(scale: v)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showTextEditorDialog(PhotoTextLayer? existing) async {
+    final textController = TextEditingController(text: existing?.text ?? '');
+    var colorVal = existing?.colorValue ?? 0xFFFFFFFF;
+    var badgeStyle = existing?.badgeStyle ?? TextBadgeStyle.darkPill;
+
+    final result = await showDialog<PhotoTextLayer>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final theme = Theme.of(ctx);
+          return AlertDialog(
+            title: Text(existing == null ? 'Tambah teks' : 'Edit teks'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: textController,
+                    autofocus: true,
+                    maxLines: 3,
+                    minLines: 1,
+                    decoration: const InputDecoration(
+                      hintText: 'Tulis label atau keterangan…',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text('Gaya latar', style: theme.textTheme.labelMedium),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final st in TextBadgeStyle.values)
+                        ChoiceChip(
+                          label: Text(st.label),
+                          selected: badgeStyle == st,
+                          showCheckmark: false,
+                          onSelected: (_) =>
+                              setDialogState(() => badgeStyle = st),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text('Warna teks', style: theme.textTheme.labelMedium),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final c in kEditorPaletteColors)
+                        InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => setDialogState(() => colorVal = c),
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colorVal == c
+                                    ? theme.colorScheme.primary
+                                    : Colors.white24,
+                                width: colorVal == c ? 2.5 : 1,
+                              ),
+                            ),
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: Color(c),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final trimmed = textController.text.trim();
+                  if (trimmed.isEmpty) {
+                    Navigator.pop(dialogCtx);
+                    return;
+                  }
+                  final layer = existing != null
+                      ? existing.copyWith(
+                          text: trimmed,
+                          colorValue: colorVal,
+                          badgeStyle: badgeStyle,
+                        )
+                      : PhotoTextLayer(
+                          id: 'txt_${_nextTextSeq++}',
+                          text: trimmed,
+                          colorValue: colorVal,
+                          badgeStyle: badgeStyle,
+                        );
+                  Navigator.pop(dialogCtx, layer);
+                },
+                child: const Text('Terapkan'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    textController.dispose();
+    if (result == null || !mounted) return;
+    setState(() => _selectedTextId = result.id);
+    _history.commit(
+      existing == null
+          ? _edit.withTextAdded(result)
+          : _edit.withTextUpdated(result),
+    );
+  }
+
+  Widget _buildFramePanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final frame = _edit.frame;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      child: Column(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  label: const Text('Tanpa'),
+                  selected: !frame.enabled,
+                  showCheckmark: false,
+                  onSelected: (_) =>
+                      _history.commit(_edit.withFrame(PhotoFrameConfig.none)),
+                ),
+                const SizedBox(width: 8),
+                for (final preset in kFrameColorPresets)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Semantics(
+                      button: true,
+                      selected:
+                          frame.enabled &&
+                          frame.colorValue == preset.colorValue,
+                      label: preset.label,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => _history.commit(
+                          _edit.withFrame(
+                            frame.copyWith(
+                              enabled: true,
+                              colorValue: preset.colorValue,
+                            ),
+                          ),
+                        ),
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color:
+                                  frame.enabled &&
+                                      frame.colorValue == preset.colorValue
+                                  ? theme.colorScheme.primary
+                                  : Colors.white24,
+                              width:
+                                  frame.enabled &&
+                                      frame.colorValue == preset.colorValue
+                                  ? 2.5
+                                  : 1,
+                            ),
+                          ),
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: Color(preset.colorValue),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final aspect in FrameAspect.values) ...[
+                  ChoiceChip(
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    label: Text(aspect.label),
+                    selected: frame.aspect == aspect,
+                    showCheckmark: false,
+                    onSelected: (_) => _history.commit(
+                      _edit.withFrame(
+                        frame.copyWith(enabled: true, aspect: aspect),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ],
+            ),
+          ),
+          if (frame.enabled)
+            Row(
+              children: [
+                SizedBox(
+                  width: 54,
+                  child: Text('Tebal', style: theme.textTheme.labelMedium),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: frame.thickness,
+                    min: 0.0,
+                    max: 0.18,
+                    onChanged: (v) => _history.preview(
+                      _edit.withFrame(frame.copyWith(thickness: v)),
+                    ),
+                    onChangeEnd: (v) => _history.commit(
+                      _edit.withFrame(frame.copyWith(thickness: v)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
   }
 
   /// Progres + Batal saat menyimpan (menggantikan panel alat).

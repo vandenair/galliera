@@ -22,7 +22,8 @@ enum PhotoFormat {
   static PhotoFormat? overwritable(String? mime, String? title) {
     final m = mime?.toLowerCase() ?? '';
     final name = title?.toLowerCase() ?? '';
-    if (m == 'image/jpeg' || (m.isEmpty && RegExp(r'\.jpe?g$').hasMatch(name))) {
+    if (m == 'image/jpeg' ||
+        (m.isEmpty && RegExp(r'\.jpe?g$').hasMatch(name))) {
       return jpeg;
     }
     if (m == 'image/png' || (m.isEmpty && name.endsWith('.png'))) return png;
@@ -64,10 +65,11 @@ abstract final class PhotoRenderer {
     required String assetId,
     required List<double> matrix,
     Map<String, Object>? geometry,
+    Map<String, Object>? advanced,
     PhotoFormat format = PhotoFormat.jpeg,
   }) {
     final job = PhotoRenderJob._();
-    job.result = _run(job, assetId, matrix, geometry, format);
+    job.result = _run(job, assetId, matrix, geometry, advanced, format);
     return job;
   }
 
@@ -76,6 +78,7 @@ abstract final class PhotoRenderer {
     String assetId,
     List<double> matrix,
     Map<String, Object>? geometry,
+    Map<String, Object>? advanced,
     PhotoFormat format,
   ) async {
     final dir = await getTemporaryDirectory();
@@ -92,6 +95,7 @@ abstract final class PhotoRenderer {
         'id': assetId,
         'matrix': matrix,
         'geometry': geometry,
+        'advanced': advanced,
         'format': format.name,
         'output': output,
       });

@@ -84,6 +84,14 @@ abstract final class ColorMatrixMath {
     0, 0, 0, 1, 0, //
   ];
 
+  /// Rona / Tint ([t] −1..1): positif = magenta, negatif = hijau (`F13c-tsf`).
+  static List<double> tint(double t) => [
+    1 + 0.06 * t, 0, 0, 0, 8 * t, //
+    0, 1 - 0.08 * t, 0, 0, -10 * t, //
+    0, 0, 1 + 0.06 * t, 0, 8 * t, //
+    0, 0, 0, 1, 0, //
+  ];
+
   /// Sepia klasik.
   static const List<double> sepia = [
     0.393, 0.769, 0.189, 0, 0, //

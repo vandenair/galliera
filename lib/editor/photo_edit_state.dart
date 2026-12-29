@@ -5,17 +5,27 @@ import 'package:flutter/foundation.dart';
 
 import 'color_filters.dart';
 import 'color_matrix.dart';
+import 'photo_advanced_models.dart';
 
-/// Alat di tab Atur.
+/// Alat di tab Atur. Empat pertama (`brightness`..`warmth`) disinkronkan
+/// dengan Personal Preset Sync (`F9d-xmf`); empat terakhir lokal Editor Foto
+/// (`F13c-tsf`).
 enum AdjustTool {
   brightness('Kecerahan'),
   contrast('Kontras'),
   saturation('Saturasi'),
-  warmth('Kehangatan');
+  warmth('Kehangatan'),
+  highlights('Sorotan'),
+  shadows('Bayangan'),
+  sharpen('Ketajaman'),
+  tint('Rona');
 
   const AdjustTool(this.label);
 
   final String label;
+
+  double get min => this == AdjustTool.sharpen ? 0 : -100;
+  double get max => 100;
 }
 
 /// Rasio potong. [ratio] = lebar/tinggi piksel hasil; null = bebas;
@@ -166,6 +176,10 @@ class PhotoEdit {
     this.intensity = 1,
     this.adjust = const {},
     this.geometry = PhotoGeometry.none,
+    this.mosaicStrokes = const [],
+    this.doodleStrokes = const [],
+    this.textLayers = const [],
+    this.frame = PhotoFrameConfig.none,
   });
 
   final PhotoGeometry geometry;
@@ -174,6 +188,12 @@ class PhotoEdit {
   /// Kekuatan filter 0..1.
   final double intensity;
   final Map<AdjustTool, double> adjust;
+
+  /// Lapisan lokal Editor Foto Lanjutan (`F13c-tsf`).
+  final List<MosaicStroke> mosaicStrokes;
+  final List<DoodleStroke> doodleStrokes;
+  final List<PhotoTextLayer> textLayers;
+  final PhotoFrameConfig frame;
 
   static const original = PhotoEdit();
 
@@ -184,18 +204,36 @@ class PhotoEdit {
   bool get hasFilter => !filter.isNone && intensity > 0;
   bool get hasAdjust => adjust.values.any((v) => v != 0);
   bool get hasColor => hasFilter || hasAdjust;
-  bool get isOriginal => !hasColor && geometry.isIdentity;
+  bool get hasAdvancedPixels =>
+      valueOf(AdjustTool.highlights) != 0 ||
+      valueOf(AdjustTool.shadows) != 0 ||
+      valueOf(AdjustTool.sharpen) > 0;
+  bool get hasOverlaysOrFrame =>
+      mosaicStrokes.isNotEmpty ||
+      doodleStrokes.isNotEmpty ||
+      textLayers.isNotEmpty ||
+      frame.enabled;
+  bool get isOriginal =>
+      !hasColor && geometry.isIdentity && !hasOverlaysOrFrame;
 
   PhotoEdit _copy({
     String? filterId,
     double? intensity,
     Map<AdjustTool, double>? adjust,
     PhotoGeometry? geometry,
+    List<MosaicStroke>? mosaicStrokes,
+    List<DoodleStroke>? doodleStrokes,
+    List<PhotoTextLayer>? textLayers,
+    PhotoFrameConfig? frame,
   }) => PhotoEdit(
     filterId: filterId ?? this.filterId,
     intensity: intensity ?? this.intensity,
     adjust: adjust ?? this.adjust,
     geometry: geometry ?? this.geometry,
+    mosaicStrokes: mosaicStrokes ?? this.mosaicStrokes,
+    doodleStrokes: doodleStrokes ?? this.doodleStrokes,
+    textLayers: textLayers ?? this.textLayers,
+    frame: frame ?? this.frame,
   );
 
   PhotoEdit withFilter(String id) => _copy(filterId: id, intensity: 1);
@@ -207,7 +245,73 @@ class PhotoEdit {
 
   PhotoEdit withGeometry(PhotoGeometry value) => _copy(geometry: value);
 
-  /// Satu matriks warna gabungan: filter (sesuai intensitas) lalu Atur.
+  PhotoEdit withMosaicAdded(MosaicStroke stroke) =>
+      _copy(mosaicStrokes: List.unmodifiable([...mosaicStrokes, stroke]));
+
+  PhotoEdit withLastMosaicRemoved() => mosaicStrokes.isEmpty
+      ? this
+      : _copy(
+          mosaicStrokes: List.unmodifiable(
+            mosaicStrokes.sublist(0, mosaicStrokes.length - 1),
+          ),
+        );
+
+  PhotoEdit withMosaicsCleared() =>
+      mosaicStrokes.isEmpty ? this : _copy(mosaicStrokes: const []);
+
+  PhotoEdit withDoodleAdded(DoodleStroke stroke) =>
+      _copy(doodleStrokes: List.unmodifiable([...doodleStrokes, stroke]));
+
+  PhotoEdit withLastDoodleRemoved() => doodleStrokes.isEmpty
+      ? this
+      : _copy(
+          doodleStrokes: List.unmodifiable(
+            doodleStrokes.sublist(0, doodleStrokes.length - 1),
+          ),
+        );
+
+  PhotoEdit withDoodlesCleared() =>
+      doodleStrokes.isEmpty ? this : _copy(doodleStrokes: const []);
+
+  PhotoEdit withTextAdded(PhotoTextLayer layer) =>
+      _copy(textLayers: List.unmodifiable([...textLayers, layer]));
+
+  PhotoEdit withTextUpdated(PhotoTextLayer updated) => _copy(
+    textLayers: List.unmodifiable([
+      for (final l in textLayers)
+        if (l.id == updated.id) updated else l,
+    ]),
+  );
+
+  PhotoEdit withTextRemoved(String id) => _copy(
+    textLayers: List.unmodifiable([
+      for (final l in textLayers)
+        if (l.id != id) l,
+    ]),
+  );
+
+  PhotoEdit withFrame(PhotoFrameConfig value) => _copy(frame: value);
+
+  /// Argumen native opsional untuk `PhotoRenderHandler.kt` (`F13c-tsf`).
+  /// Mengembalikan `null` jika tidak ada efek lanjutan agar render sederhana
+  /// tetap tanpa overhead.
+  Map<String, Object>? advancedRenderArgs() {
+    if (!hasAdvancedPixels && !hasOverlaysOrFrame) return null;
+    return {
+      'highlights': valueOf(AdjustTool.highlights),
+      'shadows': valueOf(AdjustTool.shadows),
+      'sharpen': valueOf(AdjustTool.sharpen),
+      if (mosaicStrokes.isNotEmpty)
+        'mosaics': [for (final s in mosaicStrokes) s.toArgs()],
+      if (doodleStrokes.isNotEmpty)
+        'doodles': [for (final s in doodleStrokes) s.toArgs()],
+      if (textLayers.isNotEmpty)
+        'texts': [for (final t in textLayers) t.toArgs()],
+      if (frame.enabled) 'frame': frame.toArgs(),
+    };
+  }
+
+  /// Satu matriks warna gabungan: filter (sesuai intensitas) lalu Atur + Rona.
   List<double> get matrix {
     final steps = <List<double>>[];
     if (hasFilter) {
@@ -217,12 +321,14 @@ class PhotoEdit {
     final c = valueOf(AdjustTool.contrast);
     final s = valueOf(AdjustTool.saturation);
     final w = valueOf(AdjustTool.warmth);
+    final t = valueOf(AdjustTool.tint);
     if (b != 0) steps.add(ColorMatrixMath.brightness(b / 100 * 80));
     if (c != 0) {
       steps.add(ColorMatrixMath.contrast(1 + c / 100 * (c > 0 ? 0.7 : 0.5)));
     }
     if (s != 0) steps.add(ColorMatrixMath.saturation(1 + s / 100));
     if (w != 0) steps.add(ColorMatrixMath.warmth(w / 100));
+    if (t != 0) steps.add(ColorMatrixMath.tint(t / 100));
     return ColorMatrixMath.chain(steps);
   }
 
@@ -232,14 +338,22 @@ class PhotoEdit {
       other.filterId == filterId &&
       other.intensity == intensity &&
       other.geometry == geometry &&
-      AdjustTool.values.every((t) => other.valueOf(t) == valueOf(t));
+      other.frame == frame &&
+      AdjustTool.values.every((t) => other.valueOf(t) == valueOf(t)) &&
+      listEquals(other.mosaicStrokes, mosaicStrokes) &&
+      listEquals(other.doodleStrokes, doodleStrokes) &&
+      listEquals(other.textLayers, textLayers);
 
   @override
   int get hashCode => Object.hash(
     filterId,
     intensity,
     geometry,
+    frame,
     Object.hashAll(AdjustTool.values.map(valueOf)),
+    Object.hashAll(mosaicStrokes),
+    Object.hashAll(doodleStrokes),
+    Object.hashAll(textLayers),
   );
 }
 
