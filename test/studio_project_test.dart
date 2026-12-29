@@ -1,10 +1,14 @@
 import 'dart:io';
-import 'dart:ui' show Size;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galliera/features/studio/studio_caption_renderer.dart';
 import 'package:galliera/features/studio/studio_exporter.dart';
 import 'package:galliera/features/studio/studio_project_models.dart';
 import 'package:galliera/features/studio/studio_project_store.dart';
+import 'package:galliera/features/studio/widgets/studio_audio_sheet.dart';
+import 'package:galliera/features/studio/widgets/studio_caption_sheet.dart';
+import 'package:galliera/features/studio/widgets/studio_timeline.dart';
 
 StudioClipItem _clip({
   required String id,
@@ -561,5 +565,479 @@ void main() {
         expect(args.last, '/tmp/out.mp4');
       },
     );
+  });
+
+  group('F13e-3-tsf captions & separate audio tracks', () {
+    StudioAudioTrack audio({
+      String id = 'aud1',
+      String path = '/tmp/music.m4a',
+      String name = 'Musik.m4a',
+      int srcDur = 10000,
+      int offsetMs = 0,
+      int trimStartMs = 0,
+      int? trimEndMs,
+      double volume = 1.0,
+      bool muted = false,
+    }) => StudioAudioTrack(
+      id: id,
+      path: path,
+      name: name,
+      sourceDurationMs: srcDur,
+      offsetMs: offsetMs,
+      trimStartMs: trimStartMs,
+      trimEndMs: trimEndMs ?? srcDur,
+      volume: volume,
+      muted: muted,
+    );
+
+    test(
+      'caption clamping against post-transition/speed duration, visibility & undo/redo',
+      () {
+        final project = StudioProject(
+          id: 'p_cap',
+          name: 'Caption',
+          updatedAtMs: 0,
+          clips: [
+            _clip(id: 'c1', srcDur: 4000).copyWith(
+              speed: 2.0, // eff 2000 ms
+              transitionType: StudioTransitionType.crossfade.name,
+              transitionDurationMs: 500,
+            ),
+            _clip(id: 'c2', srcDur: 2000), // overlap 500 -> total 3500 ms
+          ],
+        );
+        expect(project.totalDurationMs, 3500);
+
+        final history = StudioProjectHistory(project);
+        final rawCap = const StudioCaptionItem(
+          id: 'cap1',
+          text: 'Baris 1\nBaris 2',
+          startMs: 3400,
+          endMs: 9000,
+          x: 1.5,
+          y: -0.2,
+          sizeScale: 5.0,
+        );
+        history.commit(history.current.withCaptionAdded(rawCap));
+        final added = history.current.captions.single;
+        expect(added.startMs, 3200); // shifted back to enforce 300 ms min
+        expect(added.endMs, 3500);
+        expect(added.x, 0.95);
+        expect(added.y, 0.05);
+        expect(added.sizeScale, kStudioMaxCaptionScale);
+        expect(added.isVisibleAt(3199), isFalse);
+        expect(added.isVisibleAt(3300), isTrue);
+        expect(added.isVisibleAt(3500), isTrue);
+        expect(history.current.hasActiveCaptions, isTrue);
+
+        history.commit(
+          history.current.withCaptionUpdated(
+            added.copyWith(text: 'Ubah', startMs: 500, endMs: 2000),
+          ),
+        );
+        expect(history.current.captions.single.text, 'Ubah');
+        expect(history.current.captions.single.durationMs, 1500);
+
+        history.undo();
+        expect(history.current.captions.single.text, 'Baris 1\nBaris 2');
+        history.undo();
+        expect(history.current.captions, isEmpty);
+        history.redo();
+        expect(history.current.captions.length, 1);
+
+        history.commit(history.current.withCaptionDeleted('cap1'));
+        expect(history.current.captions, isEmpty);
+      },
+    );
+
+    test(
+      'audio track offset, trim, volume, mute, and exceeding project duration',
+      () {
+        const projectTotalMs = 5000;
+        final track = audio(
+          srcDur: 12000,
+          offsetMs: 2000,
+          trimStartMs: 1000,
+          trimEndMs: 11000, // trimmed 10000 ms -> overflows project by 7000 ms
+          volume: 0.8,
+        );
+        expect(track.trimmedDurationMs, 10000);
+        expect(track.effectiveEndGlobalMs(projectTotalMs), 5000);
+        expect(track.playableDurationMs(projectTotalMs), 3000);
+        expect(track.effectiveVolume, closeTo(0.8, 1e-6));
+
+        expect(track.sourceMsAtGlobal(1999, projectTotalMs), isNull);
+        expect(track.sourceMsAtGlobal(2000, projectTotalMs), 1000);
+        expect(track.sourceMsAtGlobal(3500, projectTotalMs), 2500);
+        expect(track.sourceMsAtGlobal(5000, projectTotalMs), isNull);
+
+        final muted = track.copyWith(muted: true);
+        expect(muted.effectiveVolume, 0.0);
+
+        final pastEnd = track.copyWith(offsetMs: 6000);
+        expect(pastEnd.playableDurationMs(projectTotalMs), 0);
+        expect(pastEnd.sourceMsAtGlobal(6000, projectTotalMs), isNull);
+
+        final project = StudioProject(
+          id: 'p_aud',
+          name: 'Audio',
+          updatedAtMs: 0,
+          clips: [_clip(id: 'c1', srcDur: projectTotalMs)],
+        ).withAudioTrackAdded(track);
+        expect(project.hasActiveAudioTracks, isTrue);
+
+        final updated = project.withAudioTrackUpdated(
+          track.copyWith(trimStartMs: 1000, trimEndMs: 1100), // < 300 ms
+        );
+        expect(
+          updated.audioTracks.single.trimmedDurationMs,
+          kStudioMinAudioDurationMs,
+        );
+      },
+    );
+
+    test('vault path protection and findMissingAudioIds', () async {
+      final tempDir = await Directory.systemTemp.createTemp('galliera_aud_');
+      try {
+        final realAudio = File('${tempDir.path}/ok.m4a')
+          ..writeAsBytesSync([1, 2, 3]);
+        expect(isVaultProtectedPath('/data/app/vault/secret.glv'), isTrue);
+        expect(isVaultProtectedPath('/tmp/vault_tmp/temp.m4a'), isTrue);
+        expect(isVaultProtectedPath('/storage/emulated/0/x.glv'), isTrue);
+        expect(isVaultProtectedPath(realAudio.path), isFalse);
+
+        final project = StudioProject(
+          id: 'p_v',
+          name: 'Vault Guard',
+          updatedAtMs: 0,
+          clips: [_clip(id: 'c1')],
+          audioTracks: [
+            audio(id: 'ok', path: realAudio.path),
+            audio(id: 'missing', path: '${tempDir.path}/nope.m4a'),
+            audio(id: 'vault', path: '${tempDir.path}/vault/secret.m4a'),
+          ],
+        );
+        expect(findMissingAudioIds(project), {'missing', 'vault'});
+      } finally {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      }
+    });
+
+    test(
+      'JSON round-trip preserves captions and audioTracks in StudioProjectStore',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'galliera_draft3_',
+        );
+        try {
+          final store = StudioProjectStore(directoryOverride: tempDir);
+          final proj = StudioProject(
+            id: 'proj_f13e3',
+            name: 'Draft Lengkap',
+            updatedAtMs: 1,
+            clips: [_clip(id: 'c1', srcDur: 6000)],
+            captions: const [
+              StudioCaptionItem(
+                id: 'cap1',
+                text: 'Halo\nGalliera',
+                startMs: 500,
+                endMs: 2500,
+                x: 0.4,
+                y: 0.78,
+                sizeScale: 1.4,
+                colorValue: 0xFFFFD60A,
+                bgStyle: StudioCaptionBgStyle.lightPill,
+              ),
+            ],
+            audioTracks: [
+              audio(
+                id: 'aud1',
+                path: '/tmp/bgm.m4a',
+                name: 'BGM.m4a',
+                srcDur: 9000,
+                offsetMs: 1000,
+                trimStartMs: 500,
+                trimEndMs: 7500,
+                volume: 0.65,
+                muted: false,
+              ),
+            ],
+          );
+
+          await store.saveProject(proj);
+          final reloaded = StudioProjectStore(directoryOverride: tempDir);
+          await reloaded.loadAll();
+          final got = reloaded.byId('proj_f13e3');
+          expect(got, isNotNull);
+          expect(got!.captions, proj.captions);
+          expect(got.audioTracks, proj.audioTracks);
+
+          store.dispose();
+          reloaded.dispose();
+        } finally {
+          if (await tempDir.exists()) {
+            await tempDir.delete(recursive: true);
+          }
+        }
+      },
+    );
+
+    test(
+      'legacy JSON without captions/audioTracks defaults to empty lists',
+      () {
+        const legacy = '''
+      {
+        "version": 1,
+        "id": "p_old2",
+        "name": "Lama",
+        "aspectRatio": "original",
+        "updatedAtMs": 1,
+        "clips": []
+      }
+      ''';
+        final parsed = StudioProject.decodeJson(legacy);
+        expect(parsed, isNotNull);
+        expect(parsed!.captions, isEmpty);
+        expect(parsed.audioTracks, isEmpty);
+        expect(parsed.hasActiveCaptions, isFalse);
+        expect(parsed.hasActiveAudioTracks, isFalse);
+        expect(parsed.hasCustomClipVolume, isFalse);
+      },
+    );
+
+    test(
+      'buildStudioFfmpegArgs handles baseline, captions, audio mixing, and clip mute/volume',
+      () {
+        final baseProject = StudioProject(
+          id: 'p_base',
+          name: 'Base',
+          updatedAtMs: 0,
+          clips: [
+            _clip(id: 'c1', srcDur: 4000, hasAudio: true),
+            _clip(id: 'c2', srcDur: 3000, hasAudio: true),
+          ],
+        );
+        final baseArgs = buildStudioFfmpegArgs(
+          project: baseProject,
+          clips: baseProject.clips,
+          outputPath: '/tmp/base.mp4',
+          dims: (width: 1280, height: 720),
+        );
+        final baseGraph = baseArgs[baseArgs.indexOf('-filter_complex') + 1];
+        expect(baseGraph, isNot(contains('amix=')));
+        expect(baseGraph, isNot(contains('overlay=')));
+
+        final composedProject = StudioProject(
+          id: 'p_comp',
+          name: 'Composed',
+          updatedAtMs: 0,
+          clips: [
+            _clip(id: 'c1', srcDur: 4000, hasAudio: true).copyWith(volume: 0.0),
+            _clip(id: 'c2', srcDur: 3000, hasAudio: true).copyWith(volume: 0.5),
+          ],
+          audioTracks: [
+            audio(
+              id: 'aud_ok',
+              path: '/tmp/bgm.m4a',
+              srcDur: 20000, // longer than 7000 ms project
+              offsetMs: 1500,
+              trimStartMs: 2000,
+              trimEndMs: 18000,
+              volume: 0.7,
+            ),
+            audio(id: 'aud_vault', path: '/tmp/vault/secret.glv', srcDur: 5000),
+          ],
+        );
+        final composedArgs = buildStudioFfmpegArgs(
+          project: composedProject,
+          clips: composedProject.clips,
+          outputPath: '/tmp/comp.mp4',
+          dims: (width: 720, height: 1280),
+          renderedCaptions: const [
+            StudioRenderedCaption(
+              path: '/tmp/cap0.png',
+              startMs: 500,
+              endMs: 2500,
+              xPx: 120,
+              yPx: 980,
+            ),
+          ],
+        );
+        final graph = composedArgs[composedArgs.indexOf('-filter_complex') + 1];
+        expect(graph, contains('anullsrc=r=44100:cl=stereo:d=4.000[a0]'));
+        expect(graph, contains('volume=0.500'));
+        expect(graph, contains('volume=0.700'));
+        expect(graph, contains('adelay=1500|1500'));
+        expect(graph, contains('atrim=0:7.000'));
+        expect(
+          graph,
+          contains(
+            'amix=inputs=2:duration=first:dropout_transition=0:normalize=0[amix_out]',
+          ),
+        );
+        expect(
+          graph,
+          contains(
+            "overlay=x=120:y=980:enable='between(t,0.500,2.500)':eof_action=repeat:shortest=0",
+          ),
+        );
+        expect(composedArgs, contains('/tmp/cap0.png'));
+        expect(composedArgs, isNot(contains('/tmp/vault/secret.glv')));
+        // Overflow audio truncated to remaining project duration (7.0 - 1.5 = 5.5 s).
+        expect(composedArgs, contains('5.500'));
+      },
+    );
+
+    testWidgets(
+      'StudioTimeline displays caption and audio lanes with semantics',
+      (tester) async {
+        final project = StudioProject(
+          id: 'p_ui',
+          name: 'UI',
+          updatedAtMs: 0,
+          clips: [_clip(id: 'c1', srcDur: 5000)],
+          captions: const [
+            StudioCaptionItem(
+              id: 'cap1',
+              text: 'Judul Pembuka',
+              startMs: 0,
+              endMs: 2000,
+            ),
+          ],
+          audioTracks: [
+            audio(
+              id: 'aud1',
+              name: 'Lagu Latar.m4a',
+              srcDur: 8000,
+              offsetMs: 500,
+            ),
+          ],
+        );
+
+        StudioCaptionItem? tappedCap;
+        StudioAudioTrack? tappedAudio;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: StudioTimeline(
+                project: project,
+                selectedClipIndex: 0,
+                missingClipIds: const {},
+                missingAudioIds: const {},
+                selectedCaptionId: 'cap1',
+                playheadMs: 1000,
+                onSelectClip: (_) {},
+                onSeekGlobal: (_) {},
+                onTrimPreview: (_, {startMs, endMs}) {},
+                onTrimCommit: (_, {startMs, endMs}) {},
+                onTrimCancel: () {},
+                onTapCaption: (c) => tappedCap = c,
+                onTapAudioTrack: (t) => tappedAudio = t,
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Judul Pembuka'), findsOneWidget);
+        expect(find.text('Lagu Latar.m4a'), findsOneWidget);
+        expect(find.bySemanticsLabel('Teks Judul Pembuka'), findsOneWidget);
+        expect(find.bySemanticsLabel('Audio Lagu Latar.m4a'), findsOneWidget);
+
+        await tester.tap(find.text('Judul Pembuka'));
+        await tester.tap(find.text('Lagu Latar.m4a'));
+        expect(tappedCap?.id, 'cap1');
+        expect(tappedAudio?.id, 'aud1');
+      },
+    );
+
+    testWidgets(
+      'StudioCaptionSheet saves new caption and StudioAudioSheet commits clip mute',
+      (tester) async {
+        final project = StudioProject(
+          id: 'p_sheet',
+          name: 'Sheet',
+          updatedAtMs: 0,
+          clips: [_clip(id: 'c1', srcDur: 4000, hasAudio: true)],
+        );
+
+        StudioCaptionSheetResult? capResult;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Column(
+                  children: [
+                    ElevatedButton(
+                      onPressed: () async {
+                        capResult = await showStudioCaptionSheet(
+                          context,
+                          project: project,
+                          playheadMs: 500,
+                          nextId: () => 'cap_new',
+                        );
+                      },
+                      child: const Text('Buka Teks'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Buka Teks'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Halo Dunia\nBaris 2');
+        await tester.pump();
+        await tester.tap(find.text('Simpan'));
+        await tester.pumpAndSettle();
+
+        expect(capResult, isA<StudioCaptionSave>());
+        final saved = (capResult as StudioCaptionSave).item;
+        expect(saved.id, 'cap_new');
+        expect(saved.text, 'Halo Dunia\nBaris 2');
+      },
+    );
+
+    testWidgets('StudioAudioSheet commits clip mute', (tester) async {
+      final project = StudioProject(
+        id: 'p_aud_sheet',
+        name: 'Audio Sheet',
+        updatedAtMs: 0,
+        clips: [_clip(id: 'c1', srcDur: 4000, hasAudio: true)],
+      );
+      StudioProject? audioCommitted;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showStudioAudioSheet(
+                  context,
+                  project: project,
+                  selectedClipIndex: 0,
+                  missingAudioIds: const {},
+                  nextId: () => 'aud_new',
+                  onCommit: (p) => audioCommitted = p,
+                ),
+                child: const Text('Buka Audio'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Buka Audio'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Bisukan audio asli klip 1'));
+      await tester.pump();
+      await tester.tap(find.text('Terapkan'));
+      await tester.pumpAndSettle();
+
+      expect(audioCommitted, isNotNull);
+      expect(audioCommitted!.clips.first.volume, 0.0);
+    });
   });
 }

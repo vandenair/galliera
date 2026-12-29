@@ -12,10 +12,10 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu.
 
 ## Status Ringkas
 
-- **Branch & commit terakhir:** `master` (sampai `0382059` **`F13e-1-tsf`** + **`F13e-2-tsf`** di working tree menunggu uji HP; sebelumnya `fad7af4` `F13d-xmf`, `8b01b7d` `F13c-tsf`, `99d8dad` `F13b-gpf`, `f67141b` `F13a-lib`, `9949505` penutup paket **`F12`**, `b7f9a51` `F12a-gvf` ABI `v7`, `194887e` `I3d-core` ABI `v6`, `01312d4` penutup paket **`F11`**, `716049a` `F11c-core`, `76f32dc` Deteksi Intro Audio DB `v16`, `b3f5898` `F11b-lib`, `80cf19e` `F11a-gvf`).
+- **Branch & commit terakhir:** `master` (sampai penutup paket **`F13`** / **`F13e-3-tsf`** — *Feature Freeze* `v1.0` selesai, lolos uji HP; sebelumnya `5405fd5` `F13e-2-tsf`, `0382059` `F13e-1-tsf`, `fad7af4` `F13d-xmf`, `8b01b7d` `F13c-tsf`, `99d8dad` `F13b-gpf`, `f67141b` `F13a-lib`, `9949505` penutup paket **`F12`**, `b7f9a51` `F12a-gvf` ABI `v7`, `194887e` `I3d-core` ABI `v6`, `01312d4` penutup paket **`F11`**, `716049a` `F11c-core`, `76f32dc` Deteksi Intro Audio DB `v16`, `b3f5898` `F11b-lib`, `80cf19e` `F11a-gvf`).
 - **Database & Backup:** `galliera.db` **`v17`** (22 tabel, 9 indeks; migrasi idempoten + pra-backup `I2`; `album_covers`, `album_marathon_prefs`, `episode_intros`, & `asset_notes` ikut Backup JSON `I1`, `vault_items` dikecualikan).
 - **Mesin Rust:** `rust/galliera_core` **ABI `v7`** (`libgalliera_core.so` `3932.6 KB` ARM64: thumbnail paralel, luma/letterbox, GIF streaming `I3a`, `dHash`/`pHash`/blur `I3b`, enkripsi streaming `GLV1` `I3c`, korelasi audio intro FFT-256 `F11b`, deteksi *beat* `specflux+HFC` & *scene cut* `rgb24` HSV/Chroma + flash/blank-outro rejection + fallback 1 sudut `I3d-core`/v2, cache `v3`).
-- **Antrean berikutnya:** uji HP & commit **`F13e-2-tsf`** (Studio Multi-Klip: Transisi & *Speed Curve*) → **`F13e-3-tsf`** → QA & UI/UX polish (`ISU-023`–`ISU-027` + referensi Editor Foto/Video) → **`F14`** (lihat `docs/PRD.md` & `docs/ISU.md`).
+- **Antrean berikutnya:** fase **QA & UI/UX Polish** pasca *Feature Freeze* `v1.0` (`ISU-023`–`ISU-028` + audit referensi Editor Foto/Video) → **`F14`** (lihat `docs/PRD.md` & `docs/ISU.md`).
 
 ## Konvensi 3 Jalur (`F/I/R`) & Tag Cakupan
 

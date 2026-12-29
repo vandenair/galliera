@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,9 +21,12 @@ import '../../widgets/asset_tile.dart';
 import '../cleaner/cleaner_models.dart' show formatCleanBytes;
 import '../clip/zoomable_timeline.dart' show formatRulerTime;
 import '../viewer/media_viewer_page.dart';
+import 'studio_caption_renderer.dart';
 import 'studio_exporter.dart';
 import 'studio_project_models.dart';
 import 'studio_project_store.dart';
+import 'widgets/studio_audio_sheet.dart';
+import 'widgets/studio_caption_sheet.dart';
 import 'widgets/studio_speed_sheet.dart';
 import 'widgets/studio_timeline.dart';
 import 'widgets/studio_transition_sheet.dart';
@@ -113,6 +117,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     widget.initialProject,
   );
   late final Player _player;
+  late final Player _audioPlayer;
   late final VideoController _videoController;
   final List<StreamSubscription<Object?>> _subs = [];
 
@@ -120,6 +125,11 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
   int _activePlayerClipIndex = -1;
   String? _activePlayerClipId;
   String? _activePlayerClipPath;
+  String? _activeAudioTrackId;
+  String? _activeAudioPath;
+  String? _selectedCaptionId;
+  bool _switchingAudio = false;
+  int _lastAudioSyncMs = 0;
   int _playheadMs = 0;
   double _zoom = 1.0;
   bool _switchingClip = false;
@@ -128,6 +138,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
   double _lastAppliedRate = 1.0;
   int _lastRateUpdateMs = 0;
   Set<String> _missingClipIds = const {};
+  Set<String> _missingAudioIds = const {};
   Size? _firstClipSize;
 
   StudioProject get _project => _history.current;
@@ -145,6 +156,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     WidgetsBinding.instance.addObserver(this);
     ensureMediaKitInitialized();
     _player = Player();
+    _audioPlayer = Player();
     _videoController = VideoController(_player);
     _subs
       ..add(_player.stream.position.listen(_onPlayerPosition))
@@ -174,6 +186,9 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
       if (_player.state.playing) {
         unawaited(_player.pause());
       }
+      if (_audioPlayer.state.playing) {
+        unawaited(_audioPlayer.pause());
+      }
     }
   }
 
@@ -185,6 +200,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     for (final s in _subs) {
       s.cancel();
     }
+    _audioPlayer.dispose();
     _player.dispose();
     _history.dispose();
     super.dispose();
@@ -203,12 +219,26 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
       _activePlayerClipId = null;
       _activePlayerClipPath = null;
       unawaited(_player.pause());
+      unawaited(_audioPlayer.pause());
       setState(() {});
       return;
     }
 
     final maxIdx = clips.length - 1;
     if (_selectedClipIndex > maxIdx) _selectedClipIndex = maxIdx;
+    if (_selectedCaptionId != null &&
+        !_project.captions.any((c) => c.id == _selectedCaptionId)) {
+      _selectedCaptionId = null;
+    }
+    if (_activePlayerClipIndex >= 0 && _activePlayerClipIndex < clips.length) {
+      _syncClipVolume(clips[_activePlayerClipIndex]);
+    }
+    unawaited(
+      _syncAudioTrackPlayback(
+        globalMs: _playheadMs.clamp(0, _project.totalDurationMs),
+        playing: _player.state.playing,
+      ),
+    );
 
     if (!_isTrimPreviewing) {
       final clampedHead = _playheadMs.clamp(0, _project.totalDurationMs);
@@ -242,6 +272,75 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
       _project,
       trashedIds: MediaTrash.trashedIds,
     );
+    _missingAudioIds = findMissingAudioIds(_project);
+  }
+
+  void _syncClipVolume(StudioClipItem clip) {
+    final vol = clip.hasAudio ? (clip.volume * 100.0).clamp(0.0, 200.0) : 0.0;
+    unawaited(_player.setVolume(vol));
+  }
+
+  StudioAudioTrack? _findActiveAudioTrack(int globalMs) {
+    final total = _project.totalDurationMs;
+    for (final track in _project.audioTracks) {
+      if (_missingAudioIds.contains(track.id)) continue;
+      if (track.sourceMsAtGlobal(globalMs, total) != null) return track;
+    }
+    return null;
+  }
+
+  Future<void> _syncAudioTrackPlayback({
+    required int globalMs,
+    required bool playing,
+    bool forceSeek = false,
+  }) async {
+    if (_switchingAudio) return;
+    final total = _project.totalDurationMs;
+    final active = _findActiveAudioTrack(globalMs);
+    if (active == null) {
+      if (_audioPlayer.state.playing) {
+        await _audioPlayer.pause();
+      }
+      return;
+    }
+    final targetMs = active.sourceMsAtGlobal(globalMs, total);
+    if (targetMs == null) {
+      if (_audioPlayer.state.playing) {
+        await _audioPlayer.pause();
+      }
+      return;
+    }
+    final vol = (active.effectiveVolume * 100.0).clamp(0.0, 200.0);
+    final needsOpen =
+        _activeAudioTrackId != active.id || _activeAudioPath != active.path;
+    if (needsOpen) {
+      _switchingAudio = true;
+      _activeAudioTrackId = active.id;
+      _activeAudioPath = active.path;
+      try {
+        await _audioPlayer.open(
+          Media(active.path, start: Duration(milliseconds: targetMs)),
+          play: playing,
+        );
+        unawaited(_audioPlayer.setVolume(vol));
+      } catch (e) {
+        debugPrint('[Studio] buka audio terpisah gagal: $e');
+      } finally {
+        _switchingAudio = false;
+      }
+      return;
+    }
+
+    unawaited(_audioPlayer.setVolume(vol));
+    final drift = (_audioPlayer.state.position.inMilliseconds - targetMs).abs();
+    if (forceSeek || drift > 250) {
+      unawaited(_audioPlayer.seek(Duration(milliseconds: targetMs)));
+    }
+    if (playing && !_audioPlayer.state.playing) {
+      unawaited(_audioPlayer.play());
+    } else if (!playing && _audioPlayer.state.playing) {
+      unawaited(_audioPlayer.pause());
+    }
   }
 
   Future<void> _loadFirstClipSize() async {
@@ -293,6 +392,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
       );
       _lastAppliedRate = initialRate;
       _lastRateUpdateMs = DateTime.now().millisecondsSinceEpoch;
+      _syncClipVolume(clip);
       unawaited(_player.setRate(initialRate));
     } catch (e) {
       debugPrint('[Studio] buka klip gagal: $e');
@@ -319,6 +419,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
       );
     } else {
       unawaited(_player.pause());
+      unawaited(_audioPlayer.pause());
       setState(() => _playheadMs = _project.totalDurationMs);
     }
   }
@@ -359,6 +460,11 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     }
 
     final global = _project.mapClipToGlobal(idx, localMs);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (_player.state.playing && nowMs - _lastAudioSyncMs >= 200) {
+      _lastAudioSyncMs = nowMs;
+      unawaited(_syncAudioTrackPlayback(globalMs: global, playing: true));
+    }
     if ((global - _playheadMs).abs() >= 30) {
       setState(() => _playheadMs = global);
     }
@@ -379,6 +485,7 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     if (_project.clips.isEmpty) return;
     if (_player.state.playing) {
       await _player.pause();
+      await _audioPlayer.pause();
       return;
     }
     var targetGlobal = _playheadMs;
@@ -406,9 +513,17 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     if (needsReload) {
       await _openClipInPlayer(playable, localMs: localStart, autoPlay: true);
     } else {
+      _syncClipVolume(clip);
       await _player.seek(Duration(milliseconds: localStart));
       await _player.play();
     }
+    unawaited(
+      _syncAudioTrackPlayback(
+        globalMs: targetGlobal,
+        playing: true,
+        forceSeek: true,
+      ),
+    );
   }
 
   Future<void> _seekGlobal(int globalMs) async {
@@ -433,6 +548,13 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     } else {
       await _player.seek(Duration(milliseconds: mapped.localMs));
     }
+    unawaited(
+      _syncAudioTrackPlayback(
+        globalMs: clamped,
+        playing: _player.state.playing,
+        forceSeek: true,
+      ),
+    );
   }
 
   Future<void> _selectClip(int index) async {
@@ -701,6 +823,54 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
     _history.commit(next);
   }
 
+  Future<void> _openCaptionSheet({StudioCaptionItem? editing}) async {
+    if (_project.clips.isEmpty) return;
+    await _player.pause();
+    await _audioPlayer.pause();
+    if (!mounted) return;
+    final result = await showStudioCaptionSheet(
+      context,
+      project: _project,
+      playheadMs: _playheadMs,
+      nextId: () => nextStudioId('cap'),
+      editing: editing,
+    );
+    if (result == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    switch (result) {
+      case StudioCaptionSave(:final item):
+        final next = editing == null
+            ? _project.withCaptionAdded(item)
+            : _project.withCaptionUpdated(item);
+        _history.commit(next);
+        setState(() => _selectedCaptionId = item.id);
+      case StudioCaptionDelete(:final id):
+        _history.commit(_project.withCaptionDeleted(id));
+        if (_selectedCaptionId == id) {
+          setState(() => _selectedCaptionId = null);
+        }
+    }
+  }
+
+  Future<void> _openAudioSheet({String? focusTrackId}) async {
+    if (_project.clips.isEmpty) return;
+    await _player.pause();
+    await _audioPlayer.pause();
+    if (!mounted) return;
+    await showStudioAudioSheet(
+      context,
+      project: _project,
+      selectedClipIndex: _selectedClipIndex,
+      missingAudioIds: _missingAudioIds,
+      nextId: () => nextStudioId('aud'),
+      focusTrackId: focusTrackId,
+      onCommit: (updated) {
+        HapticFeedback.selectionClick();
+        _history.commit(updated);
+      },
+    );
+  }
+
   Future<void> _openSpeedSheet() async {
     final clip = _selectedClip;
     if (clip == null) return;
@@ -868,7 +1038,15 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '$validCount klip · Durasi ${formatRulerTime(_project.totalDurationMs)} · Rasio ${_project.aspectRatio.label}',
+                  [
+                    '$validCount klip',
+                    'Durasi ${formatRulerTime(_project.totalDurationMs)}',
+                    'Rasio ${_project.aspectRatio.label}',
+                    if (_project.captions.isNotEmpty)
+                      '${_project.captions.length} teks',
+                    if (_project.audioTracks.isNotEmpty)
+                      '${_project.audioTracks.length} audio',
+                  ].join(' · '),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1238,54 +1416,120 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                                                         ),
                                                       _ => null,
                                                     };
-                                              return Stack(
-                                                fit: StackFit.expand,
-                                                children: [
-                                                  Opacity(
-                                                    opacity: videoOpacity,
-                                                    child: FractionalTranslation(
-                                                      translation: Offset(
-                                                        slideDx,
-                                                        0,
-                                                      ),
-                                                      child: Video(
-                                                        controller:
-                                                            _videoController,
-                                                        controls:
-                                                            NoVideoControls,
-                                                        fill: Colors.black,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  if (scrimColor != null)
-                                                    IgnorePointer(
-                                                      child: ColoredBox(
-                                                        color: scrimColor,
-                                                      ),
-                                                    ),
-                                                  if (!_isPlaying)
-                                                    Center(
-                                                      child: Container(
-                                                        width: 56,
-                                                        height: 56,
-                                                        decoration:
-                                                            const BoxDecoration(
-                                                              color: Color(
-                                                                0x88000000,
-                                                              ),
-                                                              shape: BoxShape
-                                                                  .circle,
-                                                            ),
-                                                        child: const Icon(
-                                                          Symbols
-                                                              .play_arrow_rounded,
-                                                          fill: 1,
-                                                          size: 34,
-                                                          color: Colors.white,
+                                              return LayoutBuilder(
+                                                builder: (context, constraints) {
+                                                  final pvW =
+                                                      constraints.maxWidth;
+                                                  final pvH =
+                                                      constraints.maxHeight;
+                                                  final shortSide = math.min(
+                                                    pvW,
+                                                    pvH,
+                                                  );
+                                                  final visibleCaptions = [
+                                                    for (final c
+                                                        in _project.captions)
+                                                      if (c.isVisibleAt(
+                                                        _playheadMs,
+                                                      ))
+                                                        c,
+                                                  ];
+                                                  return Stack(
+                                                    fit: StackFit.expand,
+                                                    children: [
+                                                      Opacity(
+                                                        opacity: videoOpacity,
+                                                        child: FractionalTranslation(
+                                                          translation: Offset(
+                                                            slideDx,
+                                                            0,
+                                                          ),
+                                                          child: Video(
+                                                            controller:
+                                                                _videoController,
+                                                            controls:
+                                                                NoVideoControls,
+                                                            fill: Colors.black,
+                                                          ),
                                                         ),
                                                       ),
-                                                    ),
-                                                ],
+                                                      if (scrimColor != null)
+                                                        IgnorePointer(
+                                                          child: ColoredBox(
+                                                            color: scrimColor,
+                                                          ),
+                                                        ),
+                                                      for (final cap
+                                                          in visibleCaptions)
+                                                        _StudioPreviewCaption(
+                                                          key: ValueKey(cap.id),
+                                                          caption: cap,
+                                                          previewWidth: pvW,
+                                                          previewHeight: pvH,
+                                                          shortSide: shortSide,
+                                                          selected:
+                                                              cap.id ==
+                                                              _selectedCaptionId,
+                                                          onTap: () => setState(
+                                                            () =>
+                                                                _selectedCaptionId =
+                                                                    cap.id,
+                                                          ),
+                                                          onDoubleTap: () =>
+                                                              _openCaptionSheet(
+                                                                editing: cap,
+                                                              ),
+                                                          onDragUpdate: (dxNorm, dyNorm) {
+                                                            final moved = cap
+                                                                .copyWith(
+                                                                  x:
+                                                                      cap.x +
+                                                                      dxNorm,
+                                                                  y:
+                                                                      cap.y +
+                                                                      dyNorm,
+                                                                );
+                                                            _history.preview(
+                                                              _project
+                                                                  .withCaptionUpdated(
+                                                                    moved,
+                                                                  ),
+                                                            );
+                                                          },
+                                                          onDragEnd: () {
+                                                            _history.commit(
+                                                              _project,
+                                                            );
+                                                          },
+                                                        ),
+                                                      if (!_isPlaying)
+                                                        IgnorePointer(
+                                                          child: Center(
+                                                            child: Container(
+                                                              width: 56,
+                                                              height: 56,
+                                                              decoration:
+                                                                  const BoxDecoration(
+                                                                    color: Color(
+                                                                      0x88000000,
+                                                                    ),
+                                                                    shape: BoxShape
+                                                                        .circle,
+                                                                  ),
+                                                              child: const Icon(
+                                                                Symbols
+                                                                    .play_arrow_rounded,
+                                                                fill: 1,
+                                                                size: 34,
+                                                                color: Colors
+                                                                    .white,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  );
+                                                },
                                               );
                                             },
                                           ),
@@ -1371,6 +1615,8 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                       project: _project,
                       selectedClipIndex: _selectedClipIndex,
                       missingClipIds: _missingClipIds,
+                      missingAudioIds: _missingAudioIds,
+                      selectedCaptionId: _selectedCaptionId,
                       playheadMs: _playheadMs,
                       zoom: _zoom,
                       onSelectClip: _selectClip,
@@ -1379,6 +1625,12 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                       onTrimCommit: _onTrimCommit,
                       onTrimCancel: _onTrimCancel,
                       onTapTransition: _openTransitionSheet,
+                      onTapCaption: (cap) {
+                        setState(() => _selectedCaptionId = cap.id);
+                        unawaited(_openCaptionSheet(editing: cap));
+                      },
+                      onTapAudioTrack: (track) =>
+                          unawaited(_openAudioSheet(focusTrackId: track.id)),
                     ),
                   ),
                   // Bar alat klip bawah (scrollable, ≥ 48 dp).
@@ -1416,6 +1668,20 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
                               onTap: _project.clips.isEmpty
                                   ? null
                                   : _openSpeedSheet,
+                            ),
+                            _StudioToolButton(
+                              icon: Symbols.title_rounded,
+                              label: 'Teks',
+                              onTap: _project.clips.isEmpty
+                                  ? null
+                                  : () => _openCaptionSheet(),
+                            ),
+                            _StudioToolButton(
+                              icon: Symbols.music_note_rounded,
+                              label: 'Audio',
+                              onTap: _project.clips.isEmpty
+                                  ? null
+                                  : () => _openAudioSheet(),
                             ),
                             _StudioToolButton(
                               icon: Symbols.auto_awesome_motion_rounded,
@@ -1465,6 +1731,87 @@ class _StudioMultiClipPageState extends State<StudioMultiClipPage>
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _StudioPreviewCaption extends StatelessWidget {
+  const _StudioPreviewCaption({
+    super.key,
+    required this.caption,
+    required this.previewWidth,
+    required this.previewHeight,
+    required this.shortSide,
+    required this.selected,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+  });
+
+  final StudioCaptionItem caption;
+  final double previewWidth;
+  final double previewHeight;
+  final double shortSide;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final void Function(double dxNorm, double dyNorm) onDragUpdate;
+  final VoidCallback onDragEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final fontSize = studioCaptionFontSize(shortSide, caption.sizeScale);
+    final style = studioCaptionTextStyle(
+      shortSide: shortSide,
+      caption: caption,
+    );
+    final bgColor = studioCaptionBgColor(caption.bgStyle);
+    final padX = bgColor == null ? fontSize * 0.25 : fontSize * 0.52;
+    final padY = bgColor == null ? fontSize * 0.22 : fontSize * 0.28;
+    final alignX = caption.x * 2.0 - 1.0;
+    final alignY = caption.y * 2.0 - 1.0;
+
+    return Align(
+      alignment: Alignment(alignX, alignY),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: previewWidth * 0.88),
+        child: Semantics(
+          button: true,
+          label: 'Caption ${caption.text}',
+          hint: 'Seret untuk pindah, ketuk dua kali untuk edit',
+          child: GestureDetector(
+            onTap: onTap,
+            onDoubleTap: onDoubleTap,
+            onPanUpdate: (d) {
+              if (previewWidth <= 0 || previewHeight <= 0) return;
+              onDragUpdate(
+                d.delta.dx / previewWidth,
+                d.delta.dy / previewHeight,
+              );
+            },
+            onPanEnd: (_) => onDragEnd(),
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: padX, vertical: padY),
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(fontSize * 0.42),
+                border: selected
+                    ? Border.all(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 1.5,
+                      )
+                    : null,
+              ),
+              child: Text(
+                caption.text,
+                textAlign: TextAlign.center,
+                style: style,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -6,6 +6,36 @@ import 'package:path_provider/path_provider.dart';
 
 import 'studio_project_models.dart';
 
+/// Cek apakah [path] mengarah ke area atau file terenkripsi Private Vault
+/// (`F10a-lib`) agar tidak pernah dipakai oleh Studio Multi-Klip.
+bool isVaultProtectedPath(String path) {
+  final normalized = path.replaceAll('\\', '/').toLowerCase().trim();
+  if (normalized.isEmpty) return false;
+  if (normalized.endsWith('.glv')) return true;
+  final segments = normalized.split('/');
+  return segments.contains('vault') || segments.contains('vault_tmp');
+}
+
+/// Cek track audio mana saja dalam [project] yang filenya hilang atau berasal
+/// dari area Private Vault. Tidak melempar error agar layar tetap aman.
+Set<String> findMissingAudioIds(StudioProject project) {
+  final missing = <String>{};
+  for (final track in project.audioTracks) {
+    if (track.path.trim().isEmpty || isVaultProtectedPath(track.path)) {
+      missing.add(track.id);
+      continue;
+    }
+    try {
+      if (!File(track.path).existsSync()) {
+        missing.add(track.id);
+      }
+    } catch (_) {
+      missing.add(track.id);
+    }
+  }
+  return missing;
+}
+
 /// Cek klip mana saja dalam [project] yang file sumbernya hilang atau sedang
 /// berada di Sampah (`trashedIds`). Tidak melempar error agar layar tetap aman.
 Set<String> findMissingClipIds(
@@ -114,6 +144,8 @@ class StudioProjectStore extends ChangeNotifier {
       aspectRatio: project.aspectRatio,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       clips: project.clips,
+      captions: project.captions,
+      audioTracks: project.audioTracks,
     );
     _projects[stamped.id] = stamped;
     if (!_disposed) notifyListeners();

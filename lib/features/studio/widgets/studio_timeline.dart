@@ -33,6 +33,10 @@ class StudioTimeline extends StatefulWidget {
     required this.onTrimCommit,
     required this.onTrimCancel,
     this.onTapTransition,
+    this.onTapCaption,
+    this.onTapAudioTrack,
+    this.missingAudioIds = const {},
+    this.selectedCaptionId,
   });
 
   final StudioProject project;
@@ -46,6 +50,10 @@ class StudioTimeline extends StatefulWidget {
   final void Function(int clipIndex, {int? startMs, int? endMs}) onTrimCommit;
   final VoidCallback onTrimCancel;
   final ValueChanged<int>? onTapTransition;
+  final ValueChanged<StudioCaptionItem>? onTapCaption;
+  final ValueChanged<StudioAudioTrack>? onTapAudioTrack;
+  final Set<String> missingAudioIds;
+  final String? selectedCaptionId;
 
   @override
   State<StudioTimeline> createState() => _StudioTimelineState();
@@ -56,6 +64,8 @@ class _StudioTimelineState extends State<StudioTimeline> {
   static const double _kMinClipWidth = 60.0;
   static const double _kRulerHeight = 24.0;
   static const double _kTrackHeight = 64.0;
+  static const double _kLaneHeight = 28.0;
+  static const double _kLaneGap = 6.0;
   static const double _kSidePad = 24.0;
   static const double _kHandleVis = 14.0;
   static const double _kHandleHit = 48.0;
@@ -187,15 +197,24 @@ class _StudioTimelineState extends State<StudioTimeline> {
     }
     final innerW = totalW + _kSidePad * 2;
     final playheadX = _kSidePad + _globalMsToX(widget.playheadMs);
+    final hasCaptions = widget.project.captions.isNotEmpty;
+    final hasAudioTracks = widget.project.audioTracks.isNotEmpty;
+    final totalHeight =
+        _kRulerHeight +
+        _kTrackHeight +
+        16 +
+        (hasCaptions ? _kLaneHeight + _kLaneGap : 0) +
+        (hasAudioTracks ? _kLaneHeight + _kLaneGap : 0);
+    final totalProjectMs = widget.project.totalDurationMs;
 
     return SizedBox(
-      height: _kRulerHeight + _kTrackHeight + 16,
+      height: totalHeight,
       child: SingleChildScrollView(
         controller: _scroll,
         scrollDirection: Axis.horizontal,
         child: SizedBox(
           width: innerW,
-          height: _kRulerHeight + _kTrackHeight + 16,
+          height: totalHeight,
           child: Stack(
             children: [
               Column(
@@ -215,7 +234,7 @@ class _StudioTimelineState extends State<StudioTimeline> {
                       height: _kRulerHeight,
                       child: CustomPaint(
                         painter: _StudioRulerPainter(
-                          totalMs: widget.project.totalDurationMs,
+                          totalMs: totalProjectMs,
                           msToX: _globalMsToX,
                           sidePad: _kSidePad,
                           color: scheme.onSurfaceVariant,
@@ -252,6 +271,206 @@ class _StudioTimelineState extends State<StudioTimeline> {
                       ],
                     ),
                   ),
+                  // Jalur teks/caption (F13e-3-tsf).
+                  if (hasCaptions) ...[
+                    const SizedBox(height: _kLaneGap),
+                    SizedBox(
+                      width: innerW,
+                      height: _kLaneHeight,
+                      child: Stack(
+                        children: [
+                          for (final cap in widget.project.captions)
+                            Builder(
+                              builder: (context) {
+                                final x0 =
+                                    _kSidePad + _globalMsToX(cap.startMs);
+                                final x1 = _kSidePad + _globalMsToX(cap.endMs);
+                                final w = math.max(44.0, x1 - x0);
+                                final isSelected =
+                                    cap.id == widget.selectedCaptionId;
+                                final labelText = cap.text.replaceAll(
+                                  '\n',
+                                  ' ',
+                                );
+                                return Positioned(
+                                  left: x0.clamp(
+                                    0.0,
+                                    math.max(0.0, innerW - w),
+                                  ),
+                                  width: math.min(w, innerW),
+                                  top: 0,
+                                  height: _kLaneHeight,
+                                  child: Semantics(
+                                    button: true,
+                                    selected: isSelected,
+                                    label: 'Teks $labelText',
+                                    excludeSemantics: true,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: widget.onTapCaption == null
+                                          ? null
+                                          : () => widget.onTapCaption!(cap),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? scheme.tertiaryContainer
+                                              : scheme.surfaceContainerHighest,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          border: Border.all(
+                                            color: isSelected
+                                                ? scheme.tertiary
+                                                : scheme.outlineVariant,
+                                            width: isSelected ? 1.8 : 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Symbols.title_rounded,
+                                              size: 13,
+                                              color: isSelected
+                                                  ? scheme.onTertiaryContainer
+                                                  : scheme.onSurfaceVariant,
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Expanded(
+                                              child: Text(
+                                                labelText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: isSelected
+                                                      ? scheme
+                                                            .onTertiaryContainer
+                                                      : scheme.onSurface,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  // Jalur track audio terpisah (F13e-3-tsf).
+                  if (hasAudioTracks) ...[
+                    const SizedBox(height: _kLaneGap),
+                    SizedBox(
+                      width: innerW,
+                      height: _kLaneHeight,
+                      child: Stack(
+                        children: [
+                          for (final track in widget.project.audioTracks)
+                            Builder(
+                              builder: (context) {
+                                final startGlobal = track.offsetMs.clamp(
+                                  0,
+                                  totalProjectMs,
+                                );
+                                final endGlobal = track.effectiveEndGlobalMs(
+                                  totalProjectMs,
+                                );
+                                final x0 =
+                                    _kSidePad + _globalMsToX(startGlobal);
+                                final x1 = _kSidePad + _globalMsToX(endGlobal);
+                                final w = math.max(44.0, x1 - x0);
+                                final missing = widget.missingAudioIds.contains(
+                                  track.id,
+                                );
+                                return Positioned(
+                                  left: x0.clamp(
+                                    0.0,
+                                    math.max(0.0, innerW - w),
+                                  ),
+                                  width: math.min(w, innerW),
+                                  top: 0,
+                                  height: _kLaneHeight,
+                                  child: Semantics(
+                                    button: true,
+                                    label: missing
+                                        ? 'Audio ${track.name} hilang'
+                                        : 'Audio ${track.name}',
+                                    excludeSemantics: true,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: widget.onTapAudioTrack == null
+                                          ? null
+                                          : () =>
+                                                widget.onTapAudioTrack!(track),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: missing
+                                              ? scheme.errorContainer
+                                              : scheme.secondaryContainer,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          border: Border.all(
+                                            color: missing
+                                                ? scheme.error
+                                                : scheme.secondary,
+                                            width: 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              missing
+                                                  ? Symbols.broken_image_rounded
+                                                  : (track.muted
+                                                        ? Symbols
+                                                              .volume_off_rounded
+                                                        : Symbols
+                                                              .music_note_rounded),
+                                              size: 13,
+                                              color: missing
+                                                  ? scheme.onErrorContainer
+                                                  : scheme.onSecondaryContainer,
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Expanded(
+                                              child: Text(
+                                                track.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: missing
+                                                      ? scheme.onErrorContainer
+                                                      : scheme
+                                                            .onSecondaryContainer,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
 

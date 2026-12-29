@@ -165,6 +165,10 @@ class MainActivity : FlutterFragmentActivity() {
         subtitlePickerHandler = subtitlePicker
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/subtitle_picker")
             .setMethodCallHandler(subtitlePicker)
+        val audioPicker = AudioPickerHandler(this)
+        audioPickerHandler = audioPicker
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/audio_picker")
+            .setMethodCallHandler(audioPicker)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/media_share")
             .setMethodCallHandler(MediaShareHandler(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/collage")
@@ -200,6 +204,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var mediaFolderHandler: MediaFolderHandler? = null
     private var backupSafHandler: BackupSafHandler? = null
     private var subtitlePickerHandler: SubtitlePickerHandler? = null
+    private var audioPickerHandler: AudioPickerHandler? = null
     private var mediaPlaybackHandler: MediaPlaybackHandler? = null
     private var pipHandler: PipHandler? = null
 
@@ -242,6 +247,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (mediaFolderHandler?.onActivityResult(requestCode, resultCode) == true) return
         if (backupSafHandler?.onActivityResult(requestCode, resultCode, data) == true) return
         if (subtitlePickerHandler?.onActivityResult(requestCode, resultCode, data) == true) return
+        if (audioPickerHandler?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 

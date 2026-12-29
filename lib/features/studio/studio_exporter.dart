@@ -11,7 +11,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../data/media_saver.dart';
+import 'studio_caption_renderer.dart';
 import 'studio_project_models.dart';
+import 'studio_project_store.dart';
 
 /// Pilihan resolusi ekspor MP4 gabungan dasar (`F13e-1-tsf`).
 enum StudioExportResolution {
@@ -151,13 +153,16 @@ String buildAtempoChain(double speed) {
 }
 
 /// Susun argumen FFmpegKit untuk menggabungkan [clips] beserta kecepatan
-/// konstan, *speed curve*, transisi `xfade`/`acrossfade`, dan audio senyap
-/// (`anullsrc`) untuk klip bisu (`F13e-2-tsf`).
+/// konstan, *speed curve*, transisi `xfade`/`acrossfade`, audio senyap
+/// (`anullsrc`) untuk klip bisu (`F13e-2-tsf`), serta overlay teks/caption &
+/// *mixing* track audio terpisah (`F13e-3-tsf`).
 List<String> buildStudioFfmpegArgs({
   required StudioProject project,
   required List<StudioClipItem> clips,
   required String outputPath,
   required ({int width, int height}) dims,
+  List<StudioRenderedCaption> renderedCaptions = const [],
+  Set<String> missingAudioIds = const {},
 }) {
   final args = <String>['-y', '-v', 'error'];
   final filterParts = <String>[];
@@ -167,6 +172,11 @@ List<String> buildStudioFfmpegArgs({
     final startSec = (c.trimStartMs / 1000.0).toStringAsFixed(3);
     final srcDurSec = (c.trimmedDurationMs / 1000.0).toStringAsFixed(3);
     final effDurSec = (c.effectiveDurationMs / 1000.0).toStringAsFixed(3);
+    final clipVol = c.volume.clamp(0.0, kStudioMaxVolume).toDouble();
+    final useClipAudio = c.hasAudio && clipVol > 0.001;
+    final clipVolFilter = (clipVol - 1.0).abs() > 1e-3
+        ? ',volume=${clipVol.toStringAsFixed(3)}'
+        : '';
     args.addAll(['-ss', startSec, '-t', srcDurSec, '-i', c.path]);
 
     if (c.speedMode == StudioSpeedMode.curve && c.hasCustomSpeed) {
@@ -174,7 +184,7 @@ List<String> buildStudioFfmpegArgs({
       final segDurMs = c.trimmedDurationMs / segCount;
       final vLabels = [for (var k = 0; k < segCount; k++) '[v${i}_s$k]'];
       filterParts.add('[$i:v]split=$segCount${vLabels.join()}');
-      if (c.hasAudio) {
+      if (useClipAudio) {
         final aLabels = [for (var k = 0; k < segCount; k++) '[a${i}_s$k]'];
         filterParts.add('[$i:a]asplit=$segCount${aLabels.join()}');
       }
@@ -191,7 +201,7 @@ List<String> buildStudioFfmpegArgs({
         filterParts.add(
           '[v${i}_s$k]trim=start=$s0:end=$s1,setpts=(PTS-STARTPTS)/$vkStr[v${i}_p$k]',
         );
-        if (c.hasAudio) {
+        if (useClipAudio) {
           final atempo = buildAtempoChain(vk);
           filterParts.add(
             '[a${i}_s$k]atrim=start=$s0:end=$s1,asetpts=PTS-STARTPTS,$atempo[a${i}_p$k]',
@@ -202,7 +212,7 @@ List<String> buildStudioFfmpegArgs({
         }
       }
 
-      if (c.hasAudio) {
+      if (useClipAudio) {
         filterParts.add(
           '${concatBuf}concat=n=$segCount:v=1:a=1[v${i}_c][a${i}_c]',
         );
@@ -212,8 +222,8 @@ List<String> buildStudioFfmpegArgs({
           'setsar=1,fps=30,format=yuv420p,settb=AVTB[v$i]',
         );
         filterParts.add(
-          '[a${i}_c]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,'
-          'apad=whole_dur=$effDurSec,atrim=0:$effDurSec,asetpts=PTS-STARTPTS[a$i]',
+          '[a${i}_c]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo'
+          '$clipVolFilter,apad=whole_dur=$effDurSec,atrim=0:$effDurSec,asetpts=PTS-STARTPTS[a$i]',
         );
       } else {
         filterParts.add('${concatBuf}concat=n=$segCount:v=1:a=0[v${i}_c]');
@@ -237,11 +247,11 @@ List<String> buildStudioFfmpegArgs({
         'pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:black,'
         'setsar=1,fps=30,format=yuv420p,settb=AVTB[v$i]',
       );
-      if (c.hasAudio) {
+      if (useClipAudio) {
         final atempoPart = speedActive ? '${buildAtempoChain(safeSpeed)},' : '';
         filterParts.add(
-          '[$i:a]${atempoPart}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,'
-          'apad=whole_dur=$effDurSec,atrim=0:$effDurSec,asetpts=PTS-STARTPTS[a$i]',
+          '[$i:a]${atempoPart}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo'
+          '$clipVolFilter,apad=whole_dur=$effDurSec,atrim=0:$effDurSec,asetpts=PTS-STARTPTS[a$i]',
         );
       } else {
         filterParts.add('anullsrc=r=44100:cl=stereo:d=$effDurSec[a$i]');
@@ -255,6 +265,8 @@ List<String> buildStudioFfmpegArgs({
     aspectRatio: project.aspectRatio,
     updatedAtMs: project.updatedAtMs,
     clips: List.unmodifiable(clips),
+    captions: project.captions,
+    audioTracks: project.audioTracks,
   );
 
   var vCur = 'v0';
@@ -286,6 +298,62 @@ List<String> buildStudioFfmpegArgs({
     }
     vCur = nextV;
     aCur = nextA;
+  }
+
+  // Mixing track audio terpisah (F13e-3-tsf).
+  var nextInputIdx = clips.length;
+  final totalProjectMs = validProject.totalDurationMs;
+  final totalSec = (totalProjectMs / 1000.0).toStringAsFixed(3);
+  final activeAudioLabels = <String>[];
+  for (var k = 0; k < validProject.audioTracks.length; k++) {
+    final t = validProject.audioTracks[k];
+    if (missingAudioIds.contains(t.id) || isVaultProtectedPath(t.path)) {
+      continue;
+    }
+    if (t.effectiveVolume <= 1e-3) continue;
+    final playDurMs = t.playableDurationMs(totalProjectMs);
+    if (playDurMs <= 0) continue;
+
+    final audIdx = nextInputIdx++;
+    final ssSec = (t.trimStartMs / 1000.0).toStringAsFixed(3);
+    final tSec = (playDurMs / 1000.0).toStringAsFixed(3);
+    args.addAll(['-ss', ssSec, '-t', tSec, '-i', t.path]);
+
+    final chain = StringBuffer(
+      '[$audIdx:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo',
+    );
+    if ((t.effectiveVolume - 1.0).abs() > 1e-3) {
+      chain.write(',volume=${t.effectiveVolume.toStringAsFixed(3)}');
+    }
+    if (t.offsetMs > 0) {
+      chain.write(',adelay=${t.offsetMs}|${t.offsetMs}');
+    }
+    final label = 'atrk$k';
+    chain.write(
+      ',apad=whole_dur=$totalSec,atrim=0:$totalSec,asetpts=PTS-STARTPTS[$label]',
+    );
+    filterParts.add(chain.toString());
+    activeAudioLabels.add('[$label]');
+  }
+  if (activeAudioLabels.isNotEmpty) {
+    filterParts.add(
+      '[$aCur]${activeAudioLabels.join()}amix=inputs=${1 + activeAudioLabels.length}:duration=first:dropout_transition=0:normalize=0[amix_out]',
+    );
+    aCur = 'amix_out';
+  }
+
+  // Overlay PNG teks/caption sesuai rentang waktu proyek (F13e-3-tsf).
+  for (var k = 0; k < renderedCaptions.length; k++) {
+    final rc = renderedCaptions[k];
+    final capIdx = nextInputIdx++;
+    args.addAll(['-i', rc.path]);
+    final sSec = (rc.startMs / 1000.0).toStringAsFixed(3);
+    final eSec = (rc.endMs / 1000.0).toStringAsFixed(3);
+    final nextV = 'vcap$k';
+    filterParts.add(
+      '[$vCur][$capIdx:v]overlay=x=${rc.xPx}:y=${rc.yPx}:enable=\'between(t,$sSec,$eSec)\':eof_action=repeat:shortest=0[$nextV]',
+    );
+    vCur = nextV;
   }
 
   args.addAll([
@@ -381,12 +449,24 @@ abstract final class StudioExporter {
         aspectRatio: project.aspectRatio,
         updatedAtMs: project.updatedAtMs,
         clips: List.unmodifiable(validClips),
+        captions: project.captions,
+        audioTracks: project.audioTracks,
+      );
+      final missingAudioIds = findMissingAudioIds(validProject);
+      final hasPlayableExternalAudio = validProject.audioTracks.any(
+        (t) =>
+            !missingAudioIds.contains(t.id) &&
+            t.effectiveVolume > 1e-3 &&
+            t.playableDurationMs(validProject.totalDurationMs) > 0,
       );
       final canTryMedia3 =
           project.aspectRatio == StudioAspectRatio.original &&
           allSameAudio &&
           !validProject.hasAnyTransition &&
-          !validProject.hasAnySpeedEffect;
+          !validProject.hasAnySpeedEffect &&
+          !validProject.hasActiveCaptions &&
+          !hasPlayableExternalAudio &&
+          !validProject.hasCustomClipVolume;
 
       String? engineUsed;
       var ok = false;
@@ -415,6 +495,29 @@ abstract final class StudioExporter {
         final outFile = File(outputPath);
         if (await outFile.exists()) await outFile.delete();
         job.progress.value = 0.0;
+        final renderedCaptions = <StudioRenderedCaption>[];
+        if (validProject.hasActiveCaptions) {
+          job.stageLabel.value = 'Menyiapkan teks & caption…';
+          for (var k = 0; k < validProject.captions.length; k++) {
+            if (job.isCancelled) {
+              return const StudioExportOutcome(
+                status: StudioExportStatus.cancelled,
+              );
+            }
+            final cap = validProject.captions[k];
+            if (cap.text.trim().isEmpty || cap.durationMs <= 0) continue;
+            final pngPath =
+                '${workDir.path}${Platform.pathSeparator}caption_$k.png';
+            final rendered = await renderStudioCaptionPng(
+              caption: cap,
+              canvasWidth: dims.width,
+              canvasHeight: dims.height,
+              projectDurationMs: validProject.totalDurationMs,
+              outputPath: pngPath,
+            );
+            if (rendered != null) renderedCaptions.add(rendered);
+          }
+        }
         job.stageLabel.value = 'Menyelaraskan klip & mengekspor…';
         ok = await _runFfmpegConcat(
           job,
@@ -422,6 +525,8 @@ abstract final class StudioExporter {
           validClips,
           outputPath,
           dims,
+          renderedCaptions: renderedCaptions,
+          missingAudioIds: missingAudioIds,
         );
         if (job.isCancelled) {
           return const StudioExportOutcome(
@@ -518,14 +623,18 @@ abstract final class StudioExporter {
     StudioProject project,
     List<StudioClipItem> clips,
     String outputPath,
-    ({int width, int height}) dims,
-  ) async {
+    ({int width, int height}) dims, {
+    List<StudioRenderedCaption> renderedCaptions = const [],
+    Set<String> missingAudioIds = const {},
+  }) async {
     final totalMs = project.totalDurationMs;
     final args = buildStudioFfmpegArgs(
       project: project,
       clips: clips,
       outputPath: outputPath,
       dims: dims,
+      renderedCaptions: renderedCaptions,
+      missingAudioIds: missingAudioIds,
     );
 
     final completer = Completer<bool>();

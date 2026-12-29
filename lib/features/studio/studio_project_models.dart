@@ -15,6 +15,346 @@ const int kStudioDefaultTransitionMs = 500;
 const double kStudioMinSpeed = 0.25;
 const double kStudioMaxSpeed = 4.0;
 
+/// Konstanta teks/caption & track audio terpisah (`F13e-3-tsf`).
+const int kStudioMinCaptionDurationMs = 300;
+const int kStudioDefaultCaptionDurationMs = 2500;
+const double kStudioMinCaptionScale = 0.6;
+const double kStudioMaxCaptionScale = 2.2;
+const int kStudioMinAudioDurationMs = 300;
+const double kStudioMaxVolume = 2.0;
+
+/// Gaya latar belakang untuk item teks/caption Studio (`F13e-3-tsf`).
+enum StudioCaptionBgStyle {
+  none('Tanpa latar'),
+  darkPill('Pill gelap'),
+  lightPill('Pill terang');
+
+  const StudioCaptionBgStyle(this.label);
+
+  final String label;
+
+  static StudioCaptionBgStyle fromName(String? raw) => values.firstWhere(
+    (e) => e.name == raw,
+    orElse: () => StudioCaptionBgStyle.darkPill,
+  );
+}
+
+/// Satu item teks/caption overlay pada timeline Studio Multi-Klip
+/// (`F13e-3-tsf`). Koordinat `(x, y)` dinormalisasi pada `[0..1]` agar hasil
+/// pratinjau konsisten dengan ekspor native.
+@immutable
+class StudioCaptionItem {
+  const StudioCaptionItem({
+    required this.id,
+    required this.text,
+    required this.startMs,
+    required this.endMs,
+    this.x = 0.5,
+    this.y = 0.82,
+    this.sizeScale = 1.0,
+    this.colorValue = 0xFFFFFFFF,
+    this.bgStyle = StudioCaptionBgStyle.darkPill,
+  });
+
+  final String id;
+  final String text;
+  final int startMs;
+  final int endMs;
+  final double x;
+  final double y;
+  final double sizeScale;
+  final int colorValue;
+  final StudioCaptionBgStyle bgStyle;
+
+  int get durationMs => math.max(0, endMs - startMs);
+
+  bool isVisibleAt(int globalMs) =>
+      text.trim().isNotEmpty && globalMs >= startMs && globalMs <= endMs;
+
+  StudioCaptionItem clampedToProject(int totalDurationMs) {
+    final safeTotal = math.max(0, totalDurationMs);
+    final minLen = math.min(kStudioMinCaptionDurationMs, safeTotal);
+    var nextStart = startMs.clamp(0, safeTotal);
+    var nextEnd = endMs.clamp(0, safeTotal);
+    if (nextEnd - nextStart < minLen) {
+      if (nextStart + minLen <= safeTotal) {
+        nextEnd = nextStart + minLen;
+      } else {
+        nextEnd = safeTotal;
+        nextStart = math.max(0, nextEnd - minLen);
+      }
+    }
+    return StudioCaptionItem(
+      id: id,
+      text: text,
+      startMs: nextStart,
+      endMs: nextEnd,
+      x: x.clamp(0.05, 0.95).toDouble(),
+      y: y.clamp(0.05, 0.95).toDouble(),
+      sizeScale: sizeScale
+          .clamp(kStudioMinCaptionScale, kStudioMaxCaptionScale)
+          .toDouble(),
+      colorValue: colorValue,
+      bgStyle: bgStyle,
+    );
+  }
+
+  StudioCaptionItem copyWith({
+    String? id,
+    String? text,
+    int? startMs,
+    int? endMs,
+    double? x,
+    double? y,
+    double? sizeScale,
+    int? colorValue,
+    StudioCaptionBgStyle? bgStyle,
+  }) => StudioCaptionItem(
+    id: id ?? this.id,
+    text: text ?? this.text,
+    startMs: startMs ?? this.startMs,
+    endMs: endMs ?? this.endMs,
+    x: (x ?? this.x).clamp(0.05, 0.95).toDouble(),
+    y: (y ?? this.y).clamp(0.05, 0.95).toDouble(),
+    sizeScale: (sizeScale ?? this.sizeScale)
+        .clamp(kStudioMinCaptionScale, kStudioMaxCaptionScale)
+        .toDouble(),
+    colorValue: colorValue ?? this.colorValue,
+    bgStyle: bgStyle ?? this.bgStyle,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'text': text,
+    'startMs': startMs,
+    'endMs': endMs,
+    'x': x,
+    'y': y,
+    'sizeScale': sizeScale,
+    'colorValue': colorValue,
+    'bgStyle': bgStyle.name,
+  };
+
+  factory StudioCaptionItem.fromJson(Map<Object?, Object?> json) {
+    final start = math.max(0, (json['startMs'] as num?)?.toInt() ?? 0);
+    final end = math.max(start, (json['endMs'] as num?)?.toInt() ?? start);
+    return StudioCaptionItem(
+      id: (json['id'] as String?) ?? '',
+      text: (json['text'] as String?) ?? '',
+      startMs: start,
+      endMs: end,
+      x: ((json['x'] as num?)?.toDouble() ?? 0.5).clamp(0.05, 0.95).toDouble(),
+      y: ((json['y'] as num?)?.toDouble() ?? 0.82).clamp(0.05, 0.95).toDouble(),
+      sizeScale: ((json['sizeScale'] as num?)?.toDouble() ?? 1.0)
+          .clamp(kStudioMinCaptionScale, kStudioMaxCaptionScale)
+          .toDouble(),
+      colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFFFFFFFF,
+      bgStyle: StudioCaptionBgStyle.fromName(json['bgStyle'] as String?),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is StudioCaptionItem &&
+      other.id == id &&
+      other.text == text &&
+      other.startMs == startMs &&
+      other.endMs == endMs &&
+      (other.x - x).abs() < 1e-4 &&
+      (other.y - y).abs() < 1e-4 &&
+      (other.sizeScale - sizeScale).abs() < 1e-4 &&
+      other.colorValue == colorValue &&
+      other.bgStyle == bgStyle;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    text,
+    startMs,
+    endMs,
+    x.toStringAsFixed(3),
+    y.toStringAsFixed(3),
+    sizeScale.toStringAsFixed(3),
+    colorValue,
+    bgStyle,
+  );
+}
+
+/// Satu track audio lokal terpisah pada proyek Studio Multi-Klip
+/// (`F13e-3-tsf`).
+@immutable
+class StudioAudioTrack {
+  const StudioAudioTrack({
+    required this.id,
+    required this.path,
+    required this.name,
+    required this.sourceDurationMs,
+    this.offsetMs = 0,
+    this.trimStartMs = 0,
+    required this.trimEndMs,
+    this.volume = 1.0,
+    this.muted = false,
+  });
+
+  final String id;
+  final String path;
+  final String name;
+  final int sourceDurationMs;
+  final int offsetMs;
+  final int trimStartMs;
+  final int trimEndMs;
+  final double volume;
+  final bool muted;
+
+  int get trimmedDurationMs {
+    final safeMax = math.max(0, sourceDurationMs);
+    final start = trimStartMs.clamp(0, safeMax);
+    final end = trimEndMs.clamp(start, safeMax);
+    return end - start;
+  }
+
+  int effectiveEndGlobalMs(int projectDurationMs) {
+    final safeProject = math.max(0, projectDurationMs);
+    final safeOffset = math.max(0, offsetMs);
+    return math.min(safeProject, safeOffset + trimmedDurationMs);
+  }
+
+  int playableDurationMs(int projectDurationMs) {
+    final safeOffset = math.max(0, offsetMs);
+    return math.max(0, effectiveEndGlobalMs(projectDurationMs) - safeOffset);
+  }
+
+  double get effectiveVolume =>
+      muted ? 0.0 : volume.clamp(0.0, kStudioMaxVolume).toDouble();
+
+  /// Posisi sumber audio (ms) saat playhead proyek berada di [globalMs].
+  /// Mengembalikan `null` jika track tidak aktif pada posisi tersebut.
+  int? sourceMsAtGlobal(int globalMs, int projectDurationMs) {
+    final safeOffset = math.max(0, offsetMs);
+    final endGlobal = effectiveEndGlobalMs(projectDurationMs);
+    if (globalMs < safeOffset || globalMs >= endGlobal) return null;
+    final safeMax = math.max(0, sourceDurationMs);
+    final start = trimStartMs.clamp(0, safeMax);
+    return (start + (globalMs - safeOffset)).clamp(0, safeMax);
+  }
+
+  StudioAudioTrack clamped() {
+    final safeMax = math.max(0, sourceDurationMs);
+    final minLen = math.min(kStudioMinAudioDurationMs, safeMax);
+    var nextStart = trimStartMs.clamp(0, safeMax);
+    var nextEnd = trimEndMs.clamp(0, safeMax);
+    if (nextEnd - nextStart < minLen) {
+      if (nextStart + minLen <= safeMax) {
+        nextEnd = nextStart + minLen;
+      } else {
+        nextEnd = safeMax;
+        nextStart = math.max(0, nextEnd - minLen);
+      }
+    }
+    return StudioAudioTrack(
+      id: id,
+      path: path,
+      name: name,
+      sourceDurationMs: safeMax,
+      offsetMs: math.max(0, offsetMs),
+      trimStartMs: nextStart,
+      trimEndMs: nextEnd,
+      volume: volume.clamp(0.0, kStudioMaxVolume).toDouble(),
+      muted: muted,
+    );
+  }
+
+  StudioAudioTrack copyWith({
+    String? id,
+    String? path,
+    String? name,
+    int? sourceDurationMs,
+    int? offsetMs,
+    int? trimStartMs,
+    int? trimEndMs,
+    double? volume,
+    bool? muted,
+  }) => StudioAudioTrack(
+    id: id ?? this.id,
+    path: path ?? this.path,
+    name: name ?? this.name,
+    sourceDurationMs: sourceDurationMs ?? this.sourceDurationMs,
+    offsetMs: math.max(0, offsetMs ?? this.offsetMs),
+    trimStartMs: trimStartMs ?? this.trimStartMs,
+    trimEndMs: trimEndMs ?? this.trimEndMs,
+    volume: (volume ?? this.volume).clamp(0.0, kStudioMaxVolume).toDouble(),
+    muted: muted ?? this.muted,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'path': path,
+    'name': name,
+    'sourceDurationMs': sourceDurationMs,
+    'offsetMs': offsetMs,
+    'trimStartMs': trimStartMs,
+    'trimEndMs': trimEndMs,
+    'volume': volume,
+    'muted': muted,
+  };
+
+  factory StudioAudioTrack.fromJson(Map<Object?, Object?> json) {
+    final srcDur = math.max(
+      0,
+      (json['sourceDurationMs'] as num?)?.toInt() ?? 0,
+    );
+    final start = ((json['trimStartMs'] as num?)?.toInt() ?? 0).clamp(
+      0,
+      srcDur,
+    );
+    final end = ((json['trimEndMs'] as num?)?.toInt() ?? srcDur).clamp(
+      start,
+      srcDur,
+    );
+    return StudioAudioTrack(
+      id: (json['id'] as String?) ?? '',
+      path: (json['path'] as String?) ?? '',
+      name: ((json['name'] as String?) ?? '').trim().isEmpty
+          ? 'Audio'
+          : (json['name'] as String).trim(),
+      sourceDurationMs: srcDur,
+      offsetMs: math.max(0, (json['offsetMs'] as num?)?.toInt() ?? 0),
+      trimStartMs: start,
+      trimEndMs: end,
+      volume: ((json['volume'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.0, kStudioMaxVolume)
+          .toDouble(),
+      muted: (json['muted'] as bool?) ?? false,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is StudioAudioTrack &&
+      other.id == id &&
+      other.path == path &&
+      other.name == name &&
+      other.sourceDurationMs == sourceDurationMs &&
+      other.offsetMs == offsetMs &&
+      other.trimStartMs == trimStartMs &&
+      other.trimEndMs == trimEndMs &&
+      (other.volume - volume).abs() < 1e-4 &&
+      other.muted == muted;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    path,
+    name,
+    sourceDurationMs,
+    offsetMs,
+    trimStartMs,
+    trimEndMs,
+    volume.toStringAsFixed(3),
+    muted,
+  );
+}
+
 /// Gaya transisi keluar menuju klip berikutnya (`F13e-2-tsf`).
 enum StudioTransitionType {
   none('Potong langsung', null),
@@ -608,6 +948,8 @@ class StudioProject {
     this.aspectRatio = StudioAspectRatio.original,
     required this.updatedAtMs,
     this.clips = const [],
+    this.captions = const [],
+    this.audioTracks = const [],
   });
 
   static const int schemaVersion = 1;
@@ -617,6 +959,8 @@ class StudioProject {
   final StudioAspectRatio aspectRatio;
   final int updatedAtMs;
   final List<StudioClipItem> clips;
+  final List<StudioCaptionItem> captions;
+  final List<StudioAudioTrack> audioTracks;
 
   /// Batas maksimal durasi transisi antara klip [index] dan `[index + 1]`.
   int maxTransitionMs(int index) {
@@ -650,6 +994,16 @@ class StudioProject {
   }
 
   bool get hasAnySpeedEffect => clips.any((c) => c.hasCustomSpeed);
+
+  bool get hasCustomClipVolume =>
+      clips.any((c) => (c.volume - 1.0).abs() > 1e-3);
+
+  bool get hasActiveCaptions =>
+      captions.any((c) => c.text.trim().isNotEmpty && c.durationMs > 0);
+
+  bool get hasActiveAudioTracks => audioTracks.any(
+    (t) => t.trimmedDurationMs > 0 && t.effectiveVolume > 1e-3,
+  );
 
   /// Awal posisi global (ms) dari klip di indeks [clipIndex] dengan
   /// memperhitungkan durasi efektif & *overlap* transisi.
@@ -707,6 +1061,8 @@ class StudioProject {
     String? name,
     StudioAspectRatio? aspectRatio,
     List<StudioClipItem>? clips,
+    List<StudioCaptionItem>? captions,
+    List<StudioAudioTrack>? audioTracks,
     int? updatedAtMs,
   }) => StudioProject(
     id: id,
@@ -714,7 +1070,90 @@ class StudioProject {
     aspectRatio: aspectRatio ?? this.aspectRatio,
     updatedAtMs: updatedAtMs ?? DateTime.now().millisecondsSinceEpoch,
     clips: clips ?? this.clips,
+    captions: captions ?? this.captions,
+    audioTracks: audioTracks ?? this.audioTracks,
   );
+
+  /// Tambah item teks/caption yang dibatasi pada durasi proyek saat ini.
+  StudioProject withCaptionAdded(StudioCaptionItem caption) {
+    final safe = caption.clampedToProject(totalDurationMs);
+    if (safe.id.trim().isEmpty || safe.text.trim().isEmpty) return this;
+    return _touch(captions: List.unmodifiable([...captions, safe]));
+  }
+
+  /// Perbarui item teks/caption berdasarkan `id`.
+  StudioProject withCaptionUpdated(StudioCaptionItem caption) {
+    final idx = captions.indexWhere((c) => c.id == caption.id);
+    if (idx < 0) return this;
+    final safe = caption.clampedToProject(totalDurationMs);
+    if (captions[idx] == safe) return this;
+    final next = List<StudioCaptionItem>.from(captions);
+    next[idx] = safe;
+    return _touch(captions: List.unmodifiable(next));
+  }
+
+  /// Hapus item teks/caption berdasarkan `id`.
+  StudioProject withCaptionDeleted(String captionId) {
+    if (!captions.any((c) => c.id == captionId)) return this;
+    return _touch(
+      captions: List.unmodifiable(captions.where((c) => c.id != captionId)),
+    );
+  }
+
+  /// Atur volume audio asli pada klip [index] (`0.0` bisu – `2.0` penguatan).
+  StudioProject withClipVolume(int index, double volume) {
+    if (index < 0 || index >= clips.length) return this;
+    final clamped = volume.clamp(0.0, kStudioMaxVolume).toDouble();
+    final prev = clips[index];
+    if ((prev.volume - clamped).abs() < 1e-4) return this;
+    final nextClips = List<StudioClipItem>.from(clips);
+    nextClips[index] = prev.copyWith(volume: clamped);
+    return _touch(clips: List.unmodifiable(nextClips));
+  }
+
+  /// Terapkan volume audio asli yang sama ke seluruh klip.
+  StudioProject withAllClipVolumes(double volume) {
+    if (clips.isEmpty) return this;
+    final clamped = volume.clamp(0.0, kStudioMaxVolume).toDouble();
+    var changed = false;
+    final nextClips = [
+      for (final c in clips)
+        if ((c.volume - clamped).abs() < 1e-4)
+          c
+        else
+          () {
+            changed = true;
+            return c.copyWith(volume: clamped);
+          }(),
+    ];
+    return changed ? _touch(clips: List.unmodifiable(nextClips)) : this;
+  }
+
+  /// Tambah track audio lokal terpisah.
+  StudioProject withAudioTrackAdded(StudioAudioTrack track) {
+    final safe = track.clamped();
+    if (safe.id.trim().isEmpty || safe.path.trim().isEmpty) return this;
+    return _touch(audioTracks: List.unmodifiable([...audioTracks, safe]));
+  }
+
+  /// Perbarui track audio terpisah berdasarkan `id`.
+  StudioProject withAudioTrackUpdated(StudioAudioTrack track) {
+    final idx = audioTracks.indexWhere((t) => t.id == track.id);
+    if (idx < 0) return this;
+    final safe = track.clamped();
+    if (audioTracks[idx] == safe) return this;
+    final next = List<StudioAudioTrack>.from(audioTracks);
+    next[idx] = safe;
+    return _touch(audioTracks: List.unmodifiable(next));
+  }
+
+  /// Hapus track audio terpisah berdasarkan `id`.
+  StudioProject withAudioTrackDeleted(String trackId) {
+    if (!audioTracks.any((t) => t.id == trackId)) return this;
+    return _touch(
+      audioTracks: List.unmodifiable(audioTracks.where((t) => t.id != trackId)),
+    );
+  }
 
   StudioProject withName(String nextName) =>
       _touch(name: nextName.trim().isEmpty ? name : nextName.trim());
@@ -926,6 +1365,9 @@ class StudioProject {
     'aspectRatio': aspectRatio.name,
     'updatedAtMs': updatedAtMs,
     'clips': [for (final c in clips) c.toJson()],
+    if (captions.isNotEmpty) 'captions': [for (final c in captions) c.toJson()],
+    if (audioTracks.isNotEmpty)
+      'audioTracks': [for (final t in audioTracks) t.toJson()],
   };
 
   factory StudioProject.fromJson(Map<String, Object?> json) {
@@ -939,6 +1381,18 @@ class StudioProject {
                 if (e.key is String) e.key as String: e.value,
             }),
     ];
+    final rawCaptions = json['captions'];
+    final captions = <StudioCaptionItem>[
+      if (rawCaptions is List)
+        for (final item in rawCaptions)
+          if (item is Map<Object?, Object?>) StudioCaptionItem.fromJson(item),
+    ];
+    final rawAudioTracks = json['audioTracks'];
+    final audioTracks = <StudioAudioTrack>[
+      if (rawAudioTracks is List)
+        for (final item in rawAudioTracks)
+          if (item is Map<Object?, Object?>) StudioAudioTrack.fromJson(item),
+    ];
     return StudioProject(
       id: (json['id'] as String?) ?? '',
       name: ((json['name'] as String?) ?? '').trim().isEmpty
@@ -947,6 +1401,8 @@ class StudioProject {
       aspectRatio: StudioAspectRatio.fromName(json['aspectRatio'] as String?),
       updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
       clips: List.unmodifiable(clips),
+      captions: List.unmodifiable(captions),
+      audioTracks: List.unmodifiable(audioTracks),
     );
   }
 
@@ -973,10 +1429,19 @@ class StudioProject {
       other.id == id &&
       other.name == name &&
       other.aspectRatio == aspectRatio &&
-      listEquals(other.clips, clips);
+      listEquals(other.clips, clips) &&
+      listEquals(other.captions, captions) &&
+      listEquals(other.audioTracks, audioTracks);
 
   @override
-  int get hashCode => Object.hash(id, name, aspectRatio, Object.hashAll(clips));
+  int get hashCode => Object.hash(
+    id,
+    name,
+    aspectRatio,
+    Object.hashAll(clips),
+    Object.hashAll(captions),
+    Object.hashAll(audioTracks),
+  );
 }
 
 /// Riwayat *undo/redo* proyek Studio Multi-Klip (batas **50 langkah**).
