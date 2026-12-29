@@ -931,6 +931,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     final updated = await showInfoSheet(
       context,
       asset: asset,
+      isPrivateVault: widget.isPrivateVault,
       onOpenSource: _openSourceVideo,
     );
     if (updated == null || !mounted) return;

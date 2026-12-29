@@ -3,6 +3,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/asset_note_store.dart';
 import '../../data/backup_service.dart';
 import '../../data/clip_origin_store.dart';
 import '../../data/favorites_store.dart';
@@ -66,8 +67,14 @@ class _PicturesPageState extends State<PicturesPage>
   VirtualAlbumStore? _virtualAlbums;
   OriginalBackupStore? _originalBackups;
   ClipOriginStore? _clipOrigins;
+  AssetNoteStore? _noteStore;
   int _valbumVersion = 0;
   int _editedVersion = 0;
+
+  // Hasil resolusi pencarian catatan lokal (`F13d-xmf`).
+  String _noteSearchKey = '';
+  int _noteSearchGen = 0;
+  List<AssetEntity> _noteMatchedAssets = const [];
 
   /// Fade singkat isi grid saat ganti chip.
   late final AnimationController _fade;
@@ -189,6 +196,76 @@ class _PicturesPageState extends State<PicturesPage>
         _clipOrigins = store..addListener(_onEditedSourcesChanged);
       }
     }
+    if (_noteStore == null) {
+      final store = AssetNoteScope.maybeOf(context);
+      if (store != null) {
+        _noteStore = store..addListener(_onNotesChanged);
+      }
+    }
+  }
+
+  void _onNotesChanged() {
+    if (!mounted) return;
+    final query = widget.controller.searchQuery.trim();
+    if (query.isNotEmpty && !widget.controller.isTagSearch) {
+      _noteSearchKey = '';
+      setState(() {});
+    }
+  }
+
+  void _syncNoteSearch(String rawQuery, GalleryFilter filter) {
+    final query = rawQuery.trim();
+    final store = _noteStore;
+    if (query.isEmpty || query.startsWith('#') || store == null) {
+      if (_noteSearchKey.isNotEmpty || _noteMatchedAssets.isNotEmpty) {
+        _noteSearchKey = '';
+        _noteMatchedAssets = const [];
+      }
+      return;
+    }
+    final key = '${filter.name}|${query.toLowerCase()}';
+    if (key == _noteSearchKey) return;
+    _noteSearchKey = key;
+    final gen = ++_noteSearchGen;
+    final trashed = MediaTrash.trashedIds;
+    final ids = store.matchingAssetIds(query, excludeIds: trashed);
+    if (ids.isEmpty) {
+      _noteMatchedAssets = const [];
+      return;
+    }
+    final byId = {for (final a in widget.controller.recents) a.id: a};
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || gen != _noteSearchGen) return;
+      _resolveNoteSearchAssets(ids, byId, filter, gen);
+    });
+  }
+
+  Future<void> _resolveNoteSearchAssets(
+    List<String> ids,
+    Map<String, AssetEntity> known,
+    GalleryFilter filter,
+    int gen,
+  ) async {
+    final resolved = <AssetEntity>[];
+    for (final id in ids) {
+      if (!mounted || gen != _noteSearchGen) return;
+      var entity = known[id];
+      if (entity == null) {
+        try {
+          entity = await AssetEntity.fromId(id);
+        } catch (_) {}
+      }
+      if (entity == null) continue;
+      if (filter == GalleryFilter.photo && entity.type != AssetType.image) {
+        continue;
+      }
+      if (filter == GalleryFilter.video && entity.type != AssetType.video) {
+        continue;
+      }
+      resolved.add(entity);
+    }
+    if (!mounted || gen != _noteSearchGen) return;
+    setState(() => _noteMatchedAssets = resolved);
   }
 
   void _onVirtualAlbumsChanged() {
@@ -213,6 +290,7 @@ class _PicturesPageState extends State<PicturesPage>
     _virtualAlbums?.removeListener(_onVirtualAlbumsChanged);
     _originalBackups?.removeListener(_onEditedSourcesChanged);
     _clipOrigins?.removeListener(_onEditedSourcesChanged);
+    _noteStore?.removeListener(_onNotesChanged);
     widget.favorites.removeListener(_onFavoritesChanged);
     MediaTrash.changes.removeListener(_onTrashChanged);
     _fade.dispose();
@@ -228,11 +306,12 @@ class _PicturesPageState extends State<PicturesPage>
     if (_favoritesRequested) _loadFavorites();
   }
 
-  /// Item dibuang ke Sampah / dipulihkan: daftar Favorit & Tag (cache
-  /// entitas sendiri, bukan feed controller) ikut dimuat ulang.
+  /// Item dibuang ke Sampah / dipulihkan: daftar Favorit, Tag, & pencarian
+  /// catatan ikut disegarkan (`ISU-021`).
   void _onTrashChanged() {
     _onFavoritesChanged();
     _onTagsChanged();
+    _onNotesChanged();
   }
 
   /// Mulai memuat daftar Favorit sekali, setelah galeri & izin siap. Wajib
@@ -499,6 +578,25 @@ class _PicturesPageState extends State<PicturesPage>
         if (shownTag != null) _ensureTag(shownTag);
         // Mengetik `#` tanpa tag yang cocok persis -> daftar tag + jumlah.
         final tagList = controller.isTagSearch && shownTag == null;
+        final query = controller.searchQuery.trim();
+        final textSearchActive = query.isNotEmpty && !controller.isTagSearch;
+        _syncNoteSearch(controller.searchQuery, controller.filter);
+
+        List<AssetEntity> applyNameOrNoteSearch(List<AssetEntity> source) {
+          if (!textSearchActive) return source;
+          final needle = query.toLowerCase();
+          final notes = _noteStore;
+          final trashed = MediaTrash.trashedIds;
+          return [
+            for (final a in source)
+              if (!trashed.contains(a.id) &&
+                  ((a.title?.toLowerCase().contains(needle) ?? false) ||
+                      (notes?.noteOf(a.id)?.toLowerCase().contains(needle) ??
+                          false)))
+                a,
+          ];
+        }
+
         final List<AssetEntity> rawAssets;
         final bool switching;
         if (tagList) {
@@ -506,13 +604,21 @@ class _PicturesPageState extends State<PicturesPage>
           switching = false;
         } else if (shownTag != null) {
           final list = _tagAssets[shownTag];
-          rawAssets = controller.applySearch(list ?? const []);
+          rawAssets = applyNameOrNoteSearch(list ?? const []);
           switching = list == null;
         } else if (favoritesFilter) {
-          rawAssets = controller.applySearch(_favoriteAssets ?? const []);
+          rawAssets = applyNameOrNoteSearch(_favoriteAssets ?? const []);
           switching = _favoriteAssets == null;
         } else {
-          rawAssets = controller.visibleRecents;
+          final base = controller.visibleRecents;
+          rawAssets = textSearchActive
+              ? mergeSearchResultsWithNotes<AssetEntity>(
+                  nameMatches: base,
+                  noteMatches: _noteMatchedAssets,
+                  idOf: (a) => a.id,
+                  trashedIds: MediaTrash.trashedIds,
+                )
+              : base;
           // Saringan lokal kosong selagi kueri cari berjalan: tunggu hasil
           // (jangan sempat tampil "Tidak ada yang cocok").
           switching =

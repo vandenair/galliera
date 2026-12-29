@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/asset_note_store.dart';
 import '../../data/clip_origin_store.dart';
 import '../../data/media_edit.dart';
 import '../../data/media_tools.dart';
@@ -16,6 +17,7 @@ import '../../data/media_tools.dart';
 Future<AssetEntity?> showInfoSheet(
   BuildContext context, {
   required AssetEntity asset,
+  bool isPrivateVault = false,
   ValueChanged<AssetEntity>? onOpenSource,
 }) async {
   AssetEntity? updated;
@@ -26,6 +28,7 @@ Future<AssetEntity?> showInfoSheet(
     useSafeArea: true,
     builder: (_) => _InfoSheet(
       asset: asset,
+      isPrivateVault: isPrivateVault,
       onChanged: (value) => updated = value,
       onOpenSource: onOpenSource,
     ),
@@ -36,11 +39,13 @@ Future<AssetEntity?> showInfoSheet(
 class _InfoSheet extends StatefulWidget {
   const _InfoSheet({
     required this.asset,
+    this.isPrivateVault = false,
     required this.onChanged,
     this.onOpenSource,
   });
 
   final AssetEntity asset;
+  final bool isPrivateVault;
   final ValueChanged<AssetEntity> onChanged;
   final ValueChanged<AssetEntity>? onOpenSource;
 
@@ -138,6 +143,49 @@ class _InfoSheetState extends State<_InfoSheet> {
     _messenger.currentState
       ?..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _openNoteEditor(AssetNoteStore store) async {
+    if (widget.isPrivateVault) return;
+    final existing = store.noteOf(_asset.id);
+    final outcome = await showModalBottomSheet<_NoteEditOutcome>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _NoteEditorSheet(initialText: existing ?? ''),
+    );
+    if (outcome == null || !mounted) return;
+    if (outcome.delete) {
+      _deleteNoteWithUndo(store);
+      return;
+    }
+    final normalized = AssetNoteStore.normalizeNote(outcome.text);
+    if (normalized.isEmpty) {
+      if (existing != null) _deleteNoteWithUndo(store);
+      return;
+    }
+    store.setNote(_asset.id, normalized, isPrivateVault: widget.isPrivateVault);
+  }
+
+  void _deleteNoteWithUndo(AssetNoteStore store) {
+    final deleted = store.deleteNote(_asset.id);
+    if (deleted == null) return;
+    _messenger.currentState
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: const Text('Catatan dihapus'),
+          action: SnackBarAction(
+            label: 'Urungkan',
+            onPressed: () => store.restoreNote(deleted),
+          ),
+        ),
+      );
   }
 
   /// Muat ulang entitas + info setelah perubahan berhasil.
@@ -322,11 +370,17 @@ class _InfoSheetState extends State<_InfoSheet> {
       ),
     ];
 
-    final height =
+    final noteStore = widget.isPrivateVault
+        ? null
+        : AssetNoteScope.maybeOf(context);
+    final baseHeight =
         _titleHeight +
         rows.length * _rowHeight +
+        (noteStore != null ? 108.0 : 0.0) +
         AppSpacing.lg +
         MediaQuery.paddingOf(context).bottom;
+    final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.85;
+    final height = baseHeight.clamp(180.0, maxSheetHeight);
 
     return SizedBox(
       height: height,
@@ -354,11 +408,288 @@ class _InfoSheetState extends State<_InfoSheet> {
                     ),
                   ),
                 ),
+                if (noteStore != null)
+                  ListenableBuilder(
+                    listenable: noteStore,
+                    builder: (context, _) => _NoteSection(
+                      note: noteStore.noteOf(_asset.id),
+                      onEdit: () => _openNoteEditor(noteStore),
+                      onDelete: () => _deleteNoteWithUndo(noteStore),
+                    ),
+                  ),
                 ...rows,
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _NoteSection extends StatelessWidget {
+  const _NoteSection({
+    required this.note,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final String? note;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final hasNote = note != null && note!.isNotEmpty;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        0,
+        AppSpacing.lg,
+        AppSpacing.sm,
+      ),
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: hasNote
+            ? InkWell(
+                onTap: onEdit,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.md,
+                    AppSpacing.xs,
+                    AppSpacing.md,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(
+                          Symbols.sticky_note_2_rounded,
+                          color: scheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Catatan',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              note!,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Ubah catatan',
+                        constraints: const BoxConstraints.tightFor(
+                          width: 48,
+                          height: 48,
+                        ),
+                        icon: const Icon(Symbols.edit_rounded, size: 20),
+                        onPressed: onEdit,
+                      ),
+                      IconButton(
+                        tooltip: 'Hapus catatan',
+                        constraints: const BoxConstraints.tightFor(
+                          width: 48,
+                          height: 48,
+                        ),
+                        icon: Icon(
+                          Symbols.delete_rounded,
+                          size: 20,
+                          color: scheme.error,
+                        ),
+                        onPressed: onDelete,
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : Semantics(
+                button: true,
+                label: 'Tambah catatan untuk media ini',
+                child: InkWell(
+                  onTap: onEdit,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 52),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Symbols.sticky_note_2_rounded,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: Text(
+                              'Tambah catatan',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Symbols.add_rounded,
+                            size: 20,
+                            color: scheme.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _NoteEditOutcome {
+  const _NoteEditOutcome({this.text = '', this.delete = false});
+
+  final String text;
+  final bool delete;
+}
+
+class _NoteEditorSheet extends StatefulWidget {
+  const _NoteEditorSheet({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_NoteEditorSheet> createState() => _NoteEditorSheetState();
+}
+
+class _NoteEditorSheetState extends State<_NoteEditorSheet> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialText,
+  );
+
+  bool get _hasExisting => widget.initialText.trim().isNotEmpty;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        MediaQuery.viewInsetsOf(context).bottom + AppSpacing.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 32,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: AppSpacing.md),
+              decoration: BoxDecoration(
+                color: scheme.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          Text(
+            _hasExisting ? 'Ubah catatan' : 'Tambah catatan',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            maxLines: 6,
+            minLines: 3,
+            maxLength: kMaxAssetNoteLength,
+            textCapitalization: TextCapitalization.sentences,
+            buildCounter:
+                (
+                  context, {
+                  required currentLength,
+                  required isFocused,
+                  required maxLength,
+                }) {
+                  if (maxLength == null || currentLength < 800) {
+                    return const SizedBox.shrink();
+                  }
+                  return Text(
+                    '$currentLength/$maxLength',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: currentLength >= maxLength
+                          ? scheme.error
+                          : scheme.onSurfaceVariant,
+                    ),
+                  );
+                },
+            decoration: const InputDecoration(
+              hintText: 'Tulis catatan pribadi untuk foto atau video ini…',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              if (_hasExisting)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    foregroundColor: scheme.error,
+                  ),
+                  onPressed: () => Navigator.of(
+                    context,
+                  ).pop(const _NoteEditOutcome(delete: true)),
+                  icon: const Icon(Symbols.delete_rounded, size: 18),
+                  label: const Text('Hapus'),
+                ),
+              const Spacer(),
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Batal'),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () => Navigator.of(
+                  context,
+                ).pop(_NoteEditOutcome(text: _controller.text)),
+                child: const Text('Simpan'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

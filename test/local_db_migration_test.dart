@@ -111,11 +111,11 @@ Uint8List _makeSqliteHeaderBytes(int userVersion, {int totalLength = 128}) {
 }
 
 void main() {
-  group('Audit skema & migrasi LocalDb (v1 -> v16)', () {
+  group('Audit skema & migrasi LocalDb (v1 -> v17)', () {
     test(
       'seluruh versi 1..LocalDb.version terdaftar berurutan tanpa celah',
       () {
-        expect(LocalDb.version, 16);
+        expect(LocalDb.version, 17);
         expect(LocalDb.migrationVersions, [
           1,
           2,
@@ -133,6 +133,7 @@ void main() {
           14,
           15,
           16,
+          17,
         ]);
       },
     );
@@ -158,7 +159,8 @@ void main() {
             if (sql.toUpperCase().contains('CREATE INDEX')) sql,
         ];
 
-        expect(createTables.length, 21);
+        expect(createTables.length, 22);
+        expect(createTables.any((s) => s.contains('asset_notes')), isTrue);
         for (final stmt in createTables) {
           expect(stmt.toUpperCase(), contains('CREATE TABLE IF NOT EXISTS'));
         }

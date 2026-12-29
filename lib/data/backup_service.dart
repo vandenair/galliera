@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'album_cover_store.dart';
 import 'album_group_store.dart';
+import 'asset_note_store.dart';
 import 'backup_codec.dart';
 import 'backup_saf.dart';
 import 'cinematic_store.dart';
@@ -34,6 +35,7 @@ class BackupRestoreSummary {
     this.albumCoversRestored = 0,
     this.marathonPrefsRestored = 0,
     this.episodeIntrosRestored = 0,
+    this.assetNotesRestored = 0,
   });
 
   final int matchedItems;
@@ -48,6 +50,7 @@ class BackupRestoreSummary {
   final int albumCoversRestored;
   final int marathonPrefsRestored;
   final int episodeIntrosRestored;
+  final int assetNotesRestored;
 
   /// Ringkasan utama sesuai PRD: "182 dari 190 item ditemukan".
   String get summaryLine => '$matchedItems dari $totalItems item ditemukan';
@@ -74,6 +77,7 @@ class BackupService extends ChangeNotifier {
     AlbumCoverStore? albumCovers,
     MarathonPrefsStore? marathonPrefs,
     EpisodeIntroStore? episodeIntros,
+    AssetNoteStore? assetNotes,
     BackupSafBackend saf = const MethodChannelBackupSaf(),
     Duration debounceDuration = const Duration(seconds: 10),
   }) : _db = db,
@@ -86,6 +90,7 @@ class BackupService extends ChangeNotifier {
        _albumCovers = albumCovers,
        _marathonPrefs = marathonPrefs,
        _episodeIntros = episodeIntros,
+       _assetNotes = assetNotes,
        _saf = saf,
        _debounceDuration = debounceDuration;
 
@@ -105,6 +110,7 @@ class BackupService extends ChangeNotifier {
   final AlbumCoverStore? _albumCovers;
   final MarathonPrefsStore? _marathonPrefs;
   final EpisodeIntroStore? _episodeIntros;
+  final AssetNoteStore? _assetNotes;
   final BackupSafBackend _saf;
   final Duration _debounceDuration;
 
@@ -145,7 +151,8 @@ class BackupService extends ChangeNotifier {
       (_colorPresets?.isEmpty ?? true) &&
       (_albumCovers?.isEmpty ?? true) &&
       (_marathonPrefs?.isEmpty ?? true) &&
-      (_episodeIntros?.isEmpty ?? true);
+      (_episodeIntros?.isEmpty ?? true) &&
+      (_assetNotes?.isEmpty ?? true);
 
   /// Kartu "Punya cadangan Galliera? Pulihkan" tampil saat instal baru &
   /// DB lokal kosong, selama belum ditutup pengguna dan belum pernah backup.
@@ -201,6 +208,7 @@ class BackupService extends ChangeNotifier {
     _albumCovers?.addListener(_onStoreChanged);
     _marathonPrefs?.addListener(_onStoreChanged);
     _episodeIntros?.addListener(_onStoreChanged);
+    _assetNotes?.addListener(_onStoreChanged);
   }
 
   void _onStoreChanged() {
@@ -344,6 +352,7 @@ class BackupService extends ChangeNotifier {
       var albumCoversRestored = 0;
       var marathonPrefsRestored = 0;
       var episodeIntrosRestored = 0;
+      var assetNotesRestored = 0;
 
       final db = await _db.database;
       await db.transaction((txn) async {
@@ -605,6 +614,22 @@ class BackupService extends ChangeNotifier {
           }, conflictAlgorithm: ConflictAlgorithm.replace);
           episodeIntrosRestored++;
         }
+
+        // 11. Catatan lokal per media (`asset_notes`, F13d-xmf)
+        for (final noteItem in payload.assetNotes) {
+          final normalized = AssetNoteStore.normalizeNote(noteItem.note);
+          if (normalized.isEmpty) continue;
+          final assetId = resolved[noteItem.assetKey];
+          if (assetId == null) continue;
+          await txn.insert('asset_notes', {
+            'asset_id': assetId,
+            'note': normalized,
+            'updated_at': noteItem.updatedAt > 0
+                ? noteItem.updatedAt
+                : DateTime.now().millisecondsSinceEpoch,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          assetNotesRestored++;
+        }
       });
 
       // Muat ulang seluruh store dari DB.
@@ -618,6 +643,7 @@ class BackupService extends ChangeNotifier {
         if (_albumCovers != null) _albumCovers.reload(),
         if (_marathonPrefs != null) _marathonPrefs.reload(),
         if (_episodeIntros != null) _episodeIntros.reload(),
+        if (_assetNotes != null) _assetNotes.reload(),
       ]);
 
       _promptDismissed = true;
@@ -640,6 +666,7 @@ class BackupService extends ChangeNotifier {
         albumCoversRestored: albumCoversRestored,
         marathonPrefsRestored: marathonPrefsRestored,
         episodeIntrosRestored: episodeIntrosRestored,
+        assetNotesRestored: assetNotesRestored,
       );
     } finally {
       _restoring = false;
@@ -675,6 +702,10 @@ class BackupService extends ChangeNotifier {
     final introEntries = _episodeIntros?.entriesSnapshot;
     if (introEntries != null) {
       ids.addAll(introEntries.keys);
+    }
+    final noteEntries = _assetNotes?.entriesSnapshot;
+    if (noteEntries != null) {
+      ids.addAll(noteEntries.keys);
     }
     return ids;
   }
@@ -825,6 +856,18 @@ class BackupService extends ChangeNotifier {
         ),
     ];
 
+    final sortedNotes =
+        (_assetNotes?.entriesSnapshot.values.toList() ?? <AssetNoteEntry>[])
+          ..sort((a, b) => a.assetId.compareTo(b.assetId));
+    final assetNotes = [
+      for (final n in sortedNotes)
+        BackupAssetNote(
+          assetKey: n.assetId,
+          note: n.note,
+          updatedAt: n.updatedAt,
+        ),
+    ];
+
     return BackupPayload(
       exportedAt: DateTime.now().millisecondsSinceEpoch,
       assets: assets,
@@ -838,6 +881,7 @@ class BackupService extends ChangeNotifier {
       albumCovers: albumCovers,
       albumMarathonPrefs: albumMarathonPrefs,
       episodeIntros: episodeIntros,
+      assetNotes: assetNotes,
     );
   }
 
@@ -885,6 +929,7 @@ class BackupService extends ChangeNotifier {
       _albumCovers?.removeListener(_onStoreChanged);
       _marathonPrefs?.removeListener(_onStoreChanged);
       _episodeIntros?.removeListener(_onStoreChanged);
+      _assetNotes?.removeListener(_onStoreChanged);
     }
     super.dispose();
   }

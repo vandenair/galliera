@@ -364,6 +364,31 @@ class BackupEpisodeIntro {
       );
 }
 
+@immutable
+class BackupAssetNote {
+  const BackupAssetNote({
+    required this.assetKey,
+    required this.note,
+    required this.updatedAt,
+  });
+
+  final String assetKey;
+  final String note;
+  final int updatedAt;
+
+  Map<String, Object?> toJson() => {
+    'assetKey': assetKey,
+    'note': note,
+    'updatedAt': updatedAt,
+  };
+
+  factory BackupAssetNote.fromJson(Map<String, Object?> m) => BackupAssetNote(
+    assetKey: (m['assetKey'] as String?) ?? '',
+    note: (m['note'] as String?) ?? '',
+    updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+  );
+}
+
 /// Seluruh isi cadangan kurasi lokal Galliera (JSON v1).
 @immutable
 class BackupPayload {
@@ -381,6 +406,7 @@ class BackupPayload {
     this.albumCovers = const [],
     this.albumMarathonPrefs = const [],
     this.episodeIntros = const [],
+    this.assetNotes = const [],
   });
 
   final int version;
@@ -396,6 +422,7 @@ class BackupPayload {
   final List<BackupAlbumCover> albumCovers;
   final List<BackupAlbumMarathonPrefs> albumMarathonPrefs;
   final List<BackupEpisodeIntro> episodeIntros;
+  final List<BackupAssetNote> assetNotes;
 
   Map<String, Object?> _contentMap() {
     final sortedAssetKeys = assets.keys.toList()..sort();
@@ -414,6 +441,7 @@ class BackupPayload {
       'albumCovers': [for (final c in albumCovers) c.toJson()],
       'albumMarathonPrefs': [for (final m in albumMarathonPrefs) m.toJson()],
       'episodeIntros': [for (final e in episodeIntros) e.toJson()],
+      'assetNotes': [for (final n in assetNotes) n.toJson()],
     };
   }
 
@@ -506,6 +534,10 @@ class BackupPayload {
         for (final e
             in (decoded['episodeIntros'] as List<Object?>? ?? const []))
           if (e is Map<String, Object?>) BackupEpisodeIntro.fromJson(e),
+      ],
+      assetNotes: [
+        for (final n in (decoded['assetNotes'] as List<Object?>? ?? const []))
+          if (n is Map<String, Object?>) BackupAssetNote.fromJson(n),
       ],
     );
   }

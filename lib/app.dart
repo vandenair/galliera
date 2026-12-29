@@ -7,6 +7,7 @@ import 'core/theme/app_theme.dart';
 import 'data/album_cover_store.dart';
 import 'data/album_group_store.dart';
 import 'data/album_sort_store.dart';
+import 'data/asset_note_store.dart';
 import 'data/backup_service.dart';
 import 'data/cinematic_store.dart';
 import 'data/clip_basket_store.dart';
@@ -61,6 +62,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
   late final AlbumCoverStore _albumCovers = AlbumCoverStore(_db);
   late final MarathonPrefsStore _marathonPrefs = MarathonPrefsStore(_db);
   late final EpisodeIntroStore _episodeIntros = EpisodeIntroStore(_db);
+  late final AssetNoteStore _assetNotes = AssetNoteStore(_db);
   late final AlbumSortStore _albumSort = AlbumSortStore(_db);
   late final WatchProgressStore _watchProgress = WatchProgressStore(_db);
   late final VaultStore _vault = VaultStore(_db);
@@ -81,6 +83,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     albumCovers: _albumCovers,
     marathonPrefs: _marathonPrefs,
     episodeIntros: _episodeIntros,
+    assetNotes: _assetNotes,
   );
 
   @override
@@ -118,6 +121,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     final albumCoversLoaded = _albumCovers.load();
     final marathonPrefsLoaded = _marathonPrefs.load();
     final episodeIntrosLoaded = _episodeIntros.load();
+    final assetNotesLoaded = _assetNotes.load();
     unawaited(_clips.load());
     unawaited(_clipBasket.load());
     unawaited(_albumSort.load());
@@ -142,6 +146,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
           albumCoversLoaded,
           marathonPrefsLoaded,
           episodeIntrosLoaded,
+          assetNotesLoaded,
           valbumFuture,
         ]),
       ),
@@ -222,6 +227,7 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
     _albumCovers.dispose();
     _marathonPrefs.dispose();
     _episodeIntros.dispose();
+    _assetNotes.dispose();
     _albumSort.dispose();
     _watchProgress.dispose();
     _miniPlayer.dispose();
@@ -248,53 +254,56 @@ class _GallieraAppState extends State<GallieraApp> with WidgetsBindingObserver {
                 store: _marathonPrefs,
                 child: EpisodeIntroScope(
                   store: _episodeIntros,
-                  child: ClipBasketScope(
-                    store: _clipBasket,
-                    child: CinematicScope(
-                      store: _cinematic,
-                      child: ColorPresetScope(
-                        store: _colorPresets,
-                        child: OriginalBackupScope(
-                          store: _backups,
-                          child: ClipOriginScope(
-                            store: _clips,
-                            child: TagScope(
-                              store: _tags,
-                              child: VirtualAlbumScope(
-                                store: _virtualAlbums,
-                                child: AlbumGroupScope(
-                                  store: _groups,
-                                  child: VaultScope(
-                                    store: _vault,
-                                    child: TrashScope(
-                                      store: _trash,
-                                      child: MiniPlayerScope(
-                                        controller: _miniPlayer,
-                                        child: MaterialApp(
-                                          navigatorKey: _navigatorKey,
-                                          title: 'Galliera',
-                                          debugShowCheckedModeBanner: false,
-                                          theme: AppTheme.light(),
-                                          darkTheme: AppTheme.dark(),
-                                          themeMode: ThemeMode.system,
-                                          // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
-                                          locale: const Locale('id'),
-                                          supportedLocales: const [
-                                            Locale('id'),
-                                          ],
-                                          localizationsDelegates:
-                                              GlobalMaterialLocalizations
-                                                  .delegates,
-                                          builder: (context, child) =>
-                                              MiniPlayerOverlay(
-                                                navigatorKey: _navigatorKey,
-                                                child:
-                                                    child ??
-                                                    const SizedBox.shrink(),
-                                              ),
-                                          home: GalleryShell(
-                                            controller: _controller,
-                                            favorites: _favorites,
+                  child: AssetNoteScope(
+                    store: _assetNotes,
+                    child: ClipBasketScope(
+                      store: _clipBasket,
+                      child: CinematicScope(
+                        store: _cinematic,
+                        child: ColorPresetScope(
+                          store: _colorPresets,
+                          child: OriginalBackupScope(
+                            store: _backups,
+                            child: ClipOriginScope(
+                              store: _clips,
+                              child: TagScope(
+                                store: _tags,
+                                child: VirtualAlbumScope(
+                                  store: _virtualAlbums,
+                                  child: AlbumGroupScope(
+                                    store: _groups,
+                                    child: VaultScope(
+                                      store: _vault,
+                                      child: TrashScope(
+                                        store: _trash,
+                                        child: MiniPlayerScope(
+                                          controller: _miniPlayer,
+                                          child: MaterialApp(
+                                            navigatorKey: _navigatorKey,
+                                            title: 'Galliera',
+                                            debugShowCheckedModeBanner: false,
+                                            theme: AppTheme.light(),
+                                            darkTheme: AppTheme.dark(),
+                                            themeMode: ThemeMode.system,
+                                            // UI berbahasa Indonesia: date/time picker, tooltip bawaan, dll.
+                                            locale: const Locale('id'),
+                                            supportedLocales: const [
+                                              Locale('id'),
+                                            ],
+                                            localizationsDelegates:
+                                                GlobalMaterialLocalizations
+                                                    .delegates,
+                                            builder: (context, child) =>
+                                                MiniPlayerOverlay(
+                                                  navigatorKey: _navigatorKey,
+                                                  child:
+                                                      child ??
+                                                      const SizedBox.shrink(),
+                                                ),
+                                            home: GalleryShell(
+                                              controller: _controller,
+                                              favorites: _favorites,
+                                            ),
                                           ),
                                         ),
                                       ),

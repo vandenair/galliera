@@ -18,7 +18,7 @@ class LocalDb {
   LocalDb({BackupSafBackend saf = const MethodChannelBackupSaf()}) : _saf = saf;
 
   static const fileName = 'galliera.db';
-  static const version = 16;
+  static const version = 17;
 
   static const preMigrationBackupDirName = 'pre_migration_backups';
   static const maxPreMigrationBackups = 3;
@@ -301,6 +301,15 @@ class LocalDb {
         start_ms INTEGER NOT NULL,
         end_ms INTEGER NOT NULL,
         confidence REAL NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    '''),
+    // Catatan teks lokal per media (`F13d-xmf`). Ikut cadangan JSON I1;
+    // media Private Vault dikecualikan di level aplikasi.
+    17: (db) => db.execute('''
+      CREATE TABLE IF NOT EXISTS asset_notes(
+        asset_id TEXT PRIMARY KEY,
+        note TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       )
     '''),
@@ -733,6 +742,29 @@ class LocalDb {
       }
     }
 
+    final assetNotes = <BackupAssetNote>[];
+    if (tables.contains('asset_notes')) {
+      final rows = await db.query('asset_notes', orderBy: 'asset_id ASC');
+      for (final row in rows) {
+        final assetId = row['asset_id'] as String?;
+        final note = (row['note'] as String?)?.trim();
+        if (assetId == null ||
+            assetId.isEmpty ||
+            note == null ||
+            note.isEmpty) {
+          continue;
+        }
+        assetIds.add(assetId);
+        assetNotes.add(
+          BackupAssetNote(
+            assetKey: assetId,
+            note: note,
+            updatedAt: (row['updated_at'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+    }
+
     var fingerprints = const <String, MediaFingerprint>{};
     if (saf != null && assetIds.isNotEmpty) {
       try {
@@ -765,6 +797,7 @@ class LocalDb {
       albumCovers: albumCovers,
       albumMarathonPrefs: albumMarathonPrefs,
       episodeIntros: episodeIntros,
+      assetNotes: assetNotes,
     );
   }
 
@@ -782,7 +815,8 @@ class LocalDb {
           payload.colorPresets.isEmpty &&
           payload.albumCovers.isEmpty &&
           payload.albumMarathonPrefs.isEmpty &&
-          payload.episodeIntros.isEmpty) {
+          payload.episodeIntros.isEmpty &&
+          payload.assetNotes.isEmpty) {
         return;
       }
       final ts = DateTime.now().millisecondsSinceEpoch;
