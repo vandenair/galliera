@@ -193,6 +193,13 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **Gejala (uji HP 29 Des 2026, `F13e-1-tsf`):** tampilan awal timeline di Studio Multi-Klip tampak terlalu besar dan tombol zoom `1×–4×` belum terasa mengubah skala tampilan sebagaimana mestinya.
 - **Usulan:** audit perhitungan `_kBasePxPerSec` / `_kMinClipWidth` terhadap durasi klip dan *auto-fit* layar awal pada `StudioTimeline` saat fase QA & UI/UX polish pasca-`F13`.
 
+### ISU-028 — Timeline Studio Multi-Klip belum bisa diciutkan (*fit-to-screen*) & *playhead* harus ditarik dari ujung kanan
+
+- **Jenis:** Alur · **Status:** Terbuka (target: QA & UI/UX Polish) · **Prioritas:** sedang
+- **Gejala (uji HP 29 Des 2026, `F13e-2-tsf`):** opsi dan durasi transisi, kecepatan konstan, *speed curve*, serta *split* berjalan sesuai (draf lama uji sebelumnya sudah terhapus sehingga diasumsikan normal, belum diuji ulang). Namun *trimmer*/timeline belum dapat diciutkan seperti alur CapCut sehingga video berdurasi panjang harus digulir jauh ke kanan, serta jarum posisi pemutaran (*playhead*) harus ditarik dari pojok kanan ke durasi tujuan.
+- **Keterkaitan:** erat dengan **`ISU-027`** (skala *zoom* awal & kontrol *zoom* `1×–4×` pada `StudioTimeline`).
+- **Usulan:** evaluasi pola ***fit-to-screen timeline*** (skala ciut otomatis menyesuaikan durasi total) dan ***fixed center playhead*** (jarum posisi diam di tengah sementara jalur klip yang digulir) bersama perbaikan `ISU-027` pada fase QA & UI/UX polish pasca-`F13`.
+
 ## Selesai
 
 ### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori
