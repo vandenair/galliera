@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -6,18 +7,24 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/clip_basket_store.dart';
+import '../../data/clip_cutter.dart';
 import '../../data/favorites_store.dart';
 import '../../data/gallery_controller.dart';
 import '../../data/gallery_repository.dart';
+import '../../data/media_trash.dart';
 import '../../widgets/asset_tile.dart';
 import '../../widgets/permission_view.dart';
 import '../../widgets/pinch_grid_columns.dart';
 import '../albums/album_detail_page.dart';
 import '../clip/clip_checkout_page.dart';
+import '../clip/zoomable_timeline.dart' show formatRulerTime;
 import '../collage/collage_page.dart';
 import '../selection/drag_select_region.dart';
 import '../selection/selection_controller.dart';
 import '../viewer/media_viewer_page.dart';
+import 'studio_multi_clip_page.dart';
+import 'studio_project_models.dart';
+import 'studio_project_store.dart';
 
 /// Tab Studio (pusat kerja kreator): Keranjang Klip aktif, buat Kolase cepat,
 /// dan riwayat Klip / GIF terbaru.
@@ -43,6 +50,9 @@ class _StudioPageState extends State<StudioPage> {
   AssetPathEntity? _gifAlbum;
   List<AssetEntity> _recentClips = const [];
   List<AssetEntity> _recentGifs = const [];
+  final Map<String, Uint8List?> _draftThumbs = {};
+  final Set<String> _loadingDraftThumbs = {};
+  bool _creatingProject = false;
   int _generation = 0;
   String? _lastSignature;
 
@@ -52,6 +62,7 @@ class _StudioPageState extends State<StudioPage> {
     widget.controller.addListener(_onGalleryChanged);
     widget.controller.libraryChanges.addListener(_forceReload);
     unawaited(_loadCreations());
+    unawaited(StudioProjectStore.instance.loadAll());
   }
 
   @override
@@ -115,6 +126,152 @@ class _StudioPageState extends State<StudioPage> {
       _recentClips = clips;
       _recentGifs = gifs;
     });
+  }
+
+  void _ensureDraftThumb(StudioClipItem? firstClip) {
+    if (firstClip == null) return;
+    final key = '${firstClip.assetId}:${firstClip.trimStartMs}';
+    if (_draftThumbs.containsKey(key) || _loadingDraftThumbs.contains(key)) {
+      return;
+    }
+    _loadingDraftThumbs.add(key);
+    unawaited(_loadDraftThumb(firstClip, key));
+  }
+
+  Future<void> _loadDraftThumb(StudioClipItem clip, String key) async {
+    Uint8List? bytes;
+    try {
+      bytes = await ClipCutter.frameAt(
+        clip.assetId,
+        clip.trimStartMs,
+        size: 160,
+      );
+    } catch (_) {}
+    _loadingDraftThumbs.remove(key);
+    if (!mounted) return;
+    setState(() => _draftThumbs[key] = bytes);
+  }
+
+  String _defaultProjectName() {
+    final now = DateTime.now();
+    final dd = now.day.toString().padLeft(2, '0');
+    final mm = now.month.toString().padLeft(2, '0');
+    final hh = now.hour.toString().padLeft(2, '0');
+    final min = now.minute.toString().padLeft(2, '0');
+    return 'Proyek $dd-$mm $hh.$min';
+  }
+
+  Future<void> _createNewStudioProject() async {
+    if (_creatingProject) return;
+    final picked = await showStudioVideoPicker(
+      context,
+      controller: widget.controller,
+      minCount: 1,
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+
+    setState(() => _creatingProject = true);
+    try {
+      final clips = <StudioClipItem>[];
+      for (final asset in picked) {
+        final clip = await buildStudioClipFromAsset(asset);
+        if (clip != null) clips.add(clip);
+      }
+      if (!mounted) return;
+      if (clips.isEmpty) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Video yang dipilih tidak dapat dimuat.'),
+            ),
+          );
+        return;
+      }
+      final project = StudioProject(
+        id: nextStudioId('proj'),
+        name: _defaultProjectName(),
+        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        clips: List.unmodifiable(clips),
+      );
+      await StudioProjectStore.instance.saveProject(project);
+      if (!mounted) return;
+      await _openStudioProject(project);
+    } finally {
+      if (mounted) setState(() => _creatingProject = false);
+    }
+  }
+
+  Future<void> _openStudioProject(StudioProject project) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StudioMultiClipPage(
+          initialProject: project,
+          controller: widget.controller,
+          favorites: widget.favorites,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _renameStudioProject(StudioProject project) async {
+    final textCtrl = TextEditingController(text: project.name);
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Ganti nama proyek'),
+        content: TextField(
+          controller: textCtrl,
+          autofocus: true,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(hintText: 'Nama proyek'),
+          onSubmitted: (v) => Navigator.of(dialogContext).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(textCtrl.text),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    textCtrl.dispose();
+    if (nextName == null || nextName.trim().isEmpty) return;
+    await StudioProjectStore.instance.renameProject(project.id, nextName);
+  }
+
+  Future<void> _deleteStudioProject(StudioProject project) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Hapus draf proyek?'),
+        content: Text(
+          'Draf "${project.name}" akan dihapus. Video asli di galeri tidak ikut terhapus.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await StudioProjectStore.instance.deleteProject(project.id);
+    }
   }
 
   Future<void> _openCollagePicker() async {
@@ -195,6 +352,11 @@ class _StudioPageState extends State<StudioPage> {
               ),
               sliver: SliverList.list(
                 children: [
+                  _StudioMultiClipCard(
+                    busy: _creatingProject,
+                    onNewProject: _createNewStudioProject,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
                   if (basket != null)
                     ListenableBuilder(
                       listenable: basket,
@@ -202,7 +364,10 @@ class _StudioPageState extends State<StudioPage> {
                         count: basket.count,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
-                            builder: (_) => const ClipCheckoutPage(),
+                            builder: (_) => ClipCheckoutPage(
+                              controller: widget.controller,
+                              favorites: widget.favorites,
+                            ),
                           ),
                         ),
                       ),
@@ -263,6 +428,55 @@ class _StudioPageState extends State<StudioPage> {
                   ),
                 ],
               ),
+            ),
+            ListenableBuilder(
+              listenable: StudioProjectStore.instance,
+              builder: (context, _) {
+                final drafts = StudioProjectStore.instance.projects;
+                if (drafts.isEmpty) {
+                  return const SliverToBoxAdapter(child: SizedBox.shrink());
+                }
+                for (final d in drafts) {
+                  _ensureDraftThumb(d.clips.firstOrNull);
+                }
+                return SliverMainAxisGroup(
+                  slivers: [
+                    const _StudioSectionHeader(title: 'Draf proyek'),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg,
+                      ),
+                      sliver: SliverList.separated(
+                        itemCount: drafts.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: AppSpacing.sm),
+                        itemBuilder: (context, index) {
+                          final project = drafts[index];
+                          final first = project.clips.firstOrNull;
+                          final thumbKey = first == null
+                              ? null
+                              : '${first.assetId}:${first.trimStartMs}';
+                          final missing = findMissingClipIds(
+                            project,
+                            trashedIds: MediaTrash.trashedIds,
+                          );
+                          return _StudioDraftCard(
+                            key: ValueKey(project.id),
+                            project: project,
+                            thumb: thumbKey == null
+                                ? null
+                                : _draftThumbs[thumbKey],
+                            missingCount: missing.length,
+                            onOpen: () => _openStudioProject(project),
+                            onRename: () => _renameStudioProject(project),
+                            onDelete: () => _deleteStudioProject(project),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             if (_recentClips.isNotEmpty) ...[
               _StudioSectionHeader(
@@ -334,6 +548,225 @@ class _StudioPageState extends State<StudioPage> {
           ],
         );
       },
+    );
+  }
+}
+
+class _StudioMultiClipCard extends StatelessWidget {
+  const _StudioMultiClipCard({required this.busy, required this.onNewProject});
+
+  final bool busy;
+  final VoidCallback onNewProject;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Card(
+      color: scheme.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: busy ? null : onNewProject,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: Icon(
+                      Symbols.movie_edit_rounded,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Studio Multi-Klip',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          'Gabung beberapa video, potong, bagi segmen, dan ekspor MP4.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.md),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: busy ? null : onNewProject,
+                icon: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Symbols.add_rounded),
+                label: Text(busy ? 'Menyiapkan klip…' : 'Proyek baru'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StudioDraftCard extends StatelessWidget {
+  const _StudioDraftCard({
+    super.key,
+    required this.project,
+    required this.thumb,
+    required this.missingCount,
+    required this.onOpen,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  final StudioProject project;
+  final Uint8List? thumb;
+  final int missingCount;
+  final VoidCallback onOpen;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final durLabel = formatRulerTime(project.totalDurationMs);
+    final subtitle = missingCount > 0
+        ? '${project.clips.length} klip · $durLabel · $missingCount hilang'
+        : '${project.clips.length} klip · $durLabel';
+
+    return Card(
+      color: scheme.surfaceContainerLow,
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.sm,
+            AppSpacing.sm,
+            AppSpacing.xs,
+            AppSpacing.sm,
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  color: scheme.surfaceContainerHighest,
+                  child: thumb != null
+                      ? Image.memory(
+                          thumb!,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          cacheWidth: 160,
+                          filterQuality: FilterQuality.low,
+                        )
+                      : Icon(
+                          Symbols.movie_rounded,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      project.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: missingCount > 0
+                            ? scheme.error
+                            : scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Opsi draf',
+                icon: Icon(
+                  Symbols.more_vert_rounded,
+                  color: scheme.onSurfaceVariant,
+                ),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'rename':
+                      onRename();
+                    case 'delete':
+                      onDelete();
+                  }
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'rename',
+                    child: Row(
+                      children: [
+                        Icon(Symbols.edit_rounded),
+                        SizedBox(width: AppSpacing.md),
+                        Text('Ganti nama'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Row(
+                      children: [
+                        Icon(Symbols.delete_rounded, color: scheme.error),
+                        const SizedBox(width: AppSpacing.md),
+                        Text(
+                          'Hapus draf',
+                          style: TextStyle(color: scheme.error),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

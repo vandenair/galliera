@@ -673,7 +673,11 @@ class _PicturesPageState extends State<PicturesPage>
                             title: SelectionTitle(selection: selection),
                             actions: [
                               SelectAllButton(selection: selection),
-                              SelectionMoreMenu(selection: selection),
+                              SelectionMoreMenu(
+                                selection: selection,
+                                controller: controller,
+                                favorites: favorites,
+                              ),
                             ],
                           )
                         : SliverAppBar(

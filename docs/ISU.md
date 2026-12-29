@@ -181,6 +181,18 @@ screenshot/GIF `unawaited`; snackbar hanya untuk gagal/Urungkan;
 - **Penyebab (dugaan):** bentrok *gesture arena* / *rebuild* pada sentuhan pertama saat `GestureDetector` menggambar aktif di dalam `PhotoAdvancedOverlay`, sehingga `onPanCancel` sempat memutus goresan pertama sebelum `onPanUpdate` berjalan.
 - **Usulan:** isolasi state goresan aktif ke `ValueNotifier` / `Listener` pointer mentah (bebas arena & tanpa *rebuild* parent `PhotoEditorPage` di awal drag) agar goresan pertama langsung mulus 100%.
 
+### ISU-026 — Tata letak Studio Editor Video Multi-Klip saat orientasi landscape kurang optimal
+
+- **Jenis:** Alur / Tampilan · **Status:** Terbuka (target: QA & UI/UX Polish) · **Prioritas:** sedang
+- **Gejala (uji HP 29 Des 2026, `F13e-1-tsf`):** saat perangkat diputar ke orientasi *landscape*, proporsi area pratinjau, timeline, dan bilah alat bawah di `StudioMultiClipPage` belum tertata optimal.
+- **Usulan:** evaluasi ulang tata letak responsif *landscape* (mis. panel samping atau tinggi timeline/bar ringkas) bersama fase QA & UI/UX polish pasca-`F13`.
+
+### ISU-027 — Tampilan trimmer/timeline Studio Multi-Klip terlalu zoom besar & kontrol zoom 1×–4× belum berpengaruh
+
+- **Jenis:** Fungsi / Tampilan · **Status:** Terbuka (target: QA & UI/UX Polish) · **Prioritas:** sedang
+- **Gejala (uji HP 29 Des 2026, `F13e-1-tsf`):** tampilan awal timeline di Studio Multi-Klip tampak terlalu besar dan tombol zoom `1×–4×` belum terasa mengubah skala tampilan sebagaimana mestinya.
+- **Usulan:** audit perhitungan `_kBasePxPerSec` / `_kMinClipWidth` terhadap durasi klip dan *auto-fit* layar awal pada `StudioTimeline` saat fase QA & UI/UX polish pasca-`F13`.
+
 ## Selesai
 
 ### ISU-012 — Editor GIF menahan ±90 frame terdekode di memori

@@ -1,0 +1,410 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/statistics.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../../data/media_saver.dart';
+import 'studio_project_models.dart';
+
+/// Pilihan resolusi ekspor MP4 gabungan dasar (`F13e-1-tsf`).
+enum StudioExportResolution {
+  p720(720, '720p HD', 4500),
+  p1080(1080, '1080p Full HD', 8500);
+
+  const StudioExportResolution(this.shortSide, this.label, this.videoKbps);
+
+  final int shortSide;
+  final String label;
+  final int videoKbps;
+}
+
+/// Estimasi ukuran output MP4 dalam byte (bitrate video + audio 128 kbps).
+int estimateExportBytes({
+  required int totalDurationMs,
+  required StudioExportResolution resolution,
+}) {
+  if (totalDurationMs <= 0) return 0;
+  final totalKbps = resolution.videoKbps + 128;
+  return ((totalDurationMs / 1000.0) * (totalKbps * 1000 / 8)).round();
+}
+
+int _makeEven(int v) => v.isEven ? v : (v > 2 ? v - 1 : 2);
+
+/// Bersihkan nama proyek agar aman dipakai sebagai nama file MediaStore/FAT
+/// (tanpa karakter `/ \ : * ? " < > |` dan spasi berlebih).
+String sanitizeStudioFileTitle(String raw) {
+  final cleaned = raw
+      .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '-')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'^[.\s-]+|[.\s-]+$'), '');
+  return cleaned.isEmpty ? 'Studio_Galliera' : cleaned;
+}
+
+/// Resolusi kanvas ekspor genap (`% 2 == 0`) untuk kompatibilitas encoder H.264.
+({int width, int height}) resolveExportDimensions({
+  required StudioAspectRatio aspect,
+  required StudioExportResolution resolution,
+  Size? firstClipSize,
+}) {
+  final base = resolution.shortSide;
+  double ratio;
+  if (aspect.ratio != null) {
+    ratio = aspect.ratio!;
+  } else if (firstClipSize != null &&
+      firstClipSize.width > 0 &&
+      firstClipSize.height > 0) {
+    ratio = firstClipSize.width / firstClipSize.height;
+  } else {
+    ratio = 16 / 9;
+  }
+
+  int w;
+  int h;
+  if (ratio >= 1.0) {
+    h = base;
+    w = (base * ratio).round();
+  } else {
+    w = base;
+    h = (base / ratio).round();
+  }
+  return (
+    width: _makeEven(w.clamp(240, 1920)),
+    height: _makeEven(h.clamp(240, 1920)),
+  );
+}
+
+enum StudioExportStatus { ok, cancelled, failed }
+
+@immutable
+class StudioExportOutcome {
+  const StudioExportOutcome({
+    required this.status,
+    this.savedAsset,
+    this.engineUsed,
+    this.errorMessage,
+  });
+
+  final StudioExportStatus status;
+  final AssetEntity? savedAsset;
+  final String? engineUsed;
+  final String? errorMessage;
+}
+
+class StudioExportJob {
+  StudioExportJob._();
+
+  final ValueNotifier<double?> progress = ValueNotifier<double?>(null);
+  final ValueNotifier<String> stageLabel = ValueNotifier<String>(
+    'Menyiapkan ekspor…',
+  );
+  late final Future<StudioExportOutcome> result;
+
+  bool _cancelled = false;
+  int? _ffmpegSessionId;
+  bool _usingMedia3 = false;
+
+  bool get isCancelled => _cancelled;
+
+  Future<void> cancel() async {
+    if (_cancelled) return;
+    _cancelled = true;
+    final sessionId = _ffmpegSessionId;
+    if (sessionId != null) {
+      unawaited(FFmpegKit.cancel(sessionId));
+    }
+    if (_usingMedia3) {
+      try {
+        await StudioExporter._channel.invokeMethod<void>('cancel');
+      } catch (_) {}
+    }
+  }
+
+  void dispose() {
+    progress.dispose();
+    stageLabel.dispose();
+  }
+}
+
+/// Mesin ekspor gabungan multi-klip (`F13e-1-tsf`):
+/// 1. **Jalur cepat (Media3 Transformer `EditedMediaItemSequence`)** saat
+///    rasio proyek `Asli` dan semua klip memiliki status audio seragam.
+/// 2. **Fallback universal (FFmpegKit `filter_complex` concat)** saat rasio
+///    kustom, campuran klip ber-audio & bisu (otomatis sisipkan `anullsrc`),
+///    atau bila Media3 gagal.
+abstract final class StudioExporter {
+  static const _channel = MethodChannel('galliera/studio_export');
+
+  static StudioExportJob export({
+    required StudioProject project,
+    required StudioExportResolution resolution,
+    required Set<String> missingClipIds,
+    Size? firstClipSize,
+  }) {
+    final job = StudioExportJob._();
+    job.result = _run(
+      job,
+      project: project,
+      resolution: resolution,
+      missingClipIds: missingClipIds,
+      firstClipSize: firstClipSize,
+    );
+    return job;
+  }
+
+  static Future<StudioExportOutcome> _run(
+    StudioExportJob job, {
+    required StudioProject project,
+    required StudioExportResolution resolution,
+    required Set<String> missingClipIds,
+    Size? firstClipSize,
+  }) async {
+    final validClips = [
+      for (final c in project.clips)
+        if (!missingClipIds.contains(c.id) && c.trimmedDurationMs > 0) c,
+    ];
+    if (validClips.isEmpty) {
+      return const StudioExportOutcome(
+        status: StudioExportStatus.failed,
+        errorMessage: 'Tidak ada klip valid untuk diekspor.',
+      );
+    }
+
+    Directory? workDir;
+    try {
+      final tmp = await getTemporaryDirectory();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      workDir = Directory(
+        '${tmp.path}${Platform.pathSeparator}studio_export_$stamp',
+      );
+      await workDir.create(recursive: true);
+      final outputPath = '${workDir.path}${Platform.pathSeparator}output.mp4';
+
+      final dims = resolveExportDimensions(
+        aspect: project.aspectRatio,
+        resolution: resolution,
+        firstClipSize: firstClipSize,
+      );
+      final allSameAudio = validClips.every(
+        (c) => c.hasAudio == validClips.first.hasAudio,
+      );
+      final canTryMedia3 =
+          project.aspectRatio == StudioAspectRatio.original && allSameAudio;
+
+      String? engineUsed;
+      var ok = false;
+
+      if (canTryMedia3 && !job.isCancelled) {
+        job.stageLabel.value = 'Menggabungkan dengan Media3…';
+        final media3Result = await _tryMedia3(
+          job,
+          validClips,
+          outputPath,
+          resolution.shortSide,
+        );
+        if (job.isCancelled || media3Result == 'cancelled') {
+          return const StudioExportOutcome(
+            status: StudioExportStatus.cancelled,
+          );
+        }
+        if (media3Result == 'ok' && await _isNonEmptyFile(outputPath)) {
+          ok = true;
+          engineUsed = 'media3';
+        }
+      }
+
+      if (!ok && !job.isCancelled) {
+        // Hapus sisa output parsial Media3 sebelum fallback FFmpeg.
+        final outFile = File(outputPath);
+        if (await outFile.exists()) await outFile.delete();
+        job.progress.value = 0.0;
+        job.stageLabel.value = 'Menyelaraskan klip & mengekspor…';
+        ok = await _runFfmpegConcat(job, validClips, outputPath, dims);
+        if (job.isCancelled) {
+          return const StudioExportOutcome(
+            status: StudioExportStatus.cancelled,
+          );
+        }
+        if (ok && await _isNonEmptyFile(outputPath)) {
+          engineUsed = 'ffmpeg';
+        } else {
+          ok = false;
+        }
+      }
+
+      if (!ok) {
+        return const StudioExportOutcome(
+          status: StudioExportStatus.failed,
+          errorMessage: 'Gagal menggabungkan klip video.',
+        );
+      }
+
+      job.progress.value = 0.99;
+      job.stageLabel.value = 'Menyimpan ke galeri…';
+      final saved = await MediaSaver.saveClip(
+        outputPath,
+        sourceTitle: sanitizeStudioFileTitle(project.name),
+      );
+      job.progress.value = 1.0;
+      return StudioExportOutcome(
+        status: StudioExportStatus.ok,
+        savedAsset: saved,
+        engineUsed: engineUsed,
+      );
+    } catch (e) {
+      debugPrint('[StudioExporter] gagal: $e');
+      if (job.isCancelled) {
+        return const StudioExportOutcome(status: StudioExportStatus.cancelled);
+      }
+      return const StudioExportOutcome(
+        status: StudioExportStatus.failed,
+        errorMessage: 'Terjadi kesalahan saat mengekspor proyek.',
+      );
+    } finally {
+      if (workDir != null) {
+        try {
+          if (await workDir.exists()) {
+            await workDir.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
+    }
+  }
+
+  static Future<bool> _isNonEmptyFile(String path) async {
+    final f = File(path);
+    return await f.exists() && await f.length() > 0;
+  }
+
+  static Future<String> _tryMedia3(
+    StudioExportJob job,
+    List<StudioClipItem> clips,
+    String outputPath,
+    int targetHeight,
+  ) async {
+    job._usingMedia3 = true;
+    final poll = Timer.periodic(const Duration(milliseconds: 220), (_) async {
+      try {
+        final p = await _channel.invokeMethod<int>('progress');
+        if (p != null && p >= 0 && !job.isCancelled) {
+          job.progress.value = (p / 100.0).clamp(0.0, 0.98);
+        }
+      } catch (_) {}
+    });
+    try {
+      final status = await _channel.invokeMethod<String>('export', {
+        'clips': [
+          for (final c in clips)
+            {'path': c.path, 'startMs': c.trimStartMs, 'endMs': c.trimEndMs},
+        ],
+        'output': outputPath,
+        'targetHeight': targetHeight,
+      });
+      return status ?? 'error';
+    } catch (e) {
+      debugPrint('[StudioExporter] Media3 tidak tersedia/gagal: $e');
+      return 'error';
+    } finally {
+      poll.cancel();
+      job._usingMedia3 = false;
+    }
+  }
+
+  static Future<bool> _runFfmpegConcat(
+    StudioExportJob job,
+    List<StudioClipItem> clips,
+    String outputPath,
+    ({int width, int height}) dims,
+  ) async {
+    var totalMs = 0;
+    for (final c in clips) {
+      totalMs += c.trimmedDurationMs;
+    }
+
+    final args = <String>['-y', '-v', 'error'];
+    final filterParts = <String>[];
+    final concatInputs = StringBuffer();
+
+    for (var i = 0; i < clips.length; i++) {
+      final c = clips[i];
+      final startSec = (c.trimStartMs / 1000.0).toStringAsFixed(3);
+      final durSec = (c.trimmedDurationMs / 1000.0).toStringAsFixed(3);
+      args.addAll(['-ss', startSec, '-t', durSec, '-i', c.path]);
+
+      filterParts.add(
+        '[$i:v]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease,'
+        'pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:black,'
+        'setsar=1,fps=30,format=yuv420p[v$i]',
+      );
+      if (c.hasAudio) {
+        filterParts.add(
+          '[$i:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,'
+          'apad=whole_dur=$durSec[a$i]',
+        );
+      } else {
+        filterParts.add('anullsrc=r=44100:cl=stereo:d=$durSec[a$i]');
+      }
+      concatInputs.write('[v$i][a$i]');
+    }
+
+    filterParts.add(
+      '${concatInputs}concat=n=${clips.length}:v=1:a=1[outv][outa]',
+    );
+
+    args.addAll([
+      '-filter_complex',
+      filterParts.join(';'),
+      '-map',
+      '[outv]',
+      '-map',
+      '[outa]',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '22',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-movflags',
+      '+faststart',
+      outputPath,
+    ]);
+
+    final completer = Completer<bool>();
+    final session = await FFmpegKit.executeWithArgumentsAsync(
+      args,
+      (finished) async {
+        final rc = await finished.getReturnCode();
+        if (!completer.isCompleted) {
+          completer.complete(!job.isCancelled && ReturnCode.isSuccess(rc));
+        }
+      },
+      null,
+      (Statistics stats) {
+        if (job.isCancelled || totalMs <= 0) return;
+        final t = stats.getTime();
+        if (t > 0) {
+          final frac = (t / totalMs).clamp(0.0, 0.97);
+          final prev = job.progress.value ?? 0.0;
+          if (frac > prev) job.progress.value = frac;
+        }
+      },
+    );
+    job._ffmpegSessionId = session.getSessionId();
+    if (job.isCancelled) {
+      await FFmpegKit.cancel(session.getSessionId());
+    }
+    final ok = await completer.future;
+    job._ffmpegSessionId = null;
+    return ok;
+  }
+}

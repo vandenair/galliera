@@ -687,6 +687,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                         SelectionMoreMenu(
                           selection: selection,
                           virtualAlbumId: widget.virtualAlbumId,
+                          controller: controller,
+                          favorites: favorites,
                         ),
                       ],
                     )

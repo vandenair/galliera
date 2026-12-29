@@ -1475,6 +1475,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                     return _VideoPage(
                       key: ValueKey(asset.id),
                       asset: asset,
+                      favorites: widget.favorites,
                       playing: current && _playerMode,
                       onPlay: _enterPlayer,
                       onTap: _toggleBars,
@@ -2402,6 +2403,7 @@ class _VideoPage extends StatefulWidget {
   const _VideoPage({
     super.key,
     required this.asset,
+    this.favorites,
     required this.playing,
     required this.onPlay,
     required this.onTap,
@@ -2435,6 +2437,7 @@ class _VideoPage extends StatefulWidget {
   });
 
   final AssetEntity asset;
+  final FavoritesStore? favorites;
 
   /// Menu ⋮ pemutar "Potong dari sini" (membawa snapshot efek aktif).
   final void Function(Duration start, VideoExportEffects effects) onTrimFrom;
@@ -4327,6 +4330,7 @@ class _VideoPageState extends State<_VideoPage> with WidgetsBindingObserver {
                 child: CustomVideoControls(
                   assetId: widget.asset.id,
                   player: player,
+                  favorites: widget.favorites,
                   videoPath: _videoPath ?? '',
                   title: widget.asset.title ?? 'Video',
                   visible: widget.controlsVisible,

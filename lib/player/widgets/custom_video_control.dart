@@ -11,6 +11,8 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../data/cinematic_store.dart';
 import '../../data/clip_basket_store.dart';
+import '../../data/favorites_store.dart';
+import '../../data/gallery_controller_scope.dart';
 import '../../data/media_playback_bridge.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_tools.dart';
@@ -149,6 +151,9 @@ class CustomVideoControls extends StatefulWidget {
   final VoidCallback? onJumpNextMoment;
   final ClipBasketItem? Function()? onAddMomentClip;
 
+  /// Diperlukan untuk aksi sekunder **Buka di Studio** dari Keranjang Klip.
+  final FavoritesStore? favorites;
+
   const CustomVideoControls({
     super.key,
     required this.assetId,
@@ -198,6 +203,7 @@ class CustomVideoControls extends StatefulWidget {
     this.onJumpPrevMoment,
     this.onJumpNextMoment,
     this.onAddMomentClip,
+    this.favorites,
   });
 
   @override
@@ -692,9 +698,14 @@ class _CustomVideoControlsState extends State<CustomVideoControls>
     _hideTimer?.cancel();
     await widget.player.pause();
     if (!mounted) return;
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => const ClipCheckoutPage()));
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ClipCheckoutPage(
+          controller: GalleryControllerScope.maybeOf(context),
+          favorites: widget.favorites,
+        ),
+      ),
+    );
   }
 
   /// Double-tap kiri/kanan = ±10 detik. Kontrol yang sedang tampil langsung

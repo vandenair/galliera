@@ -10,10 +10,17 @@ import '../../core/theme/app_theme.dart';
 import '../../data/clip_basket_store.dart';
 import '../../data/clip_cutter.dart';
 import '../../data/clip_origin_store.dart';
+import '../../data/favorites_store.dart';
+import '../../data/gallery_controller.dart';
+import '../../data/gallery_controller_scope.dart';
 import '../../data/media_saver.dart';
 import '../../data/media_share.dart';
+import '../../data/media_trash.dart';
 import '../../widgets/permission_view.dart';
 import '../gif/gif_trimmer.dart';
+import '../studio/studio_multi_clip_page.dart';
+import '../studio/studio_project_models.dart';
+import '../studio/studio_project_store.dart';
 import '../virtual_albums/virtual_album_scope.dart';
 import 'clip_editor_page.dart';
 
@@ -21,7 +28,11 @@ import 'clip_editor_page.dart';
 /// keranjang, ubah rentang tiap potongan, lalu batch-render dan kirim
 /// berurutan via share sheet sistem.
 class ClipCheckoutPage extends StatefulWidget {
-  const ClipCheckoutPage({super.key});
+  const ClipCheckoutPage({super.key, this.controller, this.favorites});
+
+  /// Diperlukan untuk aksi sekunder **Buka di Studio** (`F13e-1-tsf`).
+  final GalleryController? controller;
+  final FavoritesStore? favorites;
 
   @override
   State<ClipCheckoutPage> createState() => _ClipCheckoutPageState();
@@ -35,9 +46,12 @@ class _ClipCheckoutPageState extends State<ClipCheckoutPage> {
 
   ClipMode _mode = ClipMode.precise;
   bool _rendering = false;
+  bool _openingStudio = false;
 
   void _ensureAsset(String assetId) {
-    if (_assets.containsKey(assetId) || _loadingAssets.contains(assetId)) return;
+    if (_assets.containsKey(assetId) || _loadingAssets.contains(assetId)) {
+      return;
+    }
     _loadingAssets.add(assetId);
     unawaited(
       _loadAsset(assetId).whenComplete(() {
@@ -339,6 +353,63 @@ class _ClipCheckoutPageState extends State<ClipCheckoutPage> {
     }
   }
 
+  Future<void> _openInStudio(List<ClipBasketItem> items) async {
+    final ctrl = widget.controller ?? GalleryControllerScope.maybeOf(context);
+    final favs = widget.favorites;
+    if (ctrl == null || favs == null || items.isEmpty || _openingStudio) return;
+
+    setState(() => _openingStudio = true);
+    try {
+      final clips = <StudioClipItem>[];
+      for (final item in items) {
+        if (MediaTrash.trashedIds.contains(item.sourceAssetId)) continue;
+        var asset = _assets[item.sourceAssetId];
+        if (asset == null) {
+          try {
+            asset = await AssetEntity.fromId(item.sourceAssetId);
+          } catch (_) {}
+          if (asset != null && mounted) {
+            _assets[item.sourceAssetId] = asset;
+          }
+        }
+        if (asset == null) continue;
+        final clip = await buildStudioClipFromAsset(
+          asset,
+          trimStartMs: item.startMs,
+          trimEndMs: item.endMs,
+        );
+        if (clip != null) clips.add(clip);
+      }
+      if (!mounted) return;
+      if (clips.isEmpty) {
+        _showSnack(
+          'Tidak ada klip video yang tersedia untuk dibuka di Studio.',
+        );
+        return;
+      }
+      final project = StudioProject(
+        id: nextStudioId('proj'),
+        name: 'Dari Keranjang (${clips.length})',
+        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        clips: List.unmodifiable(clips),
+      );
+      await StudioProjectStore.instance.saveProject(project);
+      if (!mounted) return;
+      // Sengaja tidak mengosongkan keranjang klip (`F13e-1-tsf`).
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => StudioMultiClipPage(
+            initialProject: project,
+            controller: ctrl,
+            favorites: favs,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _openingStudio = false);
+    }
+  }
+
   void _showSnack(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -454,7 +525,7 @@ class _ClipCheckoutPageState extends State<ClipCheckoutPage> {
                     _CheckoutBottomPanel(
                       count: items.length,
                       mode: _mode,
-                      rendering: _rendering,
+                      rendering: _rendering || _openingStudio,
                       onModeChanged: (mode) {
                         HapticFeedback.selectionClick();
                         setState(() => _mode = mode);
@@ -463,6 +534,15 @@ class _ClipCheckoutPageState extends State<ClipCheckoutPage> {
                           _startBatchRender(basket, shareAfter: true),
                       onRenderOnly: () =>
                           _startBatchRender(basket, shareAfter: false),
+                      onOpenInStudio:
+                          (widget.controller ??
+                                      GalleryControllerScope.maybeOf(
+                                        context,
+                                      )) !=
+                                  null &&
+                              widget.favorites != null
+                          ? () => _openInStudio(List.of(items))
+                          : null,
                     ),
                   ],
                 ),
@@ -623,6 +703,7 @@ class _CheckoutBottomPanel extends StatelessWidget {
     required this.onModeChanged,
     required this.onRenderAndShare,
     required this.onRenderOnly,
+    this.onOpenInStudio,
   });
 
   final int count;
@@ -631,6 +712,7 @@ class _CheckoutBottomPanel extends StatelessWidget {
   final ValueChanged<ClipMode> onModeChanged;
   final VoidCallback onRenderAndShare;
   final VoidCallback onRenderOnly;
+  final VoidCallback? onOpenInStudio;
 
   @override
   Widget build(BuildContext context) {
@@ -681,15 +763,55 @@ class _CheckoutBottomPanel extends StatelessWidget {
               ),
               const SizedBox(height: AppSpacing.md),
               FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
                 onPressed: rendering ? null : onRenderAndShare,
                 icon: const Icon(Symbols.send_rounded),
                 label: Text('Render & Kirim ($count Klip)'),
               ),
               const SizedBox(height: AppSpacing.sm),
-              OutlinedButton(
-                onPressed: rendering ? null : onRenderOnly,
-                child: const Text('Render Saja'),
-              ),
+              if (onOpenInStudio == null)
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  onPressed: rendering ? null : onRenderOnly,
+                  child: const Text('Render Saja'),
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                        onPressed: rendering ? null : onRenderOnly,
+                        child: const Text(
+                          'Render Saja',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                        onPressed: rendering ? null : onOpenInStudio,
+                        icon: const Icon(Symbols.movie_edit_rounded, size: 18),
+                        label: const Text(
+                          'Buka di Studio',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),

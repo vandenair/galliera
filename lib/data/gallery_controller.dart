@@ -902,6 +902,10 @@ class GalleryController extends ChangeNotifier {
   Future<List<AssetEntity>> loadPhotoPage(int page) =>
       _repository.loadPage(RequestType.image, page);
 
+  /// Satu halaman video saja (dipakai pemilih multi-video di Studio).
+  Future<List<AssetEntity>> loadVideoPage(int page) =>
+      _repository.loadPage(RequestType.video, page);
+
   @override
   void dispose() {
     MediaEdit.changes.removeListener(refreshNow);

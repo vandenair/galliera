@@ -191,6 +191,8 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler(CtdHandler(this))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/print")
             .setMethodCallHandler(MediaPrintHandler(this))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galliera/studio_export")
+            .setMethodCallHandler(StudioExportHandler(this))
     }
 
     private var mediaEditHandler: MediaEditHandler? = null

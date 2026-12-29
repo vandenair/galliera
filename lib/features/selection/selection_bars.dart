@@ -5,10 +5,15 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/cache_manager.dart';
+import '../../data/gallery_controller.dart';
 import '../../data/media_share.dart';
 import '../../data/favorites_store.dart';
+import '../../data/media_trash.dart';
 import '../albums/add_to_album_flow.dart';
 import '../collage/collage_page.dart';
+import '../studio/studio_multi_clip_page.dart';
+import '../studio/studio_project_models.dart';
+import '../studio/studio_project_store.dart';
 import '../tags/tag_sheet.dart';
 import '../trash/trash_flow.dart';
 import '../vault/move_to_vault_flow.dart';
@@ -321,12 +326,118 @@ class SelectionMoreMenu extends StatelessWidget {
     super.key,
     required this.selection,
     this.virtualAlbumId,
+    this.controller,
+    this.favorites,
   });
 
   final SelectionController selection;
 
   /// Isi album virtual yang sedang dibuka: aksi Keluarkan tampil.
   final int? virtualAlbumId;
+
+  /// Diperlukan untuk aksi sekunder **Gabung di Studio** (`F13e-1-tsf`).
+  final GalleryController? controller;
+  final FavoritesStore? favorites;
+
+  Future<void> _openInStudio(BuildContext context) async {
+    final ctrl = controller;
+    final favs = favorites;
+    if (ctrl == null || favs == null) return;
+    final ids = selection.selectedInPickOrder;
+    if (ids.length < 2) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
+    void showError(String msg) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+
+    var dialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+              SizedBox(width: AppSpacing.lg),
+              Expanded(child: Text('Menyiapkan klip…')),
+            ],
+          ),
+        ),
+      ),
+    ).whenComplete(() => dialogOpen = false);
+
+    void closeLoading() {
+      if (dialogOpen) {
+        dialogOpen = false;
+        if (rootNavigator.canPop()) rootNavigator.pop();
+      }
+    }
+
+    StudioProject? project;
+    try {
+      final entities = await Future.wait(ids.map(AssetEntity.fromId));
+      final videos = [
+        for (final a in entities)
+          if (a != null &&
+              a.type == AssetType.video &&
+              !MediaTrash.trashedIds.contains(a.id))
+            a,
+      ];
+      if (videos.length < 2) {
+        closeLoading();
+        showError('Pilih minimal 2 video untuk digabung di Studio.');
+        return;
+      }
+
+      final clips = <StudioClipItem>[];
+      for (final video in videos) {
+        final clip = await buildStudioClipFromAsset(video);
+        if (clip != null) clips.add(clip);
+      }
+      if (clips.length < 2) {
+        closeLoading();
+        showError('Minimal 2 file video harus tersedia di perangkat.');
+        return;
+      }
+
+      final now = DateTime.now();
+      final hh = now.hour.toString().padLeft(2, '0');
+      final min = now.minute.toString().padLeft(2, '0');
+      project = StudioProject(
+        id: nextStudioId('proj'),
+        name: 'Gabungan ${clips.length} video $hh.$min',
+        updatedAtMs: now.millisecondsSinceEpoch,
+        clips: List.unmodifiable(clips),
+      );
+      await StudioProjectStore.instance.saveProject(project);
+    } catch (_) {
+      closeLoading();
+      showError('Gagal menyiapkan video untuk Studio.');
+      return;
+    }
+
+    closeLoading();
+    selection.exit();
+    await navigator.push(
+      MaterialPageRoute(
+        builder: (_) => StudioMultiClipPage(
+          initialProject: project!,
+          controller: ctrl,
+          favorites: favs,
+        ),
+      ),
+    );
+  }
 
   Future<void> _openTags(BuildContext context) async {
     final ids = selection.selectedInOrder;
@@ -383,6 +494,8 @@ class SelectionMoreMenu extends StatelessWidget {
       icon: const Icon(Symbols.more_vert_rounded),
       itemBuilder: (context) => [
         item('detail', Symbols.info_rounded, 'Detail'),
+        if (selection.count >= 2 && controller != null && favorites != null)
+          item('studio', Symbols.movie_edit_rounded, 'Gabung di Studio'),
         item('tag', Symbols.sell_rounded, 'Tag'),
         item(
           'vault',
@@ -402,6 +515,8 @@ class SelectionMoreMenu extends StatelessWidget {
                 builder: (_) => _SelectionDetailDialog(ids: ids),
               );
             }
+          case 'studio':
+            _openInStudio(context);
           case 'tag':
             _openTags(context);
           case 'vault':
