@@ -2,19 +2,20 @@
 
 Galeri **Android** (Flutter, offline, tanpa backend, `minSdk = 24`) dengan UX ala One UI Gallery & alat video presisi. Bahasa UI: **Indonesia**. State: `ChangeNotifier` / Scope (tanpa Riverpod/Bloc). Fitur baru di `lib/features/<nama>/`, servis non-UI di `lib/data/` atau `lib/editor/services/`.
 
-**Acuan wajib (sumber tunggal — jangan duplikasi riwayat):**
-- `docs/PRD.md` — fitur, riwayat fase, backlog, status.
+**Single Owner SSOT (jangan duplikasi lintas dokumen):**
+- `STATUS_GALLIERA.md` (di Gemini Notebook, bukan file lokal repo — jangan dibuat ulang; diperbarui lewat `SYNC NOTEBOOK` saat milestone) — hanya posisi fase aktif, hash commit terakhir, versi DB/ABI aktif, dan blocker.
+- `docs/PRD.md` — hanya spesifikasi produk dan kontrak yang jarang berubah, tanpa angka progres tes harian.
+- `docs/ISU.md` — hanya daftar bug dan utang teknis yang terbuka; tutup dengan hash commit begitu selesai.
 - `docs/DESIGN.md` — token MD3 (`Plus Jakarta Sans`, `material_symbols_icons` Rounded).
-- `docs/ISU.md` — daftar isu tertunda & selesai.
 
 Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu.
 
 ## Status Ringkas
 
-- **Branch & commit terakhir:** `master` (sampai **`F13e-1-tsf`** — lolos uji HP fungsional; sebelumnya `fad7af4` `F13d-xmf`, `8b01b7d` `F13c-tsf`, `99d8dad` `F13b-gpf`, `f67141b` `F13a-lib`, `9949505` penutup paket **`F12`**, `b7f9a51` `F12a-gvf` ABI `v7`, `194887e` `I3d-core` ABI `v6`, `01312d4` penutup paket **`F11`**, `716049a` `F11c-core`, `76f32dc` Deteksi Intro Audio DB `v16`, `b3f5898` `F11b-lib`, `80cf19e` `F11a-gvf`).
+- **Branch & commit terakhir:** `master` (sampai `0382059` **`F13e-1-tsf`** + **`F13e-2-tsf`** di working tree menunggu uji HP; sebelumnya `fad7af4` `F13d-xmf`, `8b01b7d` `F13c-tsf`, `99d8dad` `F13b-gpf`, `f67141b` `F13a-lib`, `9949505` penutup paket **`F12`**, `b7f9a51` `F12a-gvf` ABI `v7`, `194887e` `I3d-core` ABI `v6`, `01312d4` penutup paket **`F11`**, `716049a` `F11c-core`, `76f32dc` Deteksi Intro Audio DB `v16`, `b3f5898` `F11b-lib`, `80cf19e` `F11a-gvf`).
 - **Database & Backup:** `galliera.db` **`v17`** (22 tabel, 9 indeks; migrasi idempoten + pra-backup `I2`; `album_covers`, `album_marathon_prefs`, `episode_intros`, & `asset_notes` ikut Backup JSON `I1`, `vault_items` dikecualikan).
 - **Mesin Rust:** `rust/galliera_core` **ABI `v7`** (`libgalliera_core.so` `3932.6 KB` ARM64: thumbnail paralel, luma/letterbox, GIF streaming `I3a`, `dHash`/`pHash`/blur `I3b`, enkripsi streaming `GLV1` `I3c`, korelasi audio intro FFT-256 `F11b`, deteksi *beat* `specflux+HFC` & *scene cut* `rgb24` HSV/Chroma + flash/blank-outro rejection + fallback 1 sudut `I3d-core`/v2, cache `v3`).
-- **Antrean berikutnya:** **`F13e-2-tsf`** (Studio Multi-Klip: Transisi & *Speed Curve*) → **`F13e-3-tsf`** → QA & UI/UX polish (`ISU-023`–`ISU-027` + referensi Editor Foto/Video) → **`F14`** (lihat `docs/PRD.md` & `docs/ISU.md`).
+- **Antrean berikutnya:** uji HP & commit **`F13e-2-tsf`** (Studio Multi-Klip: Transisi & *Speed Curve*) → **`F13e-3-tsf`** → QA & UI/UX polish (`ISU-023`–`ISU-027` + referensi Editor Foto/Video) → **`F14`** (lihat `docs/PRD.md` & `docs/ISU.md`).
 
 ## Konvensi 3 Jalur (`F/I/R`) & Tag Cakupan
 
@@ -22,7 +23,7 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu.
 - **`I`** (Infrastruktur `I1+`): pondasi pelindung data/mesin latar belakang; boleh menyela antrean.
 - **`R`** (Review `R1+`): performa, bug, polish UI, aksesibilitas; tanpa fitur baru.
 - **Sufiks tag cakupan (`F9+`):** `-core` (DB/Backup/Kotlin/Rust/platform), `-lib` (Gambar/Album/Tag/Search/Sampah/Pembersih/Vault), `-gpf` (viewer/preview foto), `-gvf` (pemutar/preview video), `-tsf` (editor/studio/GIF/kolase), `-xmf` (sinkron >1 ruang kerja).
-- **Urutan:** 1 sub-tahap fokus 1 tag (`-core` → `-lib` → `-gpf`/`-gvf` → `-tsf` → `-xmf`). Wajib uji HP + commit + `SYNC NOTEBOOK` sebelum pindah tag.
+- **Urutan:** 1 sub-tahap fokus 1 tag (`-core` → `-lib` → `-gpf`/`-gvf` → `-tsf` → `-xmf`). Wajib uji HP + commit sebelum pindah tag (`SYNC NOTEBOOK` hanya di milestone).
 
 ## Aturan Pemakaian Skill (Hemat Token)
 
@@ -47,10 +48,15 @@ Jika permintaan bertentangan dengan dokumen di atas, tanyakan dulu.
 - **Install ke HP:** **dilarang `flutter run`** (lindungi `galliera.db`). Selalu **minta izin pengguna dulu** sebelum menjalankan `flutter build apk --debug` atau `adb install -r build/app/outputs/flutter-apk/app-debug.apk`.
 - Kerjakan 1 tahap per sesi, jangan ubah file di luar cakupan, dan perbarui status `docs/PRD.md` saat tahap selesai.
 
-## SYNC NOTEBOOK (Wajib di Akhir Tahap / Commit)
+## SYNC NOTEBOOK (Berbasis Milestone)
 
-- Commit terakhir & branch
-- Versi `galliera.db` saat ini
-- Fase/task yang baru diselesaikan
-- Isu yang ditutup / baru muncul
-- Antrean fase/task berikutnya
+- **Jangan** cetak blok `SYNC NOTEBOOK` pada setiap sub-task kecil atau iterasi beruntun dalam satu paket.
+- Cetak ringkas (**maks 8 baris**: fase aktif, commit terakhir, versi DB/ABI, keputusan penting, serta blocker atau item parkir QA) **hanya** saat:
+  1. satu paket fitur resmi ditutup;
+  2. ada perubahan skema DB/ABI/kontrak besar; atau
+  3. diminta eksplisit sebelum sesi diskusi besar.
+
+## Output Penutup (Glossary-by-Diff)
+
+- Setelah tugas dan verifikasi selesai, tampilkan **Istilah dari Diff Ini** berisi maks **3 istilah** yang benar-benar muncul pada perubahan kode kali ini (format: **istilah** — arti 1 kalimat bahasa sederhana — contoh lokasi file/bagiannya).
+- Tutup dengan 1 baris **Hint Prompt Berikutnya**: contoh kalimat singkat untuk meminta perbaikan serupa secara langsung.
